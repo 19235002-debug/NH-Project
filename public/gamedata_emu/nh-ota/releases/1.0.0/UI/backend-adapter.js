@@ -13945,7 +13945,9 @@ function __nhFitNode(node, s, vr, yShift) {
                 try {
                     var kk = g.getChildren(), z;
                     for (z = 0; z < kk.length; z++) { if (kk[z] !== gbtn && !kk[z].__nhMine && kk[z].isVisible()) kk[z].setVisible(false); }
-                    var pf = gprog || findProg(g), s = pf && pf.getString ? String(pf.getString()) : '';
+                    var isCr = (typeof NinJaCraneGuarantee !== 'undefined' && g instanceof NinJaCraneGuarantee);
+                    var udC = (typeof UserData !== 'undefined' && UserData.getInstance) ? Number(isCr ? UserData.getInstance().drawsNewCount : UserData.getInstance().drawsCount) : NaN;
+                    var pf = gprog || findProg(g), s = (!isNaN(udC) ? (udC + '/50') : '') || (g.strProgress ? String(g.strProgress) : '') || (pf && pf.getString ? String(pf.getString()) : '');
                     if (!s || s === last) return; last = s;
                     var m = /(\d+)\s*\/\s*(\d+)/.exec(s); if (!m) return;
                     var cur = parseInt(m[1], 10), tot = parseInt(m[2], 10) || 1;
@@ -16485,7 +16487,7 @@ function NH_CH_TITLE(n) { return NH_CH_NAMES[n - 1] ? NH_CH_NAMES[n - 1] + ' | '
             if (tb) { if (tb === td) { var cur = 1; try { cur = AdventureData.getInstance().getCurAdventType(); } catch (eC) { } if (cur !== tb) this[tb === 1 ? 'switchCommonAdventure' : 'switchEliteAdventure'](); } return; }
             var h = hit(this, touches), d = st.down; st.down = null;
             if (!h || !d || h.t !== d.t || h.c !== d.c) return;
-            if (h.t === 'row') { st.sel = h.c; paint(this); }
+            if (h.t === 'row') { st.sel = h.c; paint(this); if (st.I && h.c > st.I.opened) { try { PromptBox.getInstance().updataTxt('Chapter ' + h.c + ' masih terkunci! Selesaikan Chapter ' + st.I.opened + ' terlebih dahulu.'); } catch (eL) { } } }
             else if (h.t === 'up') { st.top = Math.max(0, st.top - 1); paint(this); }
             else if (h.t === 'dn') { st.top = Math.min(st.max, st.top + 1); paint(this); }
             else if (h.t === 'enter') {

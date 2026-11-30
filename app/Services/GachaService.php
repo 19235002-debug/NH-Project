@@ -176,30 +176,16 @@ class GachaService
 
             if ($isCrane) {
                 $currentCranePity++;
-                if ($currentCranePity >= self::UR_PITY_THRESHOLD) {
-                    $targetGrade = 'UR';
-                    $currentCranePity = 0;
-                    $pityTriggered = true;
-                } else {
-                    $targetGrade = $this->rollCraneGrade();
-                    if ($targetGrade === 'UR') $currentCranePity = 0;
-                }
+                $targetGrade = $this->rollCraneGrade();
             } else {
                 if ($hutKey === 'basic') {
                     $targetGrade = $this->rollBasicGrade();
+                } elseif ($isGuaranteedSlot) {
+                    $currentPity++;
+                    $targetGrade = $this->rollGuaranteedGrade();
                 } else {
                     $currentPity++;
-                    if ($currentPity >= self::UR_PITY_THRESHOLD) {
-                        $targetGrade = 'UR';
-                        $currentPity = 0;
-                        $pityTriggered = true;
-                    } elseif ($isGuaranteedSlot) {
-                        $targetGrade = $this->rollGuaranteedGrade();
-                        if ($targetGrade === 'UR') $currentPity = 0;
-                    } else {
-                        $targetGrade = $this->rollAdvancedGrade();
-                        if ($targetGrade === 'UR') $currentPity = 0;
-                    }
+                    $targetGrade = $this->rollAdvancedGrade();
                 }
             }
 
@@ -217,8 +203,39 @@ class GachaService
                 'target_grade' => $targetGrade,
                 'data' => $ninjaRow,
                 'is_guaranteed' => $isGuaranteedSlot,
-                'is_pity' => ($targetGrade === 'UR' && $pityTriggered)
+                'is_pity' => false
             ];
+        }
+
+        // Automatic 50/50 Guarantee Bonus UR Ninja WITHOUT consuming/replacing the captured ninja!
+        if ($isCrane) {
+            while ($currentCranePity >= self::UR_PITY_THRESHOLD) {
+                $currentCranePity -= self::UR_PITY_THRESHOLD;
+                $pityTriggered = true;
+                $urNinja = MasterNinja::where('grade', 'UR')->where('gacha_available', 1)->inRandomOrder()->first();
+                if ($urNinja) {
+                    $recruitedList[] = [
+                        'target_grade' => 'UR',
+                        'data' => $urNinja,
+                        'is_guaranteed' => true,
+                        'is_pity' => true
+                    ];
+                }
+            }
+        } elseif (in_array($hutKey, ['advanced', 'special'], true)) {
+            while ($currentPity >= self::UR_PITY_THRESHOLD) {
+                $currentPity -= self::UR_PITY_THRESHOLD;
+                $pityTriggered = true;
+                $urNinja = MasterNinja::where('grade', 'UR')->where('gacha_available', 1)->inRandomOrder()->first();
+                if ($urNinja) {
+                    $recruitedList[] = [
+                        'target_grade' => 'UR',
+                        'data' => $urNinja,
+                        'is_guaranteed' => true,
+                        'is_pity' => true
+                    ];
+                }
+            }
         }
 
         // Database transaction

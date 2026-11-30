@@ -66,6 +66,106 @@ def get_db():
 def now_ms():
     return int(time.time() * 1000)
 
+# Authentic main-thread stage lists per chapter from UI/tables/Adventure.js
+CHAPTER_MAIN_STAGES = {
+    1: list(range(1, 7)),    # Ch 1 Konoha Village: 6 stages
+    2: list(range(1, 15)),   # Ch 2 Waves Kingdom: 14 main stages (16 total)
+    3: list(range(1, 26)),   # Ch 3 Konoha Forest: 25 main stages (28 total)
+    4: list(range(1, 26)),   # Ch 4 Konoha Windmill: 25 main stages (29 total)
+    5: list(range(1, 30)),   # Ch 5 Intermediate Ninja Trial: 29 main stages (33 total)
+    6: list(range(1, 22)),   # Ch 6 Valley of the End: 21 main stages (25 total)
+    7: list(range(1, 24)),   # Ch 7 Sand Kingdom: 23 main stages (27 total)
+    8: list(range(1, 29)),   # Ch 8 Hidden Rain Village: 28 main stages (32 total)
+    9: list(range(1, 34)),   # Ch 9 Five Kages Meeting: 33 main stages (37 total)
+    10: list(range(1, 41)),  # Ch 10 Turtle Island: 40 main stages (44 total)
+    11: list(range(1, 41)),  # Ch 11 Great Ninja War: 40 main stages (45 total)
+    12: list(range(1, 36)),  # Ch 12 World Tree: 35 main stages (40 total)
+    13: list(range(1, 25)),  # Ch 13 New Konoha: 24 main stages (28 total)
+    14: list(range(1, 29)),  # Ch 14 God Tree Wasteland: 28 main stages (32 total)
+    15: list(range(1, 29)),  # Ch 15 Invasi Otsutsuki: 28 main stages (32 total)
+}
+
+# Authentic Specialization Point (SP) gain & star-upgrade cost tables from UI/tables/QualityRef.js
+QUALITY_REF_SP = {
+    1: [1, 2, 2, 3],
+    2: [4, 7, 10, 13],
+    3: [16, 28, 40, 52],
+    4: [64, 110, 155, 200],
+    5: [250, 430, 620, 810],
+    6: [1000, 1750, 2500, 3250],
+    7: [4000, 6000, 8000, 10000],
+    8: [4000, 6000, 8000, 10000],
+    9: [8000, 12000, 16000, 20000],
+}
+
+QUALITY_REF_SPV = {
+    1: [0, 1, 2, 2],
+    2: [3, 4, 7, 10],
+    3: [13, 16, 28, 40],
+    4: [52, 64, 110, 155],
+    5: [200, 250, 430, 620],
+    6: [810, 1000, 1750, 2500],
+    7: [3250, 4000, 6000, 8000],
+    8: [3250, 4000, 6000, 8000],
+    9: [8000, 12000, 16000, 20000],
+}
+
+def parse_sstar_dict(raw_sstar):
+    if not raw_sstar:
+        return {}
+    if isinstance(raw_sstar, dict):
+        return {str(k): int(v or 0) for k, v in raw_sstar.items()}
+    try:
+        parsed = json.loads(raw_sstar)
+        if isinstance(parsed, dict):
+            return {str(k): int(v or 0) for k, v in parsed.items()}
+    except Exception:
+        pass
+    return {}
+
+def calc_jutsu_sp_gain(cur, skill_id, upgrade_steps=0):
+    if not skill_id or int(skill_id) <= 0:
+        return 0
+    cur.execute("SELECT quality FROM master_jutsus WHERE id = %s LIMIT 1", (int(skill_id),))
+    j_row = cur.fetchone()
+    base_q = max(1, min(8, int((j_row or {}).get("quality") or 2)))
+    steps = max(0, int(upgrade_steps or 0))
+    eff_q = min(8, base_q + (steps // 4))
+    eff_star = steps % 4
+    sp_arr = QUALITY_REF_SP.get(eff_q, QUALITY_REF_SP[2])
+    return int(sp_arr[min(3, eff_star)])
+
+def load_or_init_adv_progress(cur, user):
+    user_id = int(user.get("id") or 1)
+    user_ch = max(1, min(15, int(user.get("map_chapter") or 1)))
+    user_st = max(1, int(user.get("map_stage") or 1))
+    raw_prog = user.get("adv_progress")
+    if raw_prog:
+        try:
+            obj = json.loads(raw_prog)
+            if isinstance(obj, dict) and isinstance(obj.get("adv"), list) and len(obj["adv"]) >= 1:
+                adv_list = [[int(x) for x in ch_arr if int(x) > 0] for ch_arr in obj["adv"]]
+                eadv_list = [[int(x) for x in ch_arr if int(x) > 0] for ch_arr in (obj.get("eadv") or [])]
+                return adv_list, eadv_list
+        except Exception:
+            pass
+
+    # Initialize strictly with ONLY unlocked chapters (len(adv_list) == user_ch) so future chapters remain Locked!
+    adv_list = []
+    for c in range(1, user_ch + 1):
+        main_stages = CHAPTER_MAIN_STAGES.get(c, list(range(1, 7)))
+        if c < user_ch:
+            adv_list.append(list(main_stages))
+        else:
+            cleared_in_cur = [s for s in range(1, user_st) if s <= max(main_stages)]
+            adv_list.append(cleared_in_cur)
+    eadv_list = [[] for _ in range(max(0, user_ch - 1))]
+    try:
+        cur.execute("UPDATE users SET adv_progress = %s WHERE id = %s", (json.dumps({"adv": adv_list, "eadv": eadv_list}), user_id))
+    except Exception:
+        pass
+    return adv_list, eadv_list
+
 def get_player_full_data(user_identifier):
     conn = get_db()
     try:
@@ -207,7 +307,9 @@ def get_player_full_data(user_identifier):
                 att = base_atk + (lv * 18)
                 defe = base_def + (lv * 14)
                 agi = base_spd + (lv * 10)
-                power = int(att * 2.5 + defe * 2.0 + hp * 0.6 + agi * 1.5)
+                sstar_map = parse_sstar_dict(row.get("jutsu_sstar"))
+                sstar_bonus = sum(max(0, int(v)) * 12 for v in sstar_map.values())
+                power = int(att * 2.5 + defe * 2.0 + hp * 0.6 + agi * 1.5) + sstar_bonus
 
                 active_skill_ids = [sid for sid in s_slots if sid > 0] + extra_skills
                 if not active_skill_ids:
@@ -224,6 +326,7 @@ def get_player_full_data(user_identifier):
                     "quality": q_val,
                     "chakra": [int(row.get("chakra_type") or 1)],
                     "skill": [s_slots, extra_skills],
+                    "sstar": sstar_map,
                     "skills": active_skill_ids,
                     "eskill": active_skill_ids,
                     "star": 1,
@@ -404,6 +507,18 @@ def get_player_full_data(user_identifier):
             if cur_energy < energy_cap:
                 regen_sec_left = max(1, energy_interval - max(0, now_sec - last_stam_t))
 
+            adv_list, eadv_list = load_or_init_adv_progress(cur, user)
+            opened_ch = max(1, len(adv_list))
+            cur_ch_cleared = adv_list[opened_ch - 1] if opened_ch - 1 < len(adv_list) else []
+            cur_main_stages = CHAPTER_MAIN_STAGES.get(opened_ch, list(range(1, 7)))
+            next_frontier_stage = 1
+            for ms in cur_main_stages:
+                if ms not in cur_ch_cleared:
+                    next_frontier_stage = ms
+                    break
+            else:
+                next_frontier_stage = max(cur_main_stages)
+
             data = {
                 "player": {
                     "name": user["username"],
@@ -423,7 +538,9 @@ def get_player_full_data(user_identifier):
                     "giftStatus": {},
                     "giftValue": {},
                     "giftDay": 0,
-                    "spoint": 0,
+                    "spoint": int(user.get("spoint") or 0),
+                    "drawsCount": int(user.get("gacha_pity") or 0),
+                    "drawsNewCount": int(user.get("crane_pity") or 0),
                     "operStatus": 0,
                     "fund": 1,
                     "mCard": 0,
@@ -451,18 +568,14 @@ def get_player_full_data(user_identifier):
                 },
                 "hes": heros_map,
                 "adventure": {
-                    "adv": [
-                        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] if c < max(int(user.get("map_chapter") or 1), 1)
-                        else (list(range(1, max(int(user.get("map_stage") or 1), 1) + 1)) if c == max(int(user.get("map_chapter") or 1), 1) else [])
-                        for c in range(1, 15)
-                    ],
-                    "eadv": [[] for _ in range(14)],
-                    "maxAdv": max(int(user.get("map_chapter") or 1), 1),
-                    "chapter": max(int(user.get("map_chapter") or 1), 1),
-                    "currentChpater": max(int(user.get("map_chapter") or 1), 1),
-                    "currentStage": max(int(user.get("map_stage") or 1), 1),
-                    "lastCurrentChpater": max(int(user.get("map_chapter") or 1), 1),
-                    "lastStage": max(int(user.get("map_stage") or 1), 1),
+                    "adv": adv_list,
+                    "eadv": eadv_list,
+                    "maxAdv": opened_ch,
+                    "chapter": opened_ch,
+                    "currentChpater": opened_ch,
+                    "currentStage": next_frontier_stage,
+                    "lastCurrentChpater": opened_ch,
+                    "lastStage": next_frontier_stage,
                     "currentAdventType": 1,
                     "showMenu": 0
                 },
@@ -632,6 +745,11 @@ def execute_gacha(user_identifier, hut_type):
                 force_ur = True
                 if hut_type == 'raffle_new50':
                     is_crane = True
+                    if current_crane_pity < 50:
+                        raise Exception("Kumpulkan 50x Claw Crane terlebih dahulu untuk klaim Guarantee Ninja UR.")
+                else:
+                    if current_pity < 50:
+                        raise Exception("Kumpulkan 50x Advance Capture terlebih dahulu untuk klaim Guarantee Ninja UR.")
             else:
                 raise Exception(f"Unknown hut type: {hut_type}")
 
@@ -647,34 +765,21 @@ def execute_gacha(user_identifier, hut_type):
                 if force_ur:
                     target_grade = 'UR'
                     if is_crane:
-                        current_crane_pity = 0
+                        current_crane_pity = max(0, current_crane_pity - 50)
                     else:
-                        current_pity = 0
+                        current_pity = max(0, current_pity - 50)
                 elif is_crane:
                     current_crane_pity += 1
-                    if current_crane_pity >= 50:
-                        target_grade = 'UR'
-                        current_crane_pity = 0
-                    else:
-                        target_grade = roll_grade('crane')
-                        if target_grade == 'UR':
-                            current_crane_pity = 0
+                    target_grade = roll_grade('crane')
                 else:
                     if hut_type == 'basic':
                         target_grade = roll_grade('basic')
+                    elif is_slot_10:
+                        current_pity += 1
+                        target_grade = roll_grade('special_guaranteed')
                     else:
                         current_pity += 1
-                        if current_pity >= 50:
-                            target_grade = 'UR'
-                            current_pity = 0
-                        elif is_slot_10:
-                            target_grade = roll_grade('special_guaranteed')
-                            if target_grade == 'UR':
-                                current_pity = 0
-                        else:
-                            target_grade = roll_grade('advanced')
-                            if target_grade == 'UR':
-                                current_pity = 0
+                        target_grade = roll_grade('advanced')
 
                 cur.execute("SELECT * FROM master_ninjas WHERE grade = %s AND gacha_available = 1 ORDER BY RAND() LIMIT 1", (target_grade,))
                 ninja = cur.fetchone()
@@ -694,6 +799,46 @@ def execute_gacha(user_identifier, hut_type):
                     "ninja": ninja
                 })
 
+            # Automatic 50/50 Guarantee Bonus UR Ninja WITHOUT consuming/replacing the captured ninja!
+            # e.g. at 49/50 -> clicking Advance Capture rolls 1 normal C..UR ninja AND auto-grants +1 UR ninja = 2 ninjas at once!
+            if not force_ur:
+                if is_crane:
+                    while current_crane_pity >= 50:
+                        current_crane_pity -= 50
+                        cur.execute("SELECT * FROM master_ninjas WHERE grade = 'UR' AND gacha_available = 1 ORDER BY RAND() LIMIT 1")
+                        ur_ninja = cur.fetchone()
+                        if ur_ninja:
+                            cur.execute(
+                                "INSERT INTO player_ninjas (user_id, ninja_id, level, exp, is_main, jutsu_slot_1) VALUES (%s, %s, 1, 0, 0, %s)",
+                                (user_id, ur_ninja["id"], ur_ninja.get("special_jutsu_id", 1149))
+                            )
+                            ur_pid = cur.lastrowid
+                            recruited_ninjas.append({
+                                "player_ninja_id": ur_pid,
+                                "ninja_id": ur_ninja["id"],
+                                "ninja": ur_ninja,
+                                "bonus_guarantee": True
+                            })
+                            print(f"[+] Claw Crane 50/50 Guarantee Reached! Bonus UR Ninja granted: {ur_ninja['name']} (id={ur_ninja['id']})", flush=True)
+                elif hut_type in ('advanced', 'special'):
+                    while current_pity >= 50:
+                        current_pity -= 50
+                        cur.execute("SELECT * FROM master_ninjas WHERE grade = 'UR' AND gacha_available = 1 ORDER BY RAND() LIMIT 1")
+                        ur_ninja = cur.fetchone()
+                        if ur_ninja:
+                            cur.execute(
+                                "INSERT INTO player_ninjas (user_id, ninja_id, level, exp, is_main, jutsu_slot_1) VALUES (%s, %s, 1, 0, 0, %s)",
+                                (user_id, ur_ninja["id"], ur_ninja.get("special_jutsu_id", 1149))
+                            )
+                            ur_pid = cur.lastrowid
+                            recruited_ninjas.append({
+                                "player_ninja_id": ur_pid,
+                                "ninja_id": ur_ninja["id"],
+                                "ninja": ur_ninja,
+                                "bonus_guarantee": True
+                            })
+                            print(f"[+] Ninja Hut 50/50 Guarantee Reached! Bonus UR Ninja granted: {ur_ninja['name']} (id={ur_ninja['id']})", flush=True)
+
             # Deduct currency & update pity
             if is_crane:
                 cur.execute("UPDATE users SET silver = silver - %s, gold = gold - %s, crane_pity = %s WHERE id = %s", (cost_silver, cost_gold, current_crane_pity, user_id))
@@ -705,7 +850,7 @@ def execute_gacha(user_identifier, hut_type):
                 "success": True,
                 "recruited_ninjas": recruited_ninjas,
                 "first_ninja_id": first_nid,
-                "count": pull_count,
+                "count": len(recruited_ninjas),
                 "updated_player_data": get_player_full_data(user_id)
             }
     finally:
@@ -923,38 +1068,33 @@ async def handler(websocket):
                         g_res = execute_gacha(current_user, hut_type)
                         print(f"[+] In-game Gacha Success: {g_res['count']} ninja(s) recruited (First ID: {g_res['first_ninja_id']})", flush=True)
 
+                        # NinJaRoomScene.openGainNinJa pops from the end of paramList -> reverse order so 1st ninja shows first, then bonus UR ninja!
+                        param_rid_list = [int(r["ninja_id"]) for r in reversed(g_res["recruited_ninjas"])]
+                        up_data = g_res["updated_player_data"]
+
                         # Dismiss loading spinner
                         await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
 
-                        # Send operResult with param = first_ninja_id for client animation
+                        # Send atomic update with player (drawsCount/drawsNewCount), heros, buildings, and operResult param array
                         oper_reply = {
-                            "type": 29,
-                            "source": {
-                                "operResult": {
-                                    "success": True,
-                                    "type": 1,
-                                    "res": 0,
-                                    "param": g_res["first_ninja_id"]
-                                }
-                            },
-                            "timeStamp": now_ms()
-                        }
-                        await websocket.send(json.dumps(oper_reply))
-
-                        # Send updated player, heros & buildings state
-                        up_data = g_res["updated_player_data"]
-                        sync_reply = {
                             "type": 29,
                             "source": {
                                 "player": up_data["player"],
                                 "heros": up_data["heros"],
                                 "buildings": {
                                     "build": up_data["buildings"]["build"]
+                                },
+                                "energyRegen": up_data["energyRegen"],
+                                "operResult": {
+                                    "success": True,
+                                    "type": 1,
+                                    "res": 0,
+                                    "param": param_rid_list
                                 }
                             },
                             "timeStamp": now_ms()
                         }
-                        await websocket.send(json.dumps(sync_reply))
+                        await websocket.send(json.dumps(oper_reply))
 
                     except Exception as ge:
                         print(f"[!] Gacha failed: {ge}", flush=True)
@@ -1266,9 +1406,29 @@ async def handler(websocket):
                                 if pn_row:
                                     r_hid = int(pn_row["id"])
 
-                            slot_col = f"jutsu_slot_{r_idx + 1}" if 0 <= r_idx <= 4 else "jutsu_slot_1"
+                            slot_num = (r_idx + 1) if 0 <= r_idx <= 4 else 1
+                            slot_col = f"jutsu_slot_{slot_num}"
+                            gained_sp = 0
+
                             if r_sid > 0 and r_hid > 0:
-                                c_rs.execute(f"UPDATE player_ninjas SET {slot_col} = %s, pending_jutsu_id = 0 WHERE id = %s AND user_id = %s", (r_sid, r_hid, cur_uid))
+                                # Read old replaced jutsu & its star upgrades so we automatically convert the replaced jutsu into SP!
+                                c_rs.execute(f"SELECT {slot_col} AS old_sid, jutsu_sstar FROM player_ninjas WHERE id = %s AND user_id = %s", (r_hid, cur_uid))
+                                old_row = c_rs.fetchone() or {}
+                                old_sid = int(old_row.get("old_sid") or 0)
+                                sstar_dict = parse_sstar_dict(old_row.get("jutsu_sstar"))
+                                sstar_key = f"0-{slot_num - 1}"
+                                old_steps = int(sstar_dict.get(sstar_key, 0) or 0)
+                                if old_sid > 0:
+                                    gained_sp = calc_jutsu_sp_gain(c_rs, old_sid, old_steps)
+                                # Reset star progress on that slot for the newly equipped jutsu
+                                sstar_dict[sstar_key] = 0
+                                c_rs.execute(
+                                    f"UPDATE player_ninjas SET {slot_col} = %s, pending_jutsu_id = 0, jutsu_sstar = %s WHERE id = %s AND user_id = %s",
+                                    (r_sid, json.dumps(sstar_dict), r_hid, cur_uid)
+                                )
+                                if gained_sp > 0:
+                                    c_rs.execute("UPDATE users SET spoint = COALESCE(spoint, 0) + %s WHERE id = %s", (gained_sp, cur_uid))
+                                    print(f"[+] replaceSkill: converted old jutsu {old_sid} into +{gained_sp} SP for user {cur_uid}", flush=True)
                             else:
                                 c_rs.execute("UPDATE player_ninjas SET pending_jutsu_id = 0 WHERE user_id = %s", (cur_uid,))
                             conn_rs.commit()
@@ -1277,21 +1437,25 @@ async def handler(websocket):
 
                             await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
 
+                            src_payload = {
+                                "operResult": {
+                                    "type": 17,
+                                    "res": 0,
+                                    "success": True,
+                                    "param": {"sid": r_sid}
+                                },
+                                "skillLesson": {
+                                    "pending": None
+                                },
+                                "heros": up_data["heros"],
+                                "player": up_data["player"]
+                            }
+                            if gained_sp > 0:
+                                src_payload["nhPopup"] = {"sp": gained_sp}
+
                             reply = {
                                 "type": 29,
-                                "source": {
-                                    "operResult": {
-                                        "type": 17,
-                                        "res": 0,
-                                        "success": True,
-                                        "param": {"sid": r_sid}
-                                    },
-                                    "skillLesson": {
-                                        "pending": None
-                                    },
-                                    "heros": up_data["heros"],
-                                    "player": up_data["player"]
-                                },
+                                "source": src_payload,
                                 "timeStamp": now_ms()
                             }
                             await websocket.send(json.dumps(reply))
@@ -1299,33 +1463,55 @@ async def handler(websocket):
                         conn_rs.close()
 
                 elif isinstance(source, dict) and "giveupSkill" in source:
-                    print(f"[*] Received giveupSkill from {current_user}", flush=True)
+                    # "Change to SP" button when jutsu slots are full -> converts pending_jutsu_id into Specialization Points (SP)!
+                    print(f"[*] Received giveupSkill (Change to SP) from {current_user}", flush=True)
+                    gained_sp = 0
+                    cur_uid = 1
                     conn_gu = get_db()
                     try:
                         with conn_gu.cursor() as c_gu:
                             if str(current_user).isdigit():
-                                c_gu.execute("UPDATE player_ninjas SET pending_jutsu_id = 0 WHERE user_id = %s", (int(current_user),))
+                                cur_uid = int(current_user)
                             else:
                                 c_gu.execute("SELECT id FROM users WHERE username = %s OR email = %s", (str(current_user), str(current_user)))
                                 gu_u = c_gu.fetchone()
                                 if gu_u:
-                                    c_gu.execute("UPDATE player_ninjas SET pending_jutsu_id = 0 WHERE user_id = %s", (gu_u["id"],))
+                                    cur_uid = int(gu_u["id"])
+
+                            c_gu.execute("SELECT id, pending_jutsu_id FROM player_ninjas WHERE user_id = %s AND pending_jutsu_id > 0 LIMIT 1", (cur_uid,))
+                            pend_row = c_gu.fetchone()
+                            if pend_row:
+                                pend_sid = int(pend_row.get("pending_jutsu_id") or 0)
+                                if pend_sid > 0:
+                                    gained_sp = calc_jutsu_sp_gain(c_gu, pend_sid, 0)
+                                    if gained_sp > 0:
+                                        c_gu.execute("UPDATE users SET spoint = COALESCE(spoint, 0) + %s WHERE id = %s", (gained_sp, cur_uid))
+                                        print(f"[+] giveupSkill (Change to SP): converted jutsu {pend_sid} into +{gained_sp} SP for user {cur_uid}", flush=True)
+
+                            c_gu.execute("UPDATE player_ninjas SET pending_jutsu_id = 0 WHERE user_id = %s", (cur_uid,))
                             conn_gu.commit()
+                            up_data = get_player_full_data(cur_uid)
                     finally:
                         conn_gu.close()
+
                     await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
+                    src_payload = {
+                        "operResult": {
+                            "type": 17,
+                            "res": 0,
+                            "success": True
+                        },
+                        "skillLesson": {
+                            "pending": None
+                        },
+                        "player": up_data["player"]
+                    }
+                    if gained_sp > 0:
+                        src_payload["nhPopup"] = {"sp": gained_sp}
+
                     reply = {
                         "type": 29,
-                        "source": {
-                            "operResult": {
-                                "type": 17,
-                                "res": 0,
-                                "success": True
-                            },
-                            "skillLesson": {
-                                "pending": None
-                            }
-                        },
+                        "source": src_payload,
                         "timeStamp": now_ms()
                     }
                     await websocket.send(json.dumps(reply))
@@ -1338,6 +1524,7 @@ async def handler(websocket):
                         f_hid = int(f_info.get("hid", f_info.get("key", 0)) or 0)
                         f_idx = int(f_info.get("idx", 0) or 0)
                     print(f"[*] Received forgetSkill: hid={f_hid}, idx={f_idx} from {current_user}", flush=True)
+                    gained_sp = 0
                     conn_fs = get_db()
                     try:
                         with conn_fs.cursor() as c_fs:
@@ -1351,17 +1538,123 @@ async def handler(websocket):
                                 cur_uid = u_row["id"]
                             if f_hid > 0 and 0 <= f_idx <= 4:
                                 slot_col = f"jutsu_slot_{f_idx + 1}"
-                                c_fs.execute(f"UPDATE player_ninjas SET {slot_col} = 0 WHERE id = %s AND user_id = %s", (f_hid, cur_uid))
+                                c_fs.execute(f"SELECT {slot_col} AS old_sid, jutsu_sstar FROM player_ninjas WHERE id = %s AND user_id = %s", (f_hid, cur_uid))
+                                old_row = c_fs.fetchone() or {}
+                                old_sid = int(old_row.get("old_sid") or 0)
+                                sstar_dict = parse_sstar_dict(old_row.get("jutsu_sstar"))
+                                sstar_key = f"0-{f_idx}"
+                                old_steps = int(sstar_dict.get(sstar_key, 0) or 0)
+                                if old_sid > 0:
+                                    gained_sp = calc_jutsu_sp_gain(c_fs, old_sid, old_steps)
+                                sstar_dict[sstar_key] = 0
+                                c_fs.execute(
+                                    f"UPDATE player_ninjas SET {slot_col} = 0, jutsu_sstar = %s WHERE id = %s AND user_id = %s",
+                                    (json.dumps(sstar_dict), f_hid, cur_uid)
+                                )
+                                if gained_sp > 0:
+                                    c_fs.execute("UPDATE users SET spoint = COALESCE(spoint, 0) + %s WHERE id = %s", (gained_sp, cur_uid))
                                 conn_fs.commit()
+                            up_data = get_player_full_data(cur_uid)
+                            await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
+                            src_payload = {
+                                "operResult": {
+                                    "type": 1,
+                                    "res": 0,
+                                    "success": True
+                                },
+                                "heros": up_data["heros"],
+                                "player": up_data["player"]
+                            }
+                            if gained_sp > 0:
+                                src_payload["nhPopup"] = {"sp": gained_sp}
+                            reply = {
+                                "type": 29,
+                                "source": src_payload,
+                                "timeStamp": now_ms()
+                            }
+                            await websocket.send(json.dumps(reply))
+                    finally:
+                        conn_fs.close()
+
+                elif isinstance(source, dict) and "upSkill" in source:
+                    # Upgrade equipped Ninjutsu star & quality using Specialization Points (SP / spoint)!
+                    u_info = source["upSkill"]
+                    u_hid = 0
+                    u_idx = 0
+                    u_type = 0
+                    if isinstance(u_info, dict):
+                        u_hid = int(u_info.get("hid", u_info.get("key", 0)) or 0)
+                        u_idx = int(u_info.get("idx", 0) or 0)
+                        u_type = int(u_info.get("type", 0) or 0)
+                    print(f"[*] Received upSkill: hid={u_hid}, idx={u_idx}, type={u_type} from {current_user}", flush=True)
+
+                    conn_us = get_db()
+                    try:
+                        with conn_us.cursor() as c_us:
+                            cur_uid = 1
+                            if str(current_user).isdigit():
+                                c_us.execute("SELECT * FROM users WHERE id = %s", (int(current_user),))
+                            else:
+                                c_us.execute("SELECT * FROM users WHERE username = %s OR email = %s", (str(current_user), str(current_user)))
+                            u_row = c_us.fetchone() or {}
+                            if u_row:
+                                cur_uid = int(u_row["id"])
+
+                            if u_hid <= 0:
+                                c_us.execute("SELECT id FROM player_ninjas WHERE user_id = %s ORDER BY is_main DESC, id ASC LIMIT 1", (cur_uid,))
+                                pn_first = c_us.fetchone()
+                                if pn_first:
+                                    u_hid = int(pn_first["id"])
+
+                            c_us.execute("SELECT * FROM player_ninjas WHERE id = %s AND user_id = %s", (u_hid, cur_uid))
+                            pn_row = c_us.fetchone() or {}
+                            target_sid = 0
+                            if u_type == 0 and 0 <= u_idx <= 4:
+                                target_sid = int(pn_row.get(f"jutsu_slot_{u_idx + 1}") or 0)
+                            elif u_type == 1:
+                                extra = [int(pn_row.get(col) or 0) for col in ("summon_jutsu_id", "biju_jutsu_id") if int(pn_row.get(col) or 0) > 0]
+                                if 0 <= u_idx < len(extra):
+                                    target_sid = extra[u_idx]
+
+                            sstar_dict = parse_sstar_dict(pn_row.get("jutsu_sstar"))
+                            sstar_key = f"{u_type}-{u_idx}"
+                            cur_steps = max(0, int(sstar_dict.get(sstar_key, 0) or 0))
+
+                            up_ok = False
+                            if target_sid > 0:
+                                c_us.execute("SELECT quality FROM master_jutsus WHERE id = %s LIMIT 1", (target_sid,))
+                                mj_row = c_us.fetchone()
+                                base_q = max(1, min(8, int((mj_row or {}).get("quality") or 2)))
+                                cur_q = min(8, base_q + (cur_steps // 4))
+                                cur_star = cur_steps % 4
+
+                                # Match client __nh_make_1452 cost formula: compute (next_q, next_star) -> QualityRef[next_q].spV[next_star]
+                                if not (cur_q >= 8 and cur_star >= 3):
+                                    next_star = cur_star + 1
+                                    next_q = cur_q
+                                    if next_star % 4 == 0:
+                                        next_q = cur_q + 1
+                                        next_star = 0
+                                    sp_cost = int(QUALITY_REF_SPV.get(min(9, next_q), QUALITY_REF_SPV[9])[min(3, next_star)])
+                                    cur_sp = int(u_row.get("spoint") or 0)
+                                    if cur_sp >= sp_cost:
+                                        sstar_dict[sstar_key] = cur_steps + 1
+                                        c_us.execute("UPDATE users SET spoint = spoint - %s WHERE id = %s", (sp_cost, cur_uid))
+                                        c_us.execute("UPDATE player_ninjas SET jutsu_sstar = %s WHERE id = %s AND user_id = %s", (json.dumps(sstar_dict), u_hid, cur_uid))
+                                        conn_us.commit()
+                                        up_ok = True
+                                        print(f"[+] upSkill success: hid={u_hid}, sid={target_sid}, steps={cur_steps + 1}, cost={sp_cost} SP", flush=True)
+
                             up_data = get_player_full_data(cur_uid)
                             await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
                             reply = {
                                 "type": 29,
                                 "source": {
                                     "operResult": {
-                                        "type": 1,
-                                        "res": 0,
-                                        "success": True
+                                        "type": 25 if up_ok else 1,
+                                        "res": 0 if up_ok else 1,
+                                        "success": up_ok,
+                                        "param": target_sid
                                     },
                                     "heros": up_data["heros"],
                                     "player": up_data["player"]
@@ -1370,7 +1663,7 @@ async def handler(websocket):
                             }
                             await websocket.send(json.dumps(reply))
                     finally:
-                        conn_fs.close()
+                        conn_us.close()
 
                 elif isinstance(source, dict) and any(k in source for k in ("setAdvStagePass", "PVE", "passAdvStage", "advStagePass", "sweep")):
                     pve_key = next(k for k in ("setAdvStagePass", "PVE", "passAdvStage", "advStagePass", "sweep") if k in source)
@@ -1407,17 +1700,42 @@ async def handler(websocket):
                             silver_gain = int(adv_info.get("silver") or 100) if adv_info else 100
                             energy_cost = int(adv_info.get("energy_cost") or 5) if adv_info else 5
 
-                            # Advance stage if cleared current frontier
-                            new_ch = user_ch
-                            new_st = user_st
-                            if (ch > user_ch) or (ch == user_ch and st >= user_st):
-                                next_st = st + 1
-                                next_ch = ch
-                                if next_st > 10:
-                                    next_ch += 1
-                                    next_st = 1
-                                new_ch = max(user_ch, next_ch)
-                                new_st = next_st if next_ch >= user_ch else user_st
+                            adv_type = 1
+                            if isinstance(pass_data, dict):
+                                adv_type = int(pass_data.get("type") or pass_data.get("currentAdventType") or 1)
+
+                            adv_list, eadv_list = load_or_init_adv_progress(c_adv, u_row)
+                            target_arr = eadv_list if adv_type == 2 else adv_list
+
+                            # Only allow clearing stages inside an already-unlocked chapter!
+                            if 1 <= ch <= len(target_arr):
+                                ch_stages = set(target_arr[ch - 1])
+                                ch_stages.add(int(st))
+                                target_arr[ch - 1] = sorted(ch_stages)
+
+                                main_req = CHAPTER_MAIN_STAGES.get(ch, list(range(1, 7)))
+                                all_main_done = all(ms in ch_stages for ms in main_req)
+
+                                if adv_type == 1:
+                                    # Unlock next Normal chapter ONLY when ALL main-thread stages of chapter `ch` are cleared!
+                                    if all_main_done and len(adv_list) == ch and ch < 15:
+                                        adv_list.append([])
+                                    # Unlock Hard mode for chapter `ch` once Normal chapter `ch` main stages are cleared
+                                    if all_main_done and len(eadv_list) < ch:
+                                        while len(eadv_list) < ch:
+                                            eadv_list.append([])
+                                else:
+                                    if all_main_done and len(eadv_list) == ch and ch < len(adv_list) and ch < 15:
+                                        eadv_list.append([])
+
+                            new_ch = max(1, len(adv_list))
+                            cur_ch_done = adv_list[new_ch - 1] if new_ch - 1 < len(adv_list) else []
+                            cur_main_req = CHAPTER_MAIN_STAGES.get(new_ch, list(range(1, 7)))
+                            new_st = max(cur_main_req) + 1
+                            for ms in cur_main_req:
+                                if ms not in cur_ch_done:
+                                    new_st = ms
+                                    break
 
                             cur_exp = int(u_row.get("exp") or 0) + exp_gain
                             cur_silver = int(u_row.get("silver") or 0) + silver_gain
@@ -1431,9 +1749,9 @@ async def handler(websocket):
 
                             c_adv.execute("""
                                 UPDATE users
-                                SET map_chapter = %s, map_stage = %s, exp = %s, silver = %s, stamina = %s, level = %s
+                                SET map_chapter = %s, map_stage = %s, adv_progress = %s, exp = %s, silver = %s, stamina = %s, level = %s
                                 WHERE id = %s
-                            """, (new_ch, new_st, cur_exp, cur_silver, cur_stamina, cur_level, cur_uid))
+                            """, (new_ch, new_st, json.dumps({"adv": adv_list, "eadv": eadv_list}), cur_exp, cur_silver, cur_stamina, cur_level, cur_uid))
                             conn_adv.commit()
 
                             up_data = get_player_full_data(cur_uid)
@@ -1790,8 +2108,38 @@ async def main():
                     cur.execute("ALTER TABLE player_ninjas ADD COLUMN pending_jutsu_id INT DEFAULT 0")
                     conn.commit()
                     print("[+] Added pending_jutsu_id column to player_ninjas table.", flush=True)
+
+                cur.execute("SHOW COLUMNS FROM player_ninjas LIKE 'jutsu_sstar'")
+                if not cur.fetchone():
+                    cur.execute("ALTER TABLE player_ninjas ADD COLUMN jutsu_sstar TEXT NULL")
+                    conn.commit()
+                    print("[+] Added jutsu_sstar column to player_ninjas table.", flush=True)
             except Exception as ePn:
                 print(f"[i] Note on player_ninjas column check: {ePn}", flush=True)
+
+            try:
+                for u_col, u_ddl in [
+                    ("spoint", "INT DEFAULT 0"),
+                    ("gacha_pity", "INT DEFAULT 0"),
+                    ("crane_pity", "INT DEFAULT 0"),
+                    ("adv_progress", "TEXT NULL"),
+                ]:
+                    cur.execute(f"SHOW COLUMNS FROM users LIKE '{u_col}'")
+                    if not cur.fetchone():
+                        cur.execute(f"ALTER TABLE users ADD COLUMN {u_col} {u_ddl}")
+                        conn.commit()
+                        print(f"[+] Added {u_col} column to users table.", flush=True)
+                        if u_col == "adv_progress":
+                            # Credit any player who already performed a free/paid Advance Capture while gacha_pity was 0
+                            cur.execute("""
+                                UPDATE users u
+                                INNER JOIN player_buildings pb ON pb.user_id = u.id AND pb.building_id = 1
+                                SET u.gacha_pity = 1
+                                WHERE COALESCE(u.gacha_pity, 0) = 0 AND COALESCE(pb.last_adv_time, 0) > 0
+                            """)
+                            conn.commit()
+            except Exception as eUsr:
+                print(f"[i] Note on users extra columns check: {eUsr}", flush=True)
         conn.close()
         print("[+] Verified authentic player formation in database.", flush=True)
     except Exception as eDB:

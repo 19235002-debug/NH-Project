@@ -23,7 +23,7 @@ EMU_REL_DIR = os.path.join(EMU_OTA_DIR, "releases", "1.0.0")
 TARGET_DOMAIN = "nh.digislams.my.id"
 TARGET_HTTP = f"https://{TARGET_DOMAIN}"
 TARGET_WS_PORT = 80
-MANIFEST_VERSION = 1001
+MANIFEST_VERSION = 1002
 
 SCRATCH_TOOLS = r"C:\Users\Administrator\.gemini\antigravity\brain\16458abb-41b1-4481-81c9-0bf769ffb882\scratch"
 BAKSMALI_JAR = os.path.join(SCRATCH_TOOLS, "baksmali.jar")
@@ -122,6 +122,22 @@ def patch_adapter_js_text(js_text: str, add_openurl_hook: bool = True) -> str:
     )
     if "button(L, LG('Logout')" not in js_text and profile_id_line in js_text:
         js_text = js_text.replace(profile_id_line, profile_logout_line, 1)
+
+    # 2e. Fix Guarantee Ninja UR 0/50 ring reading UserData.drawsCount / drawsNewCount & g.strProgress directly
+    old_guar_line = "                    var pf = gprog || findProg(g), s = pf && pf.getString ? String(pf.getString()) : '';"
+    new_guar_line = (
+        "                    var isCr = (typeof NinJaCraneGuarantee !== 'undefined' && g instanceof NinJaCraneGuarantee);\n"
+        "                    var udC = (typeof UserData !== 'undefined' && UserData.getInstance) ? Number(isCr ? UserData.getInstance().drawsNewCount : UserData.getInstance().drawsCount) : NaN;\n"
+        "                    var pf = gprog || findProg(g), s = (!isNaN(udC) ? (udC + '/50') : '') || (g.strProgress ? String(g.strProgress) : '') || (pf && pf.getString ? String(pf.getString()) : '');"
+    )
+    if "drawsNewCount : UserData.getInstance().drawsCount" not in js_text:
+        js_text = js_text.replace(old_guar_line, new_guar_line)
+
+    # 2f. Toast immediately when tapping a locked chapter row in Chapter Select
+    old_ch_row = "if (h.t === 'row') { st.sel = h.c; paint(this); }"
+    new_ch_row = "if (h.t === 'row') { st.sel = h.c; paint(this); if (st.I && h.c > st.I.opened) { try { PromptBox.getInstance().updataTxt('Chapter ' + h.c + ' masih terkunci! Selesaikan Chapter ' + st.I.opened + ' terlebih dahulu.'); } catch (eL) { } } }"
+    if "masih terkunci! Selesaikan Chapter" not in js_text:
+        js_text = js_text.replace(old_ch_row, new_ch_row)
 
     # 3. Replace any residual external domains
     replacements = [
