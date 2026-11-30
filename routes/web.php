@@ -38,6 +38,13 @@ Route::withoutMiddleware([\App\Http\Middleware\VerifyCsrfToken::class])->group(f
     Route::match(['get', 'post'], '/game/register', [GameClientAdapterController::class, 'handleAuth']);
     Route::match(['get', 'post'], '/game/lyto/register', [GameClientAdapterController::class, 'handleAuth']);
     Route::match(['get', 'post'], '/game/{any}', [GameClientAdapterController::class, 'fallback'])->where('any', '.*');
+
+    // Compatibility catch-all if client runtime concatenates host prefix before /game/*
+    Route::match(['get', 'post'], '/{hostPrefix}/game/checkClientVersion', [GameClientAdapterController::class, 'checkClientVersion'])->where('hostPrefix', '[^/]+');
+    Route::match(['get', 'post'], '/{hostPrefix}/game/servers', [GameClientAdapterController::class, 'servers'])->where('hostPrefix', '[^/]+');
+    Route::match(['get', 'post'], '/{hostPrefix}/game/login', [GameClientAdapterController::class, 'handleAuth'])->where('hostPrefix', '[^/]+');
+    Route::match(['get', 'post'], '/{hostPrefix}/game/lyto/login', [GameClientAdapterController::class, 'handleAuth'])->where('hostPrefix', '[^/]+');
+    Route::match(['get', 'post'], '/{hostPrefix}/game/{any}', [GameClientAdapterController::class, 'fallback'])->where(['hostPrefix' => '[^/]+', 'any' => '.*']);
 });
 
 Route::get('/app_update/manifest.json', function () {

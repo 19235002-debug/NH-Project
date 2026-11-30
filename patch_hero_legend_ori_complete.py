@@ -23,7 +23,7 @@ EMU_REL_DIR = os.path.join(EMU_OTA_DIR, "releases", "1.0.0")
 TARGET_DOMAIN = "nh.digislams.my.id"
 TARGET_HTTP = f"https://{TARGET_DOMAIN}"
 TARGET_WS_PORT = 80
-MANIFEST_VERSION = 999
+MANIFEST_VERSION = 1000
 
 SCRATCH_TOOLS = r"C:\Users\Administrator\.gemini\antigravity\brain\16458abb-41b1-4481-81c9-0bf769ffb882\scratch"
 BAKSMALI_JAR = os.path.join(SCRATCH_TOOLS, "baksmali.jar")
@@ -62,6 +62,12 @@ def patch_adapter_js_text(js_text: str, add_openurl_hook: bool = True) -> str:
         r"DISCORD_URL\s*=\s*'[^']*'",
         f"DISCORD_URL = '{TARGET_HTTP}/'",
         js_text
+    )
+
+    # 2b. Make XHR URL matcher resilient to any host/port prefix before /game/* or /notice
+    js_text = js_text.replace(
+        r"var match = String(url).match(/^https?:\/\/[^/]+(\/(?:game\/[^?#]+|notice)(?:\?[^#]*)?)$/);",
+        r"var match = String(url).match(/^https?:\/\/.*?(\/(?:game\/[^?#]+|notice)(?:\?[^#]*)?)$/);",
     )
 
     # 3. Replace any residual external domains
@@ -154,8 +160,10 @@ def patch_recovered_runtime_text(js_text: str) -> str:
         ("https://www.redgamestudio.com/payment/server_.php?fbid=", f"{TARGET_HTTP}/game/payment?fbid="),
         ("https://www.studioninjafighter.com/payment/server_.php?fbid=", f"{TARGET_HTTP}/game/payment?fbid="),
         ("https://www.studioninjafighter.com/redirectfb", f"{TARGET_HTTP}/"),
-        ('"http://games1."', f'"{TARGET_HTTP}/"'),
-        ('"http://games998."', f'"{TARGET_HTTP}/"'),
+        ('"http://games1."', '"https://"'),
+        ('"http://games998."', '"https://"'),
+        ('":9001/"', '"/"'),
+        ('":9001"', '""'),
         ('"kageherostudio.com"', f'"{TARGET_DOMAIN}"'),
         ('"studioninjafighter.com"', f'"{TARGET_DOMAIN}"'),
     ]

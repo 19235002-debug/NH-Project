@@ -5244,7 +5244,7 @@ function __NH_INSTALL_RAFFLE_PERFORMANCE() {
         var originalSend = request.send;
         var ownBackend = false, authPath = false;
         request.open = function (method, url, async) {
-            var match = String(url).match(/^https?:\/\/[^/]+(\/(?:game\/[^?#]+|notice)(?:\?[^#]*)?)$/);
+            var match = String(url).match(/^https?:\/\/.*?(\/(?:game\/[^?#]+|notice)(?:\?[^#]*)?)$/);
             ownBackend = !!match;
             authPath = false;
             if (match) {
