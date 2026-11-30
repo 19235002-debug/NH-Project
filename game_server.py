@@ -85,6 +85,36 @@ CHAPTER_MAIN_STAGES = {
     15: list(range(1, 29)),  # Ch 15 Invasi Otsutsuki: 28 main stages (32 total)
 }
 
+ADVENTURE_BY_ID = {}
+ADVENTURE_BY_STAGE = {}
+
+def _load_adventure_table():
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        os.path.join(base_dir, "public", "gamedata_emu", "nh-ota", "releases", "1.0.0", "UI", "tables", "Adventure.js"),
+        os.path.join(base_dir, "gamedata", "files", "UI", "tables", "Adventure.js"),
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            try:
+                raw = open(path, "r", encoding="utf-8", errors="replace").read()
+                idx = raw.find("[{")
+                if idx != -1:
+                    arr, _ = json.JSONDecoder().raw_decode(raw[idx:])
+                    for row in arr:
+                        rid = int(row.get("id") or 0)
+                        rtype = int(row.get("type") or 1)
+                        rch = int(row.get("chapter") or 1)
+                        rst = int(row.get("stage") or 1)
+                        if rid > 0:
+                            ADVENTURE_BY_ID[rid] = row
+                        ADVENTURE_BY_STAGE[(rtype, rch, rst)] = row
+                    return
+            except Exception as eAdv:
+                print(f"[i] Note loading Adventure.js ({path}): {eAdv}", flush=True)
+
+_load_adventure_table()
+
 # Authentic Specialization Point (SP) gain & star-upgrade cost tables from UI/tables/QualityRef.js
 QUALITY_REF_SP = {
     1: [1, 2, 2, 3],
@@ -1680,19 +1710,69 @@ async def handler(websocket):
                     finally:
                         conn_us.close()
 
+                elif isinstance(source, dict) and "setPlayerLevel" in source:
+                    target_lv = 1
+                    try:
+                        target_lv = max(1, int(source.get("setPlayerLevel") or 1))
+                    except Exception:
+                        target_lv = 1
+                    print(f"[*] Received setPlayerLevel={target_lv} from {current_user}", flush=True)
+                    conn_pl = get_db()
+                    try:
+                        with conn_pl.cursor() as c_pl:
+                            cur_uid = 1
+                            if str(current_user).isdigit():
+                                c_pl.execute("SELECT id, level FROM users WHERE id = %s", (int(current_user),))
+                            else:
+                                c_pl.execute("SELECT id, level FROM users WHERE username = %s OR email = %s", (str(current_user), str(current_user)))
+                            u_pl = c_pl.fetchone()
+                            if u_pl:
+                                cur_uid = int(u_pl["id"])
+                                new_lv = max(int(u_pl.get("level") or 1), target_lv)
+                                c_pl.execute("UPDATE users SET level = %s WHERE id = %s", (new_lv, cur_uid))
+                                conn_pl.commit()
+                            up_data = get_player_full_data(cur_uid)
+                            await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
+                            await websocket.send(json.dumps({
+                                "type": 29,
+                                "source": {
+                                    "player": up_data["player"]
+                                },
+                                "timeStamp": now_ms()
+                            }))
+                    finally:
+                        conn_pl.close()
+
                 elif isinstance(source, dict) and any(k in source for k in ("setAdvStagePass", "PVE", "passAdvStage", "advStagePass", "sweep")):
                     pve_key = next(k for k in ("setAdvStagePass", "PVE", "passAdvStage", "advStagePass", "sweep") if k in source)
                     pass_data = source.get(pve_key)
                     print(f"[*] Received {pve_key} stage pass: {pass_data} from {current_user}", flush=True)
 
+                    is_tutorial_pass = pve_key in ("setAdvStagePass", "passAdvStage", "advStagePass")
+                    is_sweep = (pve_key == "sweep")
+                    adv_type = 1
                     ch = 1
                     st = 1
+
                     if isinstance(pass_data, dict):
+                        adv_type = int(pass_data.get("type") or pass_data.get("currentAdventType") or 1)
                         ch = int(pass_data.get("currentChpater") or pass_data.get("chapter") or pass_data.get("ch") or 1)
                         st = int(pass_data.get("currentStage") or pass_data.get("stage") or pass_data.get("st") or 1)
+                        if int(pass_data.get("sweep") or 0) >= 1:
+                            is_sweep = True
                     elif isinstance(pass_data, list) and len(pass_data) >= 2:
                         ch = int(pass_data[0])
                         st = int(pass_data[1])
+                    elif isinstance(pass_data, (int, float)) or (isinstance(pass_data, str) and pass_data.strip().isdigit()):
+                        stage_id_val = int(str(pass_data).strip())
+                        tbl_row = ADVENTURE_BY_ID.get(stage_id_val)
+                        if tbl_row:
+                            adv_type = int(tbl_row.get("type") or 1)
+                            ch = int(tbl_row.get("chapter") or 1)
+                            st = int(tbl_row.get("stage") or stage_id_val)
+                        else:
+                            ch = 1
+                            st = max(1, stage_id_val)
 
                     conn_adv = get_db()
                     try:
@@ -1702,27 +1782,26 @@ async def handler(websocket):
                                 c_adv.execute("SELECT * FROM users WHERE id = %s", (int(current_user),))
                             else:
                                 c_adv.execute("SELECT * FROM users WHERE username = %s OR email = %s", (str(current_user), str(current_user)))
-                            u_row = c_adv.fetchone()
+                            u_row = c_adv.fetchone() or {}
                             if u_row:
-                                cur_uid = u_row["id"]
+                                cur_uid = int(u_row["id"])
 
-                            user_ch = int(u_row.get("map_chapter") or 1)
-                            user_st = int(u_row.get("map_stage") or 1)
-
+                            # Lookup stage metadata from Adventure.js first, fallback to SQL master_adventures
+                            tbl_stage = ADVENTURE_BY_STAGE.get((adv_type, ch, st))
                             c_adv.execute("SELECT * FROM master_adventures WHERE chapter = %s AND stage = %s LIMIT 1", (ch, st))
-                            adv_info = c_adv.fetchone()
-                            exp_gain = int(adv_info.get("exp") or 5) if adv_info else 5
-                            silver_gain = int(adv_info.get("silver") or 100) if adv_info else 100
-                            energy_cost = int(adv_info.get("energy_cost") or 5) if adv_info else 5
+                            adv_info = c_adv.fetchone() or {}
 
-                            adv_type = 1
-                            if isinstance(pass_data, dict):
-                                adv_type = int(pass_data.get("type") or pass_data.get("currentAdventType") or 1)
+                            exp_gain = int((tbl_stage or {}).get("exp") or adv_info.get("exp") or 5)
+                            rxp_gain = int((tbl_stage or {}).get("rxp") or adv_info.get("rxp") or 100)
+                            silver_gain = int((tbl_stage or {}).get("silver") or adv_info.get("silver") or 100)
+                            energy_cost = int((tbl_stage or {}).get("energy") or adv_info.get("energy_cost") or 5)
 
                             adv_list, eadv_list = load_or_init_adv_progress(c_adv, u_row)
                             target_arr = eadv_list if adv_type == 2 else adv_list
 
-                            # Only allow clearing stages inside an already-unlocked chapter!
+                            # Save stage completion inside unlocked chapter (for tutorial pass 1-1..1-3, ensure Chapter 1 exists)
+                            if ch == 1 and len(target_arr) == 0:
+                                target_arr.append([])
                             if 1 <= ch <= len(target_arr):
                                 ch_stages = set(target_arr[ch - 1])
                                 ch_stages.add(int(st))
@@ -1755,94 +1834,227 @@ async def handler(websocket):
                             cur_exp = int(u_row.get("exp") or 0) + exp_gain
                             cur_silver = int(u_row.get("silver") or 0) + silver_gain
                             cur_stamina = max(0, int(u_row.get("stamina") or 100) - energy_cost)
-                            cur_level = int(u_row.get("level") or 1)
+                            cur_level = max(1, int(u_row.get("level") or 1))
 
                             c_adv.execute("SELECT level FROM master_levels WHERE player_exp <= %s ORDER BY level DESC LIMIT 1", (cur_exp,))
                             lv_row = c_adv.fetchone()
                             if lv_row:
                                 cur_level = max(cur_level, int(lv_row["level"]))
+                            # Tutorial stages 1-1..1-3 guarantee player reaches at least stage+1 level for tutorial result panel
+                            if is_tutorial_pass and ch == 1 and st in (1, 2, 3):
+                                cur_level = max(cur_level, st + 1)
 
                             c_adv.execute("""
                                 UPDATE users
                                 SET map_chapter = %s, map_stage = %s, adv_progress = %s, exp = %s, silver = %s, stamina = %s, level = %s
                                 WHERE id = %s
                             """, (new_ch, new_st, json.dumps({"adv": adv_list, "eadv": eadv_list}), cur_exp, cur_silver, cur_stamina, cur_level, cur_uid))
+
+                            # Grant rxp_gain to deployed combat ninjas (is_main IN (1, 2, 3)) and track level-ups
+                            c_adv.execute("SELECT id, level, exp FROM player_ninjas WHERE user_id = %s AND is_main IN (1, 2, 3) ORDER BY is_main ASC", (cur_uid,))
+                            team_rows = c_adv.fetchall()
+                            if not team_rows:
+                                c_adv.execute("SELECT id, level, exp FROM player_ninjas WHERE user_id = %s ORDER BY id ASC LIMIT 1", (cur_uid,))
+                                team_rows = c_adv.fetchall()
+
+                            hero_lvup_map = {}
+                            hero_rxp_map = {}
+                            for tr in team_rows:
+                                thid = int(tr["id"])
+                                old_hlv = max(1, int(tr.get("level") or 1))
+                                h_exp = int(tr.get("exp") or 0) + rxp_gain
+                                new_hlv = old_hlv
+                                while new_hlv < cur_level and h_exp >= max(100, new_hlv * 100):
+                                    h_exp -= max(100, new_hlv * 100)
+                                    new_hlv += 1
+                                if is_tutorial_pass and ch == 1 and new_hlv < st:
+                                    new_hlv = st
+                                hero_lvup_map[str(thid)] = (new_hlv > old_hlv)
+                                hero_rxp_map[str(thid)] = rxp_gain
+                                c_adv.execute("UPDATE player_ninjas SET level = %s, exp = %s WHERE id = %s", (new_hlv, h_exp, thid))
+
                             conn_adv.commit()
+                            print(f"[+] Stage {ch}-{st} (type={adv_type}, key={pve_key}) saved! adv[{ch-1}]={target_arr[ch-1] if ch-1 < len(target_arr) else []}", flush=True)
 
                             up_data = get_player_full_data(cur_uid)
 
-                            enemy_nid = 1
-                            if adv_info and adv_info.get("enemy"):
-                                try:
-                                    enemy_nid = max(1, int(adv_info["enemy"]))
-                                except:
-                                    enemy_nid = 1
-
-                            fighters = []
-                            h_map = up_data["heros"].get("heros", {})
-                            mars_list = up_data["heros"].get("mars", [])
-                            for m_hid in mars_list:
-                                if m_hid and str(m_hid) in h_map:
-                                    h_obj = h_map[str(m_hid)]
-                                    fighters.append({
-                                        "id": h_obj["id"],
-                                        "hp": h_obj["hp"],
-                                        "currHp": h_obj["hp"],
-                                        "skillList": h_obj.get("skill") or [1149],
-                                        "lv": h_obj["lv"],
-                                        "exp": 0
-                                    })
-                            if not fighters:
-                                fighters.append({
-                                    "id": 17,
-                                    "hp": 1000,
-                                    "currHp": 1000,
-                                    "skillList": [1092],
-                                    "lv": 1,
-                                    "exp": 0
-                                })
-
-                            e_hp = 500 + (st * 30)
-                            fighters.append({
-                                "id": enemy_nid,
-                                "hp": e_hp,
-                                "currHp": e_hp,
-                                "skillList": [1149],
-                                "lv": max(st, 1),
-                                "exp": 0
-                            })
-
-                            combat_payload = {
-                                "win": 1,
-                                "pass": 1,
-                                "fighters": fighters,
-                                "combat": [
-                                    {"idx": 0, "when": 1, "tid": len(fighters) - 1, "sid": 1149, "bhp": -e_hp, "status": 1}
-                                ],
-                                "reward": {
-                                    "silver": silver_gain,
-                                    "rxp": exp_gain
-                                }
-                            }
-
                             await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
 
-                            reply = {
-                                "type": 29,
-                                "source": {
-                                    "operResult": {
-                                        "type": 1,
-                                        "res": 0,
-                                        "success": True
+                            if is_tutorial_pass:
+                                # CRITICAL: Stages 1-1..1-3 run local `combatTiro` in GameLayerScene!
+                                # NEVER send `"combat"` here or it overwrites TiroData's combat script mid-animation and freezes the battle!
+                                reply = {
+                                    "type": 29,
+                                    "source": {
+                                        "heros": up_data["heros"],
+                                        "adventure": up_data["adventure"],
+                                        "player": up_data["player"],
+                                        "energyRegen": up_data["energyRegen"]
                                     },
-                                    "combat": combat_payload,
-                                    "player": up_data["player"],
-                                    "adventure": up_data["adventure"],
-                                    "heros": up_data["heros"]
-                                },
-                                "timeStamp": now_ms()
-                            }
-                            await websocket.send(json.dumps(reply))
+                                    "timeStamp": now_ms()
+                                }
+                                await websocket.send(json.dumps(reply))
+                            elif is_sweep:
+                                # Sweep (`sweep: 1`) opens adventureStageOut via operResult.type == 7 without entering combat
+                                reply = {
+                                    "type": 29,
+                                    "source": {
+                                        "heros": up_data["heros"],
+                                        "adventure": up_data["adventure"],
+                                        "player": up_data["player"],
+                                        "energyRegen": up_data["energyRegen"],
+                                        "operResult": {
+                                            "type": 7,
+                                            "res": 0,
+                                            "success": True,
+                                            "heroRxp": hero_rxp_map,
+                                            "param": [
+                                                {
+                                                    "silver": silver_gain,
+                                                    "exp": exp_gain,
+                                                    "rxp": rxp_gain,
+                                                    "items": {}
+                                                }
+                                            ]
+                                        }
+                                    },
+                                    "timeStamp": now_ms()
+                                }
+                                await websocket.send(json.dumps(reply))
+                            else:
+                                # Normal PVE battle (Stage 1-4 onwards, Chapters 1..15):
+                                # Build 100% authentic 2-team fighters `[{"roleList": [...]}, {"roleList": [...]}]`
+                                # and turn-by-turn combat ending with `{"idx": 1, "when": 6}` + `{"idx": -1, "when": -1}`!
+                                raw_enemy_str = str((tbl_stage or {}).get("enemy") or adv_info.get("enemy") or "30")
+                                enemy_ids = []
+                                for tok in re.split(r"[^0-9]+", raw_enemy_str):
+                                    if tok.isdigit() and 1 <= int(tok) <= 221:
+                                        enemy_ids.append(int(tok))
+                                if not enemy_ids:
+                                    enemy_ids = [30]
+
+                                player_roles = []
+                                player_atks = []
+                                h_map = up_data["heros"].get("heros", {})
+                                mars_list = up_data["heros"].get("mars", [])
+                                for m_hid in mars_list:
+                                    if m_hid and str(m_hid) in h_map:
+                                        h_obj = h_map[str(m_hid)]
+                                        flat_skills = [int(s) for s in (h_obj.get("skills") or []) if int(s) > 0][:5]
+                                        if not flat_skills:
+                                            flat_skills = [2000]
+                                        player_roles.append({
+                                            "id": int(h_obj["id"]),
+                                            "hp": max(100, int(h_obj["hp"])),
+                                            "skillList": flat_skills,
+                                            "lv": int(h_obj["lv"]),
+                                            "exp": int(h_obj["exp"]),
+                                            "lvUp": bool(hero_lvup_map.get(str(m_hid), False))
+                                        })
+                                        player_atks.append(max(50, int(h_obj.get("att") or 80)))
+
+                                if not player_roles:
+                                    player_roles.append({
+                                        "id": 17,
+                                        "hp": 600,
+                                        "skillList": [1092],
+                                        "lv": cur_level,
+                                        "exp": 0,
+                                        "lvUp": False
+                                    })
+                                    player_atks.append(100)
+
+                                enemy_roles = []
+                                enemy_hps = []
+                                base_e_hp = max(180, (ch - 1) * 320 + st * 45 + (250 if adv_type == 2 else 120))
+                                for e_id in enemy_ids[:3]:
+                                    enemy_roles.append({
+                                        "id": e_id,
+                                        "hp": base_e_hp,
+                                        "skillList": [2000]
+                                    })
+                                    enemy_hps.append(base_e_hp)
+
+                                combat_steps = []
+                                p_cur_hp = player_roles[0]["hp"]
+                                p_atk = player_atks[0]
+                                p_skills = player_roles[0]["skillList"]
+                                turn_n = 0
+
+                                for e_idx, e_max_hp in enumerate(enemy_hps):
+                                    rem_e_hp = e_max_hp
+                                    # Guarantee defeat of each enemy in 2-3 crisp turns so combat is lively and fast
+                                    while rem_e_hp > 0:
+                                        use_sid = p_skills[turn_n % len(p_skills)] if (turn_n % 2 == 0 and p_skills) else 2000
+                                        dmg = max(p_atk, (e_max_hp // 2) + 25)
+                                        actual_dmg = min(rem_e_hp, dmg)
+                                        rem_e_hp -= actual_dmg
+                                        # idx=0 (Player) attacks -> target (Enemy) takes -actual_dmg
+                                        combat_steps.append({
+                                            "idx": 0,
+                                            "when": 2,
+                                            "sid": int(use_sid),
+                                            "bhp": -int(actual_dmg),
+                                            "status": 3
+                                        })
+                                        turn_n += 1
+                                        if rem_e_hp <= 0:
+                                            # Enemy defeated event (brings next enemy in roleList or finishes team)
+                                            combat_steps.append({
+                                                "idx": 1,
+                                                "when": 6
+                                            })
+                                            break
+                                        # Enemy counter-attacks non-lethally so battle looks natural
+                                        e_dmg = max(5, min(p_cur_hp // 5, 15 + ch * 8))
+                                        if p_cur_hp - e_dmg > 20:
+                                            p_cur_hp -= e_dmg
+                                            combat_steps.append({
+                                                "idx": 1,
+                                                "when": 2,
+                                                "sid": 2000,
+                                                "bhp": -int(e_dmg),
+                                                "status": 3
+                                            })
+
+                                # CRITICAL end-of-combat sentinel required by GameLayerScene to open WinScene!
+                                combat_steps.append({
+                                    "idx": -1,
+                                    "when": -1
+                                })
+
+                                combat_payload = {
+                                    "win": 1,
+                                    "pass": 1,
+                                    "fighters": [
+                                        {"roleList": player_roles},
+                                        {"roleList": enemy_roles}
+                                    ],
+                                    "combat": combat_steps,
+                                    "reward": {
+                                        "silver": silver_gain,
+                                        "exp": exp_gain,
+                                        "rxp": rxp_gain
+                                    }
+                                }
+
+                                reply = {
+                                    "type": 29,
+                                    "source": {
+                                        "combat": combat_payload,
+                                        "heros": up_data["heros"],
+                                        "adventure": up_data["adventure"],
+                                        "player": up_data["player"],
+                                        "energyRegen": up_data["energyRegen"],
+                                        "operResult": {
+                                            "type": 1,
+                                            "res": 0,
+                                            "success": True
+                                        }
+                                    },
+                                    "timeStamp": now_ms()
+                                }
+                                await websocket.send(json.dumps(reply))
                     finally:
                         conn_adv.close()
 
