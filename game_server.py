@@ -113,6 +113,8 @@ ADVENTURE_BY_ID = {}
 ADVENTURE_BY_STAGE = {}
 ROLE_BY_ID = {}
 SKILL_BY_ID = {}
+NINJUTSU_BY_QUALITY = {}
+SUMMON_BY_QUALITY = {}
 
 def _load_json_table_file(filename):
     base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -151,6 +153,82 @@ def _load_adventure_table():
         sid = int(row.get("id") or 0)
         if sid > 0:
             SKILL_BY_ID[sid] = row
+            s_type = int(row.get("type") if row.get("type") is not None else -1)
+            s_qual = int(row.get("quality") or 0)
+            if s_type == 0 and row.get("icon") and 1001 <= sid <= 1350 and 1 <= s_qual <= 8:
+                NINJUTSU_BY_QUALITY.setdefault(s_qual, []).append(sid)
+            elif s_type == 1 and row.get("imgTls") and 1 <= s_qual <= 8:
+                SUMMON_BY_QUALITY.setdefault(s_qual, []).append(sid)
+
+def get_role_starter_skills(ninja_id, fallback_spec_id=0):
+    """Return (ninjutsu_sid, summon_sid, biju_sid) from authentic Role.js `skill` string."""
+    role_tbl = ROLE_BY_ID.get(int(ninja_id or 0)) or {}
+    raw_parts = [int(p.strip()) for p in str(role_tbl.get("skill") or "").split("|") if p.strip().isdigit()]
+    if not raw_parts and fallback_spec_id and int(fallback_spec_id) > 0:
+        raw_parts = [int(fallback_spec_id)]
+    nin_sid = 0
+    sum_sid = 0
+    biju_sid = 0
+    for sid in raw_parts:
+        s_type = int((SKILL_BY_ID.get(sid) or {}).get("type", 0))
+        if s_type == 1:
+            if sum_sid == 0:
+                sum_sid = sid
+        elif s_type == 3:
+            if biju_sid == 0:
+                biju_sid = sid
+        else:
+            if nin_sid == 0:
+                nin_sid = sid
+    return nin_sid, sum_sid, biju_sid
+
+def roll_school_skill(school_cat, study_type, exclude_sids=None):
+    """Roll strictly separated Ninjutsu (type=0) vs Summon School (type=1 with imgTls) skill IDs."""
+    excl = set(int(x) for x in (exclude_sids or []) if int(x or 0) > 0)
+    if int(school_cat or 0) == 1:
+        # Summon School (Building 5 - TongLingXueYuanScene): ONLY type==1 skills with imgTls!
+        if int(study_type or 0) == 0:
+            # Basic Train (free 1/1 or 98 Gold): D..S (1..5)
+            q_weights = [(1, 32), (2, 28), (3, 22), (4, 13), (5, 5)]
+        else:
+            # Advanced Train (298 Gold): B..SSS (3..7) matching banner "Acquire Grade B to Grade SS/SSS Summon Jutsu"
+            q_weights = [(3, 35), (4, 30), (5, 20), (6, 12), (7, 3)]
+        pool_map = SUMMON_BY_QUALITY
+        default_sid = 1112
+    else:
+        # Ninjutsu School (Building 2 - NinJaSchoolScene): ONLY type==0 normal Ninjutsu skills!
+        if int(study_type or 0) == 0:
+            # Scroll Train (free 5/5 or 30,000 Silver): D..B (1..3)
+            q_weights = [(1, 45), (2, 45), (3, 10)]
+        else:
+            # Advanced Train (50 Gold): C..UR (2..8)
+            q_weights = [(2, 28), (3, 28), (4, 20), (5, 13), (6, 7), (7, 3), (8, 1)]
+        pool_map = NINJUTSU_BY_QUALITY
+        default_sid = 1007
+
+    # Weighted quality pick
+    valid_qw = [(q, w) for q, w in q_weights if pool_map.get(q)]
+    if valid_qw:
+        total_w = sum(w for _, w in valid_qw)
+        r_pick = random.uniform(0, total_w)
+        upto = 0.0
+        chosen_q = valid_qw[0][0]
+        for q, w in valid_qw:
+            upto += w
+            if r_pick <= upto:
+                chosen_q = q
+                break
+        candidates = [sid for sid in pool_map.get(chosen_q, []) if sid not in excl]
+        if candidates:
+            return random.choice(candidates)
+        # Fallback across all allowed qualities in this tier
+        all_tier = [sid for q, _ in valid_qw for sid in pool_map.get(q, []) if sid not in excl]
+        if all_tier:
+            return random.choice(all_tier)
+        any_tier = [sid for q, _ in valid_qw for sid in pool_map.get(q, [])]
+        if any_tier:
+            return random.choice(any_tier)
+    return default_sid
 
 def is_offensive_attack_skill(sid):
     s_row = SKILL_BY_ID.get(int(sid or 0))
@@ -206,9 +284,13 @@ def parse_sstar_dict(raw_sstar):
 def calc_jutsu_sp_gain(cur, skill_id, upgrade_steps=0):
     if not skill_id or int(skill_id) <= 0:
         return 0
-    cur.execute("SELECT quality FROM master_jutsus WHERE id = %s LIMIT 1", (int(skill_id),))
-    j_row = cur.fetchone()
-    base_q = max(1, min(8, int((j_row or {}).get("quality") or 2)))
+    sk_tbl = SKILL_BY_ID.get(int(skill_id)) or {}
+    if sk_tbl.get("quality"):
+        base_q = max(1, min(8, int(sk_tbl.get("quality") or 2)))
+    else:
+        cur.execute("SELECT quality FROM master_jutsus WHERE id = %s LIMIT 1", (int(skill_id),))
+        j_row = cur.fetchone()
+        base_q = max(1, min(8, int((j_row or {}).get("quality") or 2)))
     steps = max(0, int(upgrade_steps or 0))
     eff_q = min(8, base_q + (steps // 4))
     eff_star = steps % 4
@@ -364,23 +446,59 @@ def get_player_full_data(user_identifier):
 
                 # Collect equipped skills into authentic 2D RoleData.skill array:
                 # skill[0] = [slot1, slot2, slot3, slot4, slot5] (Ninjutsu School 5 slots)
-                # skill[1] = [summon_or_biju_skills...]
+                # skill[1] = [summon_jutsu_id] (Summon School slot)
+                # skill[2] = []
+                # skill[3] = [biju_jutsu_id] (Tailed Beast Altar slot)
                 s_slots = [int(row.get(f"jutsu_slot_{k}") or 0) for k in range(1, 6)]
-                spec_j = int(row.get("special_jutsu_id") or 0)
-                if spec_j <= 0:
-                    role_tbl = ROLE_BY_ID.get(nid) or {}
-                    raw_role_sk = str(role_tbl.get("skill") or "").split("|")[0].strip()
-                    if raw_role_sk.isdigit():
-                        spec_j = int(raw_role_sk)
-                if all(v == 0 for v in s_slots) and spec_j > 0:
-                    s_slots[0] = spec_j
-                    cur.execute("UPDATE player_ninjas SET jutsu_slot_1 = %s WHERE id = %s", (spec_j, hid))
+                sum_val = int(row.get("summon_jutsu_id") or 0)
+                biju_val = int(row.get("biju_jutsu_id") or 0)
+                sstar_map = parse_sstar_dict(row.get("jutsu_sstar"))
+                dirty_skill_cols = False
 
-                extra_skills = []
-                for j_field in ["summon_jutsu_id", "biju_jutsu_id"]:
-                    val = row.get(j_field)
-                    if val and int(val) > 0:
-                        extra_skills.append(int(val))
+                # Auto-migrate any misplaced Summon (type=1) or Biju (type=3) skill out of normal Ninjutsu slots!
+                for idx_k in range(5):
+                    sid_k = s_slots[idx_k]
+                    if sid_k > 0:
+                        sk_t = int((SKILL_BY_ID.get(sid_k) or {}).get("type", 0))
+                        if sk_t == 1:
+                            s_slots[idx_k] = 0
+                            old_st = int(sstar_map.pop(f"0-{idx_k}", 0) or 0)
+                            if sum_val == 0:
+                                sum_val = sid_k
+                                if old_st > 0:
+                                    sstar_map["1-0"] = old_st
+                            dirty_skill_cols = True
+                        elif sk_t == 3:
+                            s_slots[idx_k] = 0
+                            old_st = int(sstar_map.pop(f"0-{idx_k}", 0) or 0)
+                            if biju_val == 0:
+                                biju_val = sid_k
+                                if old_st > 0:
+                                    sstar_map["3-0"] = old_st
+                            dirty_skill_cols = True
+
+                nin_init, sum_init, biju_init = get_role_starter_skills(nid, row.get("special_jutsu_id") or 0)
+                if all(v == 0 for v in s_slots) and nin_init > 0:
+                    s_slots[0] = nin_init
+                    dirty_skill_cols = True
+                if sum_val == 0 and sum_init > 0 and all(v == 0 for v in s_slots[1:]):
+                    sum_val = sum_init
+                    dirty_skill_cols = True
+                if biju_val == 0 and biju_init > 0:
+                    biju_val = biju_init
+                    dirty_skill_cols = True
+
+                if dirty_skill_cols:
+                    cur.execute("""
+                        UPDATE player_ninjas
+                        SET jutsu_slot_1 = %s, jutsu_slot_2 = %s, jutsu_slot_3 = %s, jutsu_slot_4 = %s, jutsu_slot_5 = %s,
+                            summon_jutsu_id = %s, biju_jutsu_id = %s, jutsu_sstar = %s
+                        WHERE id = %s
+                    """, (s_slots[0], s_slots[1], s_slots[2], s_slots[3], s_slots[4], sum_val, biju_val, json.dumps(sstar_map), hid))
+
+                summon_arr = [sum_val] if sum_val > 0 else []
+                biju_arr = [biju_val] if biju_val > 0 else []
+                extra_skills = summon_arr + biju_arr
 
                 lv = max(1, int(row.get("level", 1) or 1))
                 base_hp = int(row.get("base_hp") or 300)
@@ -392,13 +510,12 @@ def get_player_full_data(user_identifier):
                 att = base_atk + (lv * 18)
                 defe = base_def + (lv * 14)
                 agi = base_spd + (lv * 10)
-                sstar_map = parse_sstar_dict(row.get("jutsu_sstar"))
                 sstar_bonus = sum(max(0, int(v)) * 12 for v in sstar_map.values())
                 power = int(att * 2.5 + defe * 2.0 + hp * 0.6 + agi * 1.5) + sstar_bonus
 
                 active_skill_ids = [sid for sid in s_slots if sid > 0] + extra_skills
                 if not active_skill_ids:
-                    active_skill_ids = [spec_j] if spec_j > 0 else [1149]
+                    active_skill_ids = [nin_init] if nin_init > 0 else ([sum_init] if sum_init > 0 else [1149])
                 q_val = max(1, min(8, int(row.get("quality", 1) or 1)))
 
                 hero_obj = {
@@ -410,7 +527,7 @@ def get_player_full_data(user_identifier):
                     "rxp": max(100, lv * 100),
                     "quality": q_val,
                     "chakra": [int(row.get("chakra_type") or 1)],
-                    "skill": [s_slots, extra_skills],
+                    "skill": [s_slots, summon_arr, [], biju_arr],
                     "sstar": sstar_map,
                     "skills": active_skill_ids,
                     "eskill": active_skill_ids,
@@ -567,8 +684,23 @@ def get_player_full_data(user_identifier):
                     func0_cd = 0
 
                 elif b_id == 5:
+                    # Summon School (Building 5) daily 1/1 free basic train + 24h CD
+                    last_f_date = pb.get("last_free_date") or ""
+                    if last_f_date != today_str:
+                        free_quota = 1
+                        cur.execute("""
+                            INSERT INTO player_buildings (user_id, building_id, level, last_produce_time, free_draws, last_free_date)
+                            VALUES (%s, 5, %s, %s, 1, %s)
+                            ON DUPLICATE KEY UPDATE free_draws = 1, last_free_date = %s
+                        """, (user_id, b_lv, last_time, today_str, today_str))
+                    else:
+                        free_quota = int(pb.get("free_draws") if pb.get("free_draws") is not None else 1)
                     if basic_last > 0 and (now_sec - basic_last) < 86400:
                         func0_cd = 86400 - (now_sec - basic_last)
+                    elif free_quota <= 0:
+                        func0_cd = 86400
+                    else:
+                        func0_cd = 0
 
                 if b_id == 17:
                     b_cds = [0, 0, 0, 0]
@@ -579,7 +711,7 @@ def get_player_full_data(user_identifier):
                     "id": b_id,
                     "lv": b_lv,
                     "state": 0,
-                    "num": free_quota if b_id in (1, 2, 3) else 0,
+                    "num": free_quota if b_id in (1, 2, 3, 5) else 0,
                     "cd": b_cds
                 }
 
@@ -894,9 +1026,10 @@ def execute_gacha(user_identifier, hut_type):
                     ninja = cur.fetchone()
 
                 is_main = 1 if (not has_ninja and i == 0) else 0
+                nin_init, sum_init, biju_init = get_role_starter_skills(ninja["id"], ninja.get("special_jutsu_id", 1149))
                 cur.execute(
-                    "INSERT INTO player_ninjas (user_id, ninja_id, level, exp, is_main, jutsu_slot_1) VALUES (%s, %s, 1, 0, %s, %s)",
-                    (user_id, ninja["id"], is_main, ninja.get("special_jutsu_id", 1149))
+                    "INSERT INTO player_ninjas (user_id, ninja_id, level, exp, is_main, jutsu_slot_1, summon_jutsu_id, biju_jutsu_id) VALUES (%s, %s, 1, 0, %s, %s, %s, %s)",
+                    (user_id, ninja["id"], is_main, nin_init, sum_init, biju_init)
                 )
                 p_id = cur.lastrowid
                 recruited_ninjas.append({
@@ -914,9 +1047,10 @@ def execute_gacha(user_identifier, hut_type):
                         cur.execute("SELECT * FROM master_ninjas WHERE grade = 'UR' AND gacha_available = 1 AND id BETWEEN 1 AND 221 ORDER BY RAND() LIMIT 1")
                         ur_ninja = cur.fetchone()
                         if ur_ninja:
+                            ur_nin, ur_sum, ur_biju = get_role_starter_skills(ur_ninja["id"], ur_ninja.get("special_jutsu_id", 1149))
                             cur.execute(
-                                "INSERT INTO player_ninjas (user_id, ninja_id, level, exp, is_main, jutsu_slot_1) VALUES (%s, %s, 1, 0, 0, %s)",
-                                (user_id, ur_ninja["id"], ur_ninja.get("special_jutsu_id", 1149))
+                                "INSERT INTO player_ninjas (user_id, ninja_id, level, exp, is_main, jutsu_slot_1, summon_jutsu_id, biju_jutsu_id) VALUES (%s, %s, 1, 0, 0, %s, %s, %s)",
+                                (user_id, ur_ninja["id"], ur_nin, ur_sum, ur_biju)
                             )
                             ur_pid = cur.lastrowid
                             recruited_ninjas.append({
@@ -932,9 +1066,10 @@ def execute_gacha(user_identifier, hut_type):
                         cur.execute("SELECT * FROM master_ninjas WHERE grade = 'UR' AND gacha_available = 1 AND id BETWEEN 1 AND 221 ORDER BY RAND() LIMIT 1")
                         ur_ninja = cur.fetchone()
                         if ur_ninja:
+                            ur_nin, ur_sum, ur_biju = get_role_starter_skills(ur_ninja["id"], ur_ninja.get("special_jutsu_id", 1149))
                             cur.execute(
-                                "INSERT INTO player_ninjas (user_id, ninja_id, level, exp, is_main, jutsu_slot_1) VALUES (%s, %s, 1, 0, 0, %s)",
-                                (user_id, ur_ninja["id"], ur_ninja.get("special_jutsu_id", 1149))
+                                "INSERT INTO player_ninjas (user_id, ninja_id, level, exp, is_main, jutsu_slot_1, summon_jutsu_id, biju_jutsu_id) VALUES (%s, %s, 1, 0, 0, %s, %s, %s)",
+                                (user_id, ur_ninja["id"], ur_nin, ur_sum, ur_biju)
                             )
                             ur_pid = cur.lastrowid
                             recruited_ninjas.append({
@@ -1324,18 +1459,21 @@ async def handler(websocket):
                     await websocket.send(json.dumps(reply))
 
                 elif isinstance(source, dict) and "studySkill" in source:
-                    # Client Jutsu Training (Building 2 - Ninjutsu School)
+                    # Client Skill Training:
+                    # - type == 0 -> Building 2 (Ninjutsu School / NinJaSchoolScene)
+                    # - type == 1 -> Building 5 (Summon School / TongLingXueYuanScene)
                     s_info = source["studySkill"]
+                    s_cat = 0
                     st_type = 0
                     hid = 0
                     idx = -1
                     if isinstance(s_info, dict):
-                        # Note: client always sends d.type = 0 (skill category 0 = Ninjutsu), while d.studyType is 0 (Scroll) or 1 (50-Gold Advanced)!
-                        st_type = int(s_info.get("studyType", s_info.get("type", 0)) or 0)
+                        s_cat = int(s_info.get("type", 0) or 0)
+                        st_type = int(s_info.get("studyType", 0) or 0)
                         hid = int(s_info.get("hid", s_info.get("key", s_info.get("id", 0))) or 0)
                         raw_idx = s_info.get("idx", -1)
                         idx = int(raw_idx) if raw_idx is not None else -1
-                    print(f"[*] Received studySkill: studyType={st_type}, hid={hid}, idx={idx} from {current_user}", flush=True)
+                    print(f"[*] Received studySkill: category={s_cat}, studyType={st_type}, hid={hid}, idx={idx} from {current_user}", flush=True)
 
                     conn_ss = get_db()
                     try:
@@ -1349,120 +1487,180 @@ async def handler(websocket):
                             if u_row:
                                 cur_uid = u_row["id"]
 
-                            now_sec = int(time.time())
-                            today_str = today_wib_str()
-                            c_ss.execute("SELECT * FROM player_buildings WHERE user_id = %s AND building_id = 2", (cur_uid,))
-                            pb2 = c_ss.fetchone()
-
-                            free_draws = 5
-                            if pb2:
-                                if pb2.get("last_free_date") == today_str:
-                                    free_draws = int(pb2.get("free_draws") if pb2.get("free_draws") is not None else 5)
-                                else:
-                                    free_draws = 5
-
-                            if st_type == 0:
-                                if free_draws > 0:
-                                    free_draws -= 1
-                                    c_ss.execute("""
-                                        INSERT INTO player_buildings (user_id, building_id, level, last_basic_time, free_draws, last_free_date)
-                                        VALUES (%s, 2, 10, %s, %s, %s)
-                                        ON DUPLICATE KEY UPDATE last_basic_time = %s, free_draws = %s, last_free_date = %s
-                                    """, (cur_uid, now_sec, free_draws, today_str, now_sec, free_draws, today_str))
-                                else:
-                                    silver_cost = 30000
-                                    cur_silv = int(u_row.get("silver") or 0)
-                                    if cur_silv >= silver_cost:
-                                        c_ss.execute("UPDATE users SET silver = silver - %s WHERE id = %s", (silver_cost, cur_uid))
-                            else:
-                                gold_cost = 50
-                                cur_gold = int(u_row.get("gold") or 0)
-                                if cur_gold >= gold_cost:
-                                    c_ss.execute("UPDATE users SET gold = gold - %s WHERE id = %s", (gold_cost, cur_uid))
-
                             if hid <= 0:
                                 c_ss.execute("SELECT id FROM player_ninjas WHERE user_id = %s ORDER BY is_main DESC, id ASC LIMIT 1", (cur_uid,))
                                 pn_row = c_ss.fetchone()
                                 if pn_row:
                                     hid = int(pn_row["id"])
 
-                            # Read current 5 slots + starter special_jutsu_id accurately (0 = empty)
-                            c_ss.execute("""
-                                SELECT pn.jutsu_slot_1, pn.jutsu_slot_2, pn.jutsu_slot_3, pn.jutsu_slot_4, pn.jutsu_slot_5,
-                                       mn.special_jutsu_id
-                                FROM player_ninjas pn
-                                LEFT JOIN master_ninjas mn ON mn.id = pn.ninja_id
-                                WHERE pn.id = %s AND pn.user_id = %s
-                            """, (hid, cur_uid))
-                            pn_slots = c_ss.fetchone() or {}
-                            slots = [int(pn_slots.get(f"jutsu_slot_{k}") or 0) for k in range(1, 6)]
-                            spec_sid = int(pn_slots.get("special_jutsu_id") or 0)
-                            if all(v == 0 for v in slots) and spec_sid > 0:
-                                slots[0] = spec_sid
-                                c_ss.execute("UPDATE player_ninjas SET jutsu_slot_1 = %s WHERE id = %s AND user_id = %s", (spec_sid, hid, cur_uid))
+                            now_sec = int(time.time())
+                            today_str = today_wib_str()
 
-                            owned_sids = [s for s in slots if s > 0]
-                            excl_clause = ""
-                            excl_params = []
-                            if owned_sids:
-                                placeholders = ",".join(["%s"] * len(owned_sids))
-                                excl_clause = f" AND id NOT IN ({placeholders})"
-                                excl_params = owned_sids
+                            if s_cat == 1:
+                                # === SUMMON SCHOOL (Building 5 - TongLingXueYuanScene) ===
+                                c_ss.execute("SELECT * FROM player_buildings WHERE user_id = %s AND building_id = 5", (cur_uid,))
+                                pb5 = c_ss.fetchone()
+                                free_draws5 = 1
+                                if pb5 and pb5.get("last_free_date") == today_str:
+                                    free_draws5 = int(pb5.get("free_draws") if pb5.get("free_draws") is not None else 1)
 
-                            # Free basic training (studyType 0) draws authentic standard jutsus; Advanced (studyType > 0) draws higher grade jutsus
-                            if st_type == 0:
-                                c_ss.execute(f"SELECT id, name, grade FROM master_jutsus WHERE id BETWEEN 1001 AND 1200 AND quality <= 2 AND icon IS NOT NULL AND icon != ''{excl_clause} ORDER BY RAND() LIMIT 1", excl_params)
-                            else:
-                                c_ss.execute(f"SELECT id, name, grade FROM master_jutsus WHERE id BETWEEN 1001 AND 1250 AND icon IS NOT NULL AND icon != ''{excl_clause} ORDER BY RAND() LIMIT 1", excl_params)
-                            j_skill = c_ss.fetchone()
-                            if not j_skill:
-                                c_ss.execute(f"SELECT id, name, grade FROM master_jutsus WHERE id BETWEEN 1001 AND 1200{excl_clause} ORDER BY RAND() LIMIT 1", excl_params)
-                                j_skill = c_ss.fetchone()
-                            new_skill_id = int(j_skill["id"] if j_skill else 1007)
-                            print(f"[+] studySkill: rolled skill {new_skill_id} ({j_skill['name'] if j_skill else 'Kagura Shuriken'}) for user {cur_uid} (hid={hid})", flush=True)
+                                if st_type == 0:
+                                    if free_draws5 > 0:
+                                        free_draws5 -= 1
+                                        c_ss.execute("""
+                                            INSERT INTO player_buildings (user_id, building_id, level, last_basic_time, free_draws, last_free_date)
+                                            VALUES (%s, 5, 10, %s, %s, %s)
+                                            ON DUPLICATE KEY UPDATE last_basic_time = %s, free_draws = %s, last_free_date = %s
+                                        """, (cur_uid, now_sec, free_draws5, today_str, now_sec, free_draws5, today_str))
+                                    else:
+                                        gold_cost = 98
+                                        cur_gold = int(u_row.get("gold") or 0)
+                                        if cur_gold >= gold_cost:
+                                            c_ss.execute("UPDATE users SET gold = gold - %s WHERE id = %s", (gold_cost, cur_uid))
+                                else:
+                                    gold_cost = 298
+                                    cur_gold = int(u_row.get("gold") or 0)
+                                    if cur_gold >= gold_cost:
+                                        c_ss.execute("UPDATE users SET gold = gold - %s WHERE id = %s", (gold_cost, cur_uid))
 
-                            # Determine unlocked slot count (4 slots normally; 5 slots when vip_level >= unlockSkillLv=3)
-                            vip_lv = int(u_row.get("vip_level") or 0)
-                            unlocked_count = 5 if vip_lv >= 3 else 4
+                                c_ss.execute("""
+                                    SELECT pn.ninja_id, pn.summon_jutsu_id, pn.jutsu_sstar, mn.special_jutsu_id
+                                    FROM player_ninjas pn
+                                    LEFT JOIN master_ninjas mn ON mn.id = pn.ninja_id
+                                    WHERE pn.id = %s AND pn.user_id = %s
+                                """, (hid, cur_uid))
+                                pn_sum = c_ss.fetchone() or {}
+                                cur_sum_sid = int(pn_sum.get("summon_jutsu_id") or 0)
+                                if cur_sum_sid <= 0:
+                                    _, sum_init, _ = get_role_starter_skills(pn_sum.get("ninja_id"), pn_sum.get("special_jutsu_id") or 0)
+                                    if sum_init > 0:
+                                        cur_sum_sid = sum_init
+                                        c_ss.execute("UPDATE player_ninjas SET summon_jutsu_id = %s WHERE id = %s AND user_id = %s", (cur_sum_sid, hid, cur_uid))
 
-                            empty_slot_idx = -1
-                            for s_idx in range(unlocked_count):
-                                if slots[s_idx] == 0:
-                                    empty_slot_idx = s_idx
-                                    break
+                                new_skill_id = roll_school_skill(1, st_type, [cur_sum_sid] if cur_sum_sid > 0 else [])
+                                sk_meta = SKILL_BY_ID.get(new_skill_id) or {}
+                                print(f"[+] SummonSchool studySkill: rolled summon {new_skill_id} ({sk_meta.get('alt', 'Summon')}, imgTls={sk_meta.get('imgTls')}) for user {cur_uid} (hid={hid})", flush=True)
 
-                            if empty_slot_idx >= 0:
-                                # Empty slot available -> equip directly, NO Replace dialog!
-                                target_col = f"jutsu_slot_{empty_slot_idx + 1}"
-                                c_ss.execute(f"UPDATE player_ninjas SET {target_col} = %s, pending_jutsu_id = 0 WHERE id = %s AND user_id = %s", (new_skill_id, hid, cur_uid))
-                                conn_ss.commit()
-                                oper_param = {
-                                    "sid": new_skill_id,
-                                    "replace": 0
-                                }
-                                lesson_payload = {"pending": None}
-                                print(f"[+] studySkill: equipped {new_skill_id} directly into empty {target_col} on hid={hid}", flush=True)
-                            else:
-                                # All unlocked slots are genuinely full -> hold pending skill and open Replace dialog!
-                                c_ss.execute("UPDATE player_ninjas SET pending_jutsu_id = 0 WHERE user_id = %s", (cur_uid,))
-                                c_ss.execute("UPDATE player_ninjas SET pending_jutsu_id = %s WHERE id = %s AND user_id = %s", (new_skill_id, hid, cur_uid))
-                                conn_ss.commit()
-                                rep_idx = idx if 0 <= idx < unlocked_count else 0
-                                current_sid = slots[rep_idx] or slots[0]
-                                oper_param = {
-                                    "sid": new_skill_id,
-                                    "replace": 1,
-                                    "idList": [new_skill_id, current_sid]
-                                }
-                                lesson_payload = {
-                                    "pending": {
-                                        "hid": hid,
-                                        "idx": rep_idx,
+                                if cur_sum_sid <= 0:
+                                    sstar_d = parse_sstar_dict(pn_sum.get("jutsu_sstar"))
+                                    sstar_d["1-0"] = 0
+                                    c_ss.execute(
+                                        "UPDATE player_ninjas SET summon_jutsu_id = %s, pending_jutsu_id = 0, jutsu_sstar = %s WHERE id = %s AND user_id = %s",
+                                        (new_skill_id, json.dumps(sstar_d), hid, cur_uid)
+                                    )
+                                    conn_ss.commit()
+                                    oper_param = {"sid": new_skill_id, "replace": 0}
+                                    lesson_payload = {"pending": None}
+                                else:
+                                    c_ss.execute("UPDATE player_ninjas SET pending_jutsu_id = 0 WHERE user_id = %s", (cur_uid,))
+                                    c_ss.execute("UPDATE player_ninjas SET pending_jutsu_id = %s WHERE id = %s AND user_id = %s", (new_skill_id, hid, cur_uid))
+                                    conn_ss.commit()
+                                    oper_param = {
                                         "sid": new_skill_id,
-                                        "currentSid": current_sid
+                                        "replace": 1,
+                                        "idList": [new_skill_id, cur_sum_sid]
                                     }
-                                }
-                                print(f"[+] studySkill: all {unlocked_count} slots full on hid={hid}, prompting replace for {new_skill_id}", flush=True)
+                                    lesson_payload = {
+                                        "pending": {
+                                            "hid": hid,
+                                            "idx": 0,
+                                            "type": 1,
+                                            "sid": new_skill_id,
+                                            "currentSid": cur_sum_sid
+                                        }
+                                    }
+
+                            else:
+                                # === NINJUTSU SCHOOL (Building 2 - NinJaSchoolScene) ===
+                                c_ss.execute("SELECT * FROM player_buildings WHERE user_id = %s AND building_id = 2", (cur_uid,))
+                                pb2 = c_ss.fetchone()
+
+                                free_draws = 5
+                                if pb2 and pb2.get("last_free_date") == today_str:
+                                    free_draws = int(pb2.get("free_draws") if pb2.get("free_draws") is not None else 5)
+
+                                if st_type == 0:
+                                    if free_draws > 0:
+                                        free_draws -= 1
+                                        c_ss.execute("""
+                                            INSERT INTO player_buildings (user_id, building_id, level, last_basic_time, free_draws, last_free_date)
+                                            VALUES (%s, 2, 10, %s, %s, %s)
+                                            ON DUPLICATE KEY UPDATE last_basic_time = %s, free_draws = %s, last_free_date = %s
+                                        """, (cur_uid, now_sec, free_draws, today_str, now_sec, free_draws, today_str))
+                                    else:
+                                        silver_cost = 30000
+                                        cur_silv = int(u_row.get("silver") or 0)
+                                        if cur_silv >= silver_cost:
+                                            c_ss.execute("UPDATE users SET silver = silver - %s WHERE id = %s", (silver_cost, cur_uid))
+                                else:
+                                    gold_cost = 50
+                                    cur_gold = int(u_row.get("gold") or 0)
+                                    if cur_gold >= gold_cost:
+                                        c_ss.execute("UPDATE users SET gold = gold - %s WHERE id = %s", (gold_cost, cur_uid))
+
+                                # Read current 5 slots + starter Ninjutsu accurately (0 = empty)
+                                c_ss.execute("""
+                                    SELECT pn.ninja_id, pn.jutsu_slot_1, pn.jutsu_slot_2, pn.jutsu_slot_3, pn.jutsu_slot_4, pn.jutsu_slot_5,
+                                           mn.special_jutsu_id
+                                    FROM player_ninjas pn
+                                    LEFT JOIN master_ninjas mn ON mn.id = pn.ninja_id
+                                    WHERE pn.id = %s AND pn.user_id = %s
+                                """, (hid, cur_uid))
+                                pn_slots = c_ss.fetchone() or {}
+                                slots = [int(pn_slots.get(f"jutsu_slot_{k}") or 0) for k in range(1, 6)]
+                                nin_init, _, _ = get_role_starter_skills(pn_slots.get("ninja_id"), pn_slots.get("special_jutsu_id") or 0)
+                                if all(v == 0 for v in slots) and nin_init > 0:
+                                    slots[0] = nin_init
+                                    c_ss.execute("UPDATE player_ninjas SET jutsu_slot_1 = %s WHERE id = %s AND user_id = %s", (nin_init, hid, cur_uid))
+
+                                owned_sids = [s for s in slots if s > 0]
+                                new_skill_id = roll_school_skill(0, st_type, owned_sids)
+                                sk_meta = SKILL_BY_ID.get(new_skill_id) or {}
+                                print(f"[+] NinjutsuSchool studySkill: rolled ninjutsu {new_skill_id} ({sk_meta.get('alt', 'Ninjutsu')}) for user {cur_uid} (hid={hid})", flush=True)
+
+                                # Determine unlocked slot count (4 slots normally; 5 slots when vip_level >= unlockSkillLv=3)
+                                vip_lv = int(u_row.get("vip_level") or 0)
+                                unlocked_count = 5 if vip_lv >= 3 else 4
+
+                                empty_slot_idx = -1
+                                for s_idx in range(unlocked_count):
+                                    if slots[s_idx] == 0:
+                                        empty_slot_idx = s_idx
+                                        break
+
+                                if empty_slot_idx >= 0:
+                                    # Empty slot available -> equip directly, NO Replace dialog!
+                                    target_col = f"jutsu_slot_{empty_slot_idx + 1}"
+                                    c_ss.execute(f"UPDATE player_ninjas SET {target_col} = %s, pending_jutsu_id = 0 WHERE id = %s AND user_id = %s", (new_skill_id, hid, cur_uid))
+                                    conn_ss.commit()
+                                    oper_param = {
+                                        "sid": new_skill_id,
+                                        "replace": 0
+                                    }
+                                    lesson_payload = {"pending": None}
+                                    print(f"[+] studySkill: equipped {new_skill_id} directly into empty {target_col} on hid={hid}", flush=True)
+                                else:
+                                    # All unlocked slots are genuinely full -> hold pending skill and open Replace dialog!
+                                    c_ss.execute("UPDATE player_ninjas SET pending_jutsu_id = 0 WHERE user_id = %s", (cur_uid,))
+                                    c_ss.execute("UPDATE player_ninjas SET pending_jutsu_id = %s WHERE id = %s AND user_id = %s", (new_skill_id, hid, cur_uid))
+                                    conn_ss.commit()
+                                    rep_idx = idx if 0 <= idx < unlocked_count else 0
+                                    current_sid = slots[rep_idx] or slots[0]
+                                    oper_param = {
+                                        "sid": new_skill_id,
+                                        "replace": 1,
+                                        "idList": [new_skill_id, current_sid]
+                                    }
+                                    lesson_payload = {
+                                        "pending": {
+                                            "hid": hid,
+                                            "idx": rep_idx,
+                                            "type": 0,
+                                            "sid": new_skill_id,
+                                            "currentSid": current_sid
+                                        }
+                                    }
+                                    print(f"[+] studySkill: all {unlocked_count} slots full on hid={hid}, prompting replace for {new_skill_id}", flush=True)
 
                             up_data = get_player_full_data(cur_uid)
 
@@ -1527,29 +1725,37 @@ async def handler(websocket):
                                 if pn_row:
                                     r_hid = int(pn_row["id"])
 
-                            slot_num = (r_idx + 1) if 0 <= r_idx <= 4 else 1
-                            slot_col = f"jutsu_slot_{slot_num}"
                             gained_sp = 0
-
                             if r_sid > 0 and r_hid > 0:
-                                # Read old replaced jutsu & its star upgrades so we automatically convert the replaced jutsu into SP!
-                                c_rs.execute(f"SELECT {slot_col} AS old_sid, jutsu_sstar FROM player_ninjas WHERE id = %s AND user_id = %s", (r_hid, cur_uid))
+                                new_sk_type = int((SKILL_BY_ID.get(r_sid) or {}).get("type", 0))
+                                if new_sk_type == 1:
+                                    target_col = "summon_jutsu_id"
+                                    sstar_key = "1-0"
+                                elif new_sk_type == 3:
+                                    target_col = "biju_jutsu_id"
+                                    sstar_key = "3-0"
+                                else:
+                                    slot_num = (r_idx + 1) if 0 <= r_idx <= 4 else 1
+                                    target_col = f"jutsu_slot_{slot_num}"
+                                    sstar_key = f"0-{slot_num - 1}"
+
+                                # Read old replaced skill & its star upgrades so we automatically convert the replaced skill into SP!
+                                c_rs.execute(f"SELECT {target_col} AS old_sid, jutsu_sstar FROM player_ninjas WHERE id = %s AND user_id = %s", (r_hid, cur_uid))
                                 old_row = c_rs.fetchone() or {}
                                 old_sid = int(old_row.get("old_sid") or 0)
                                 sstar_dict = parse_sstar_dict(old_row.get("jutsu_sstar"))
-                                sstar_key = f"0-{slot_num - 1}"
                                 old_steps = int(sstar_dict.get(sstar_key, 0) or 0)
                                 if old_sid > 0:
                                     gained_sp = calc_jutsu_sp_gain(c_rs, old_sid, old_steps)
-                                # Reset star progress on that slot for the newly equipped jutsu
+                                # Reset star progress on that slot for the newly equipped skill
                                 sstar_dict[sstar_key] = 0
                                 c_rs.execute(
-                                    f"UPDATE player_ninjas SET {slot_col} = %s, pending_jutsu_id = 0, jutsu_sstar = %s WHERE id = %s AND user_id = %s",
+                                    f"UPDATE player_ninjas SET {target_col} = %s, pending_jutsu_id = 0, jutsu_sstar = %s WHERE id = %s AND user_id = %s",
                                     (r_sid, json.dumps(sstar_dict), r_hid, cur_uid)
                                 )
                                 if gained_sp > 0:
                                     c_rs.execute("UPDATE users SET spoint = COALESCE(spoint, 0) + %s WHERE id = %s", (gained_sp, cur_uid))
-                                    print(f"[+] replaceSkill: converted old jutsu {old_sid} into +{gained_sp} SP for user {cur_uid}", flush=True)
+                                    print(f"[+] replaceSkill ({target_col}): converted old skill {old_sid} into +{gained_sp} SP for user {cur_uid}", flush=True)
                             else:
                                 c_rs.execute("UPDATE player_ninjas SET pending_jutsu_id = 0 WHERE user_id = %s", (cur_uid,))
                             conn_rs.commit()
@@ -1558,6 +1764,7 @@ async def handler(websocket):
 
                             await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
 
+                            # IMPORTANT: "player" MUST come BEFORE "heros" so UserData.spoint updates BEFORE NinJaSchoolScene.onChangeRoleData refreshes spointTF!
                             src_payload = {
                                 "operResult": {
                                     "type": 17,
@@ -1568,8 +1775,8 @@ async def handler(websocket):
                                 "skillLesson": {
                                     "pending": None
                                 },
-                                "heros": up_data["heros"],
-                                "player": up_data["player"]
+                                "player": up_data["player"],
+                                "heros": up_data["heros"]
                             }
                             if gained_sp > 0:
                                 src_payload["nhPopup"] = {"sp": gained_sp}
@@ -1584,7 +1791,7 @@ async def handler(websocket):
                         conn_rs.close()
 
                 elif isinstance(source, dict) and "giveupSkill" in source:
-                    # "Change to SP" button when jutsu slots are full -> converts pending_jutsu_id into Specialization Points (SP)!
+                    # "Change to SP" / Cancel button when slots are full -> converts pending_jutsu_id into Specialization Points (SP)!
                     print(f"[*] Received giveupSkill (Change to SP) from {current_user}", flush=True)
                     gained_sp = 0
                     cur_uid = 1
@@ -1607,7 +1814,7 @@ async def handler(websocket):
                                     gained_sp = calc_jutsu_sp_gain(c_gu, pend_sid, 0)
                                     if gained_sp > 0:
                                         c_gu.execute("UPDATE users SET spoint = COALESCE(spoint, 0) + %s WHERE id = %s", (gained_sp, cur_uid))
-                                        print(f"[+] giveupSkill (Change to SP): converted jutsu {pend_sid} into +{gained_sp} SP for user {cur_uid}", flush=True)
+                                        print(f"[+] giveupSkill (Change to SP): converted skill {pend_sid} into +{gained_sp} SP for user {cur_uid}", flush=True)
 
                             c_gu.execute("UPDATE player_ninjas SET pending_jutsu_id = 0 WHERE user_id = %s", (cur_uid,))
                             conn_gu.commit()
@@ -1616,6 +1823,7 @@ async def handler(websocket):
                         conn_gu.close()
 
                     await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
+                    # IMPORTANT: include BOTH "player" and "heros" with "player" FIRST so NinJaSchoolScene.onChangeRoleData updates spointTF live on screen!
                     src_payload = {
                         "operResult": {
                             "type": 17,
@@ -1625,7 +1833,8 @@ async def handler(websocket):
                         "skillLesson": {
                             "pending": None
                         },
-                        "player": up_data["player"]
+                        "player": up_data["player"],
+                        "heros": up_data["heros"]
                     }
                     if gained_sp > 0:
                         src_payload["nhPopup"] = {"sp": gained_sp}
@@ -1641,10 +1850,12 @@ async def handler(websocket):
                     f_info = source["forgetSkill"]
                     f_hid = 0
                     f_idx = 0
+                    f_type = 0
                     if isinstance(f_info, dict):
                         f_hid = int(f_info.get("hid", f_info.get("key", 0)) or 0)
                         f_idx = int(f_info.get("idx", 0) or 0)
-                    print(f"[*] Received forgetSkill: hid={f_hid}, idx={f_idx} from {current_user}", flush=True)
+                        f_type = int(f_info.get("type", 0) or 0)
+                    print(f"[*] Received forgetSkill: hid={f_hid}, idx={f_idx}, type={f_type} from {current_user}", flush=True)
                     gained_sp = 0
                     conn_fs = get_db()
                     try:
@@ -1657,24 +1868,35 @@ async def handler(websocket):
                             u_row = c_fs.fetchone()
                             if u_row:
                                 cur_uid = u_row["id"]
-                            if f_hid > 0 and 0 <= f_idx <= 4:
-                                slot_col = f"jutsu_slot_{f_idx + 1}"
-                                c_fs.execute(f"SELECT {slot_col} AS old_sid, jutsu_sstar FROM player_ninjas WHERE id = %s AND user_id = %s", (f_hid, cur_uid))
-                                old_row = c_fs.fetchone() or {}
-                                old_sid = int(old_row.get("old_sid") or 0)
-                                sstar_dict = parse_sstar_dict(old_row.get("jutsu_sstar"))
-                                sstar_key = f"0-{f_idx}"
-                                old_steps = int(sstar_dict.get(sstar_key, 0) or 0)
-                                if old_sid > 0:
-                                    gained_sp = calc_jutsu_sp_gain(c_fs, old_sid, old_steps)
-                                sstar_dict[sstar_key] = 0
-                                c_fs.execute(
-                                    f"UPDATE player_ninjas SET {slot_col} = 0, jutsu_sstar = %s WHERE id = %s AND user_id = %s",
-                                    (json.dumps(sstar_dict), f_hid, cur_uid)
-                                )
-                                if gained_sp > 0:
-                                    c_fs.execute("UPDATE users SET spoint = COALESCE(spoint, 0) + %s WHERE id = %s", (gained_sp, cur_uid))
-                                conn_fs.commit()
+                            if f_hid > 0:
+                                slot_col = None
+                                sstar_key = None
+                                if f_type == 1:
+                                    slot_col = "summon_jutsu_id"
+                                    sstar_key = "1-0"
+                                elif f_type == 3:
+                                    slot_col = "biju_jutsu_id"
+                                    sstar_key = "3-0"
+                                elif 0 <= f_idx <= 4:
+                                    slot_col = f"jutsu_slot_{f_idx + 1}"
+                                    sstar_key = f"0-{f_idx}"
+
+                                if slot_col and sstar_key:
+                                    c_fs.execute(f"SELECT {slot_col} AS old_sid, jutsu_sstar FROM player_ninjas WHERE id = %s AND user_id = %s", (f_hid, cur_uid))
+                                    old_row = c_fs.fetchone() or {}
+                                    old_sid = int(old_row.get("old_sid") or 0)
+                                    sstar_dict = parse_sstar_dict(old_row.get("jutsu_sstar"))
+                                    old_steps = int(sstar_dict.get(sstar_key, 0) or 0)
+                                    if old_sid > 0:
+                                        gained_sp = calc_jutsu_sp_gain(c_fs, old_sid, old_steps)
+                                    sstar_dict[sstar_key] = 0
+                                    c_fs.execute(
+                                        f"UPDATE player_ninjas SET {slot_col} = 0, jutsu_sstar = %s WHERE id = %s AND user_id = %s",
+                                        (json.dumps(sstar_dict), f_hid, cur_uid)
+                                    )
+                                    if gained_sp > 0:
+                                        c_fs.execute("UPDATE users SET spoint = COALESCE(spoint, 0) + %s WHERE id = %s", (gained_sp, cur_uid))
+                                    conn_fs.commit()
                             up_data = get_player_full_data(cur_uid)
                             await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
                             src_payload = {
@@ -1683,8 +1905,8 @@ async def handler(websocket):
                                     "res": 0,
                                     "success": True
                                 },
-                                "heros": up_data["heros"],
-                                "player": up_data["player"]
+                                "player": up_data["player"],
+                                "heros": up_data["heros"]
                             }
                             if gained_sp > 0:
                                 src_payload["nhPopup"] = {"sp": gained_sp}
@@ -1698,7 +1920,7 @@ async def handler(websocket):
                         conn_fs.close()
 
                 elif isinstance(source, dict) and "upSkill" in source:
-                    # Upgrade equipped Ninjutsu star & quality using Specialization Points (SP / spoint)!
+                    # Upgrade equipped Ninjutsu / Summon / Biju star & quality using Specialization Points (SP / spoint)!
                     u_info = source["upSkill"]
                     u_hid = 0
                     u_idx = 0
@@ -1730,22 +1952,29 @@ async def handler(websocket):
                             c_us.execute("SELECT * FROM player_ninjas WHERE id = %s AND user_id = %s", (u_hid, cur_uid))
                             pn_row = c_us.fetchone() or {}
                             target_sid = 0
+                            sstar_key = f"{u_type}-{u_idx}"
                             if u_type == 0 and 0 <= u_idx <= 4:
                                 target_sid = int(pn_row.get(f"jutsu_slot_{u_idx + 1}") or 0)
+                                sstar_key = f"0-{u_idx}"
                             elif u_type == 1:
-                                extra = [int(pn_row.get(col) or 0) for col in ("summon_jutsu_id", "biju_jutsu_id") if int(pn_row.get(col) or 0) > 0]
-                                if 0 <= u_idx < len(extra):
-                                    target_sid = extra[u_idx]
+                                target_sid = int(pn_row.get("summon_jutsu_id") or 0)
+                                sstar_key = "1-0"
+                            elif u_type == 3:
+                                target_sid = int(pn_row.get("biju_jutsu_id") or 0)
+                                sstar_key = "3-0"
 
                             sstar_dict = parse_sstar_dict(pn_row.get("jutsu_sstar"))
-                            sstar_key = f"{u_type}-{u_idx}"
                             cur_steps = max(0, int(sstar_dict.get(sstar_key, 0) or 0))
 
                             up_ok = False
                             if target_sid > 0:
-                                c_us.execute("SELECT quality FROM master_jutsus WHERE id = %s LIMIT 1", (target_sid,))
-                                mj_row = c_us.fetchone()
-                                base_q = max(1, min(8, int((mj_row or {}).get("quality") or 2)))
+                                sk_tbl = SKILL_BY_ID.get(target_sid) or {}
+                                if sk_tbl.get("quality"):
+                                    base_q = max(1, min(8, int(sk_tbl.get("quality") or 2)))
+                                else:
+                                    c_us.execute("SELECT quality FROM master_jutsus WHERE id = %s LIMIT 1", (target_sid,))
+                                    mj_row = c_us.fetchone()
+                                    base_q = max(1, min(8, int((mj_row or {}).get("quality") or 2)))
                                 cur_q = min(8, base_q + (cur_steps // 4))
                                 cur_star = cur_steps % 4
 
@@ -1764,7 +1993,7 @@ async def handler(websocket):
                                         c_us.execute("UPDATE player_ninjas SET jutsu_sstar = %s WHERE id = %s AND user_id = %s", (json.dumps(sstar_dict), u_hid, cur_uid))
                                         conn_us.commit()
                                         up_ok = True
-                                        print(f"[+] upSkill success: hid={u_hid}, sid={target_sid}, steps={cur_steps + 1}, cost={sp_cost} SP", flush=True)
+                                        print(f"[+] upSkill success: hid={u_hid}, sid={target_sid}, key={sstar_key}, steps={cur_steps + 1}, cost={sp_cost} SP", flush=True)
 
                             up_data = get_player_full_data(cur_uid)
                             await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
@@ -1777,14 +2006,90 @@ async def handler(websocket):
                                         "success": up_ok,
                                         "param": target_sid
                                     },
-                                    "heros": up_data["heros"],
-                                    "player": up_data["player"]
+                                    "player": up_data["player"],
+                                    "heros": up_data["heros"]
                                 },
                                 "timeStamp": now_ms()
                             }
                             await websocket.send(json.dumps(reply))
                     finally:
                         conn_us.close()
+
+                elif isinstance(source, dict) and "transferSummon" in source:
+                    # Summon School "Transfer" button: swap summon_jutsu_id & sstar["1-0"] between srcId and tarId
+                    ts_info = source.get("transferSummon") or {}
+                    src_hid = int(ts_info.get("srcId") or 0) if isinstance(ts_info, dict) else 0
+                    tar_hid = int(ts_info.get("tarId") or 0) if isinstance(ts_info, dict) else 0
+                    print(f"[*] Received transferSummon: srcId={src_hid}, tarId={tar_hid} from {current_user}", flush=True)
+
+                    conn_ts = get_db()
+                    try:
+                        with conn_ts.cursor() as c_ts:
+                            cur_uid = 1
+                            if str(current_user).isdigit():
+                                c_ts.execute("SELECT * FROM users WHERE id = %s", (int(current_user),))
+                            else:
+                                c_ts.execute("SELECT * FROM users WHERE username = %s OR email = %s", (str(current_user), str(current_user)))
+                            u_row = c_ts.fetchone() or {}
+                            if u_row:
+                                cur_uid = int(u_row["id"])
+
+                            ts_res = {"ok": 0, "msg": "Invalid ninja selection"}
+                            if src_hid > 0 and tar_hid > 0 and src_hid != tar_hid:
+                                c_ts.execute("SELECT id, summon_jutsu_id, jutsu_sstar FROM player_ninjas WHERE id = %s AND user_id = %s", (src_hid, cur_uid))
+                                src_row = c_ts.fetchone()
+                                c_ts.execute("SELECT id, summon_jutsu_id, jutsu_sstar FROM player_ninjas WHERE id = %s AND user_id = %s", (tar_hid, cur_uid))
+                                tar_row = c_ts.fetchone()
+                                if src_row and tar_row:
+                                    src_sid = int(src_row.get("summon_jutsu_id") or 0)
+                                    tar_sid = int(tar_row.get("summon_jutsu_id") or 0)
+                                    if src_sid <= 0:
+                                        ts_res = {"ok": 0, "msg": "Source ninja has no Summon skill"}
+                                    else:
+                                        src_sstar = parse_sstar_dict(src_row.get("jutsu_sstar"))
+                                        tar_sstar = parse_sstar_dict(tar_row.get("jutsu_sstar"))
+                                        src_steps = max(0, int(src_sstar.get("1-0", 0) or 0))
+                                        tar_steps = max(0, int(tar_sstar.get("1-0", 0) or 0))
+
+                                        base_q = max(1, min(8, int((SKILL_BY_ID.get(src_sid) or {}).get("quality") or 1)))
+                                        eff_q = min(8, base_q + (src_steps // 4))
+                                        cost_table = [0, 5, 10, 30, 500, 1000, 1250, 1500]
+                                        gold_cost = cost_table[eff_q - 1]
+                                        cur_gold = int(u_row.get("gold") or 0)
+
+                                        if cur_gold < gold_cost:
+                                            ts_res = {"ok": 0, "msg": f"Not enough Gold ({gold_cost} required)"}
+                                        else:
+                                            if gold_cost > 0:
+                                                c_ts.execute("UPDATE users SET gold = gold - %s WHERE id = %s", (gold_cost, cur_uid))
+                                            src_sstar["1-0"] = tar_steps if tar_sid > 0 else 0
+                                            tar_sstar["1-0"] = src_steps
+                                            c_ts.execute(
+                                                "UPDATE player_ninjas SET summon_jutsu_id = %s, jutsu_sstar = %s WHERE id = %s AND user_id = %s",
+                                                (tar_sid, json.dumps(src_sstar), src_hid, cur_uid)
+                                            )
+                                            c_ts.execute(
+                                                "UPDATE player_ninjas SET summon_jutsu_id = %s, jutsu_sstar = %s WHERE id = %s AND user_id = %s",
+                                                (src_sid, json.dumps(tar_sstar), tar_hid, cur_uid)
+                                            )
+                                            conn_ts.commit()
+                                            ts_res = {"ok": 1, "sid": src_sid, "gold": gold_cost}
+                                            print(f"[+] transferSummon: moved summon {src_sid} from hid={src_hid} to hid={tar_hid} (-{gold_cost} gold)", flush=True)
+
+                            up_data = get_player_full_data(cur_uid)
+                            await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
+                            reply = {
+                                "type": 29,
+                                "source": {
+                                    "player": up_data["player"],
+                                    "heros": up_data["heros"],
+                                    "nhSummonTransfer": ts_res
+                                },
+                                "timeStamp": now_ms()
+                            }
+                            await websocket.send(json.dumps(reply))
+                    finally:
+                        conn_ts.close()
 
                 elif isinstance(source, dict) and "setPlayerLevel" in source:
                     target_lv = 1
