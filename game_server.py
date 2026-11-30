@@ -66,6 +66,30 @@ def get_db():
 def now_ms():
     return int(time.time() * 1000)
 
+WIB_TZ = datetime.timezone(datetime.timedelta(hours=7))
+
+def now_wib():
+    return datetime.datetime.now(WIB_TZ)
+
+def today_wib_str():
+    return now_wib().strftime("%Y-%m-%d")
+
+def get_ramen_stamina_slot():
+    """Return active GMT+7 Ramen Stamina claim window key (`12:00-14:00` or `18:00-20:00` WIB), else None."""
+    dt = now_wib()
+    d_str = dt.strftime("%Y-%m-%d")
+    if 12 <= dt.hour < 14:
+        return f"{d_str}_12_14"
+    if 18 <= dt.hour < 20:
+        return f"{d_str}_18_20"
+    return None
+
+# Authentic VIP daily Ramen robbery limits from UI/tables/Vip.js (`times[1]`)
+VIP_RAMEN_LIMIT = {
+    0: 3, 1: 4, 2: 5, 3: 6, 4: 7, 5: 8,
+    6: 9, 7: 9, 8: 10, 9: 10, 10: 10, 11: 10, 12: 10
+}
+
 # Authentic main-thread stage lists per chapter from UI/tables/Adventure.js
 CHAPTER_MAIN_STAGES = {
     1: list(range(1, 7)),    # Ch 1 Konoha Village: 6 stages
@@ -443,7 +467,8 @@ def get_player_full_data(user_identifier):
 
             # Building list with separate silver produce CD (cd[0]), basic func CD (cd[1]), and adv func CD (cd[2])
             now_sec = int(time.time())
-            today_str = datetime.datetime.now().strftime("%Y-%m-%d")
+            today_str = today_wib_str()
+            vip_lv_cur = max(0, min(12, int(user.get("vip_level") or 0)))
             cur.execute("SELECT id, cd FROM master_buildings")
             mb_rows = {r["id"]: r for r in cur.fetchall()}
 
@@ -479,7 +504,7 @@ def get_player_full_data(user_identifier):
                     if elapsed < cd_sec:
                         remaining_cd = cd_sec - elapsed
 
-                # Building 1 (Ninja Hut) & Building 2 (Ninjutsu School) daily free quota & gacha/train CDs
+                # Building 1 (Ninja Hut), Building 2 (Ninjutsu School), & Building 3 (Ramen Restaurant) daily quotas & CDs
                 free_quota = 0
                 func0_cd = 0
                 func1_cd = 0
@@ -526,6 +551,21 @@ def get_player_full_data(user_identifier):
                     else:
                         func0_cd = 0
 
+                elif b_id == 3:
+                    # Ramen Restaurant daily customer silver robbery quota (`vipList[vipLv].times[1]`)
+                    max_ramen_rob = VIP_RAMEN_LIMIT.get(vip_lv_cur, 3)
+                    last_f_date = pb.get("last_free_date") or ""
+                    if last_f_date != today_str:
+                        free_quota = max_ramen_rob
+                        cur.execute("""
+                            INSERT INTO player_buildings (user_id, building_id, level, last_produce_time, free_draws, last_free_date)
+                            VALUES (%s, 3, %s, %s, %s, %s)
+                            ON DUPLICATE KEY UPDATE free_draws = %s, last_free_date = %s
+                        """, (user_id, b_lv, last_time, max_ramen_rob, today_str, max_ramen_rob, today_str))
+                    else:
+                        free_quota = int(pb.get("free_draws") if pb.get("free_draws") is not None else max_ramen_rob)
+                    func0_cd = 0
+
                 elif b_id == 5:
                     if basic_last > 0 and (now_sec - basic_last) < 86400:
                         func0_cd = 86400 - (now_sec - basic_last)
@@ -539,7 +579,7 @@ def get_player_full_data(user_identifier):
                     "id": b_id,
                     "lv": b_lv,
                     "state": 0,
-                    "num": free_quota if b_id in (1, 2) else 0,
+                    "num": free_quota if b_id in (1, 2, 3) else 0,
                     "cd": b_cds
                 }
 
@@ -580,6 +620,10 @@ def get_player_full_data(user_identifier):
             else:
                 next_frontier_stage = max(cur_main_stages)
 
+            cur_ramen_slot = get_ramen_stamina_slot()
+            claimed_ramen_slot = str(user.get("ramen_claim_slot") or "")
+            ramen_ges_flag = 1 if (cur_ramen_slot and claimed_ramen_slot != cur_ramen_slot) else 0
+
             data = {
                 "player": {
                     "name": user["username"],
@@ -590,6 +634,7 @@ def get_player_full_data(user_identifier):
                     "gold": int(user.get("gold", 0) or 0),
                     "silver": int(user.get("silver", 0) or 0),
                     "energy": cur_energy,
+                    "ges": ramen_ges_flag,
                     "coin": int(user.get("coin", 0) or 0),
                     "vipLv": int(user.get("vip_level") or 0),
                     "vipExp": int(user.get("vip_exp") or 0),
@@ -737,7 +782,7 @@ def execute_gacha(user_identifier, hut_type):
             current_crane_pity = int(user.get("crane_pity", 0) or 0)
 
             now_sec = int(time.time())
-            today_str = datetime.datetime.now().strftime("%Y-%m-%d")
+            today_str = today_wib_str()
 
             # Check Ninja Hut (Building 1) daily free quota & advance cooldown
             cur.execute("SELECT * FROM player_buildings WHERE user_id = %s AND building_id = 1", (user_id,))
@@ -1305,7 +1350,7 @@ async def handler(websocket):
                                 cur_uid = u_row["id"]
 
                             now_sec = int(time.time())
-                            today_str = datetime.datetime.now().strftime("%Y-%m-%d")
+                            today_str = today_wib_str()
                             c_ss.execute("SELECT * FROM player_buildings WHERE user_id = %s AND building_id = 2", (cur_uid,))
                             pb2 = c_ss.fetchone()
 
@@ -2339,6 +2384,176 @@ async def handler(websocket):
                         "timeStamp": now_ms()
                     }))
 
+                elif isinstance(source, dict) and "openBuild" in source:
+                    # Client opened a Village Building (`LaMianGuanScene` id=3, `NinJaRoomScene` id=1, etc.)
+                    # MUST return `"buildings"` so `onChangeBuildData` fires `createMenu()` (enabling `X` close button)
+                    # and starts `schedule(this.onFrame)` (spawning Ramen ninja customers)!
+                    ob_val = source.get("openBuild")
+                    ob_id = ob_val.get("id", 3) if isinstance(ob_val, dict) else int(ob_val or 3)
+                    print(f"[*] Received openBuild for building {ob_id} from {current_user}", flush=True)
+
+                    conn_ob = get_db()
+                    try:
+                        with conn_ob.cursor() as c_ob:
+                            cur_uid = 1
+                            if str(current_user).isdigit():
+                                c_ob.execute("SELECT id FROM users WHERE id = %s", (int(current_user),))
+                            else:
+                                c_ob.execute("SELECT id FROM users WHERE username = %s OR email = %s", (str(current_user), str(current_user)))
+                            u_ob = c_ob.fetchone()
+                            if u_ob:
+                                cur_uid = int(u_ob["id"])
+                        up_data = get_player_full_data(cur_uid)
+                    finally:
+                        conn_ob.close()
+
+                    await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
+                    await websocket.send(json.dumps({
+                        "type": 29,
+                        "source": {
+                            "buildings": up_data["buildings"],
+                            "player": up_data["player"],
+                            "energyRegen": up_data["energyRegen"]
+                        },
+                        "timeStamp": now_ms()
+                    }))
+
+                elif isinstance(source, dict) and "takeForce" in source:
+                    # Ramen Restaurant (`LaMianGuanScene`, Building 3): rob silver from ninja customer after eating ramen
+                    print(f"[*] Received takeForce (Ramen silver claim) from {current_user}", flush=True)
+                    today_str = today_wib_str()
+                    conn_tf = get_db()
+                    try:
+                        with conn_tf.cursor() as c_tf:
+                            cur_uid = 1
+                            if str(current_user).isdigit():
+                                c_tf.execute("SELECT * FROM users WHERE id = %s", (int(current_user),))
+                            else:
+                                c_tf.execute("SELECT * FROM users WHERE username = %s OR email = %s", (str(current_user), str(current_user)))
+                            u_tf = c_tf.fetchone() or {}
+                            if u_tf:
+                                cur_uid = int(u_tf["id"])
+
+                            vip_lv = max(0, min(12, int(u_tf.get("vip_level") or 0)))
+                            max_rob = VIP_RAMEN_LIMIT.get(vip_lv, 3)
+
+                            c_tf.execute("SELECT * FROM player_buildings WHERE user_id = %s AND building_id = 3", (cur_uid,))
+                            pb3 = c_tf.fetchone()
+                            b_lv = int((pb3 or {}).get("level") or 10)
+                            last_time = int((pb3 or {}).get("last_produce_time") or 0)
+                            if pb3 and (pb3.get("last_free_date") or "") == today_str:
+                                rem_rob = int(pb3.get("free_draws") if pb3.get("free_draws") is not None else max_rob)
+                            else:
+                                rem_rob = max_rob
+
+                            if rem_rob <= 0:
+                                up_data = get_player_full_data(cur_uid)
+                                await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
+                                await websocket.send(json.dumps({
+                                    "type": 29,
+                                    "source": {
+                                        "buildings": up_data["buildings"],
+                                        "player": up_data["player"],
+                                        "operResult": {
+                                            "type": 20,
+                                            "res": 3044
+                                        }
+                                    },
+                                    "timeStamp": now_ms()
+                                }))
+                            else:
+                                rem_rob -= 1
+                                # Authentic Ramen robbery silver (`2000` base + 10% per building level)
+                                silver_rob = 2000 + max(0, b_lv - 1) * 200
+                                new_silv = int(u_tf.get("silver") or 0) + silver_rob
+                                c_tf.execute("UPDATE users SET silver = %s WHERE id = %s", (new_silv, cur_uid))
+                                c_tf.execute("""
+                                    INSERT INTO player_buildings (user_id, building_id, level, last_produce_time, free_draws, last_free_date)
+                                    VALUES (%s, 3, %s, %s, %s, %s)
+                                    ON DUPLICATE KEY UPDATE free_draws = %s, last_free_date = %s
+                                """, (cur_uid, b_lv, last_time, rem_rob, today_str, rem_rob, today_str))
+                                conn_tf.commit()
+                                print(f"[+] Ramen takeForce success for uid={cur_uid}: +{silver_rob} silver (rem={rem_rob}/{max_rob})", flush=True)
+
+                                up_data = get_player_full_data(cur_uid)
+                                await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
+                                await websocket.send(json.dumps({
+                                    "type": 29,
+                                    "source": {
+                                        "buildings": up_data["buildings"],
+                                        "player": up_data["player"],
+                                        "operResult": {
+                                            "type": 20,
+                                            "res": 0,
+                                            "param": silver_rob
+                                        }
+                                    },
+                                    "timeStamp": now_ms()
+                                }))
+                    finally:
+                        conn_tf.close()
+
+                elif isinstance(source, dict) and "giveEnergy" in source:
+                    # Ramen Restaurant (`LaMianGuanScene`): Acquire +50 Stamina at 12:00-14:00 & 18:00-20:00 (GMT+7)
+                    print(f"[*] Received giveEnergy (Ramen +50 Stamina) from {current_user}", flush=True)
+                    cur_slot = get_ramen_stamina_slot()
+                    conn_ge = get_db()
+                    try:
+                        with conn_ge.cursor() as c_ge:
+                            cur_uid = 1
+                            if str(current_user).isdigit():
+                                c_ge.execute("SELECT * FROM users WHERE id = %s", (int(current_user),))
+                            else:
+                                c_ge.execute("SELECT * FROM users WHERE username = %s OR email = %s", (str(current_user), str(current_user)))
+                            u_ge = c_ge.fetchone() or {}
+                            if u_ge:
+                                cur_uid = int(u_ge["id"])
+
+                            claimed_slot = str(u_ge.get("ramen_claim_slot") or "")
+                            if not cur_slot or claimed_slot == cur_slot:
+                                up_data = get_player_full_data(cur_uid)
+                                await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
+                                await websocket.send(json.dumps({
+                                    "type": 29,
+                                    "source": {
+                                        "player": up_data["player"],
+                                        "energyRegen": up_data["energyRegen"],
+                                        "operResult": {
+                                            "type": 9,
+                                            "res": 3041
+                                        }
+                                    },
+                                    "timeStamp": now_ms()
+                                }))
+                            else:
+                                bonus_energy = 50
+                                new_energy = int(u_ge.get("stamina") if u_ge.get("stamina") is not None else 100) + bonus_energy
+                                new_stam_t = 0 if new_energy >= 200 else int(u_ge.get("last_stamina_time") or int(time.time()))
+                                c_ge.execute(
+                                    "UPDATE users SET stamina = %s, last_stamina_time = %s, ramen_claim_slot = %s WHERE id = %s",
+                                    (new_energy, new_stam_t, cur_slot, cur_uid)
+                                )
+                                conn_ge.commit()
+                                print(f"[+] Ramen giveEnergy success for uid={cur_uid}: +50 stamina (slot={cur_slot}, total={new_energy})", flush=True)
+
+                                up_data = get_player_full_data(cur_uid)
+                                await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
+                                await websocket.send(json.dumps({
+                                    "type": 29,
+                                    "source": {
+                                        "player": up_data["player"],
+                                        "energyRegen": up_data["energyRegen"],
+                                        "operResult": {
+                                            "type": 9,
+                                            "res": 0,
+                                            "param": {"energy": bonus_energy}
+                                        }
+                                    },
+                                    "timeStamp": now_ms()
+                                }))
+                    finally:
+                        conn_ge.close()
+
                 else:
                     # Echo / Generic command ACK
                     print(f"[*] Handled generic command from client: {list(source.keys()) if isinstance(source, dict) else source}", flush=True)
@@ -2463,6 +2678,7 @@ async def main():
                     ("gacha_pity", "INT DEFAULT 0"),
                     ("crane_pity", "INT DEFAULT 0"),
                     ("adv_progress", "TEXT NULL"),
+                    ("ramen_claim_slot", "VARCHAR(32) NULL"),
                 ]:
                     cur.execute(f"SHOW COLUMNS FROM users LIKE '{u_col}'")
                     if not cur.fetchone():
