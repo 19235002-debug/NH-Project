@@ -5751,8 +5751,8 @@ function __NH_INSTALL_LANGUAGE() {
         apply(prev, l);
     }
     function ui(s) {              // label baris Settings
-        var m = { id: { 'Voice': 'Suara', 'Night Mode': 'Mode Malam', 'Change Account': 'Ganti Akun', 'Redeem Code': 'Kode Tukar', 'Language': 'Bahasa', 'Background': 'Latar', 'Switch': 'Ganti', 'Open': 'Buka' },
-                  ja: { 'Voice': '音声', 'Night Mode': 'ナイトモード', 'Change Account': 'アカウント切替', 'Redeem Code': '引換コード', 'Language': '言語', 'Background': '背景', 'Switch': '切替', 'Open': '開く' } }[cur];
+        var m = { id: { 'Voice': 'Suara', 'Night Mode': 'Mode Malam', 'Change Account': 'Ganti Akun', 'Redeem Code': 'Kode Tukar', 'Language': 'Bahasa', 'Background': 'Latar', 'Switch': 'Ganti', 'Open': 'Buka', 'Logout': 'Keluar' },
+                  ja: { 'Voice': '音声', 'Night Mode': 'ナイトモード', 'Change Account': 'アカウント切替', 'Redeem Code': '引換コード', 'Language': '言語', 'Background': '背景', 'Switch': '切替', 'Open': '開く', 'Logout': 'ログアウト' } }[cur];
         return (m && m[s]) || s;
     }
     __NH_LANG_API = {
@@ -7123,6 +7123,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
             prog = Math.max(0, Math.min(1, 1 - left / (info.interval || 1800)));
         }
         else if (info) text = 'FULL';
+        hud.__nhEnergyText = text || '';
         hud.__nhEnergyTF.setString(text);
         if (hud.__nhEnergyFill) hud.__nhEnergyFill.setScaleX(Math.max(0.001, prog) * hud.__nhEnergyFillK0);
         if (hud.__nhEnergyPill) hud.__nhEnergyPill.setVisible(!!info);
@@ -9530,9 +9531,11 @@ var __NH_TW = (function () {
                 setText(vipTF, 'VIP ' + (u.vipLv || 0), 52);
                 for (k = 0; k < segs.length; k++) if (segs[k].mc && segs[k].mc.txtTF) setText(segs[k].tf, segs[k].mc.txtTF.getString(), segs[k].maxW);
                 if (hud.forceMC && hud.forceMC.txtTF) setText(cpTF, dots(hud.forceMC.txtTF.getString()), 64);
-                var on = !!(hud.__nhEnergyPill && hud.__nhEnergyTF && hud.__nhEnergyTF.getString() !== '');
+                var es = hud.__nhEnergyText != null ? String(hud.__nhEnergyText) : (hud.__nhEnergyTF ? String(hud.__nhEnergyTF.getString() || '') : '');
+                if (es === 'null' || es === 'undefined') es = '';
+                var on = !!(hud.__nhEnergyPill && es !== '');
                 rg.setVisible(on); rgIc.setVisible(on);
-                if (on) setText(rgTF, hud.__nhEnergyTF.getString(), 38); else rgTF.setString('');
+                if (on) setText(rgTF, es, 38); else rgTF.setString('');
                 if (hud.__nhEnergyPill) hud.__nhEnergyPill.setPosition(OFF);
                 disIc.setVisible(!hud.fblike || hud.fblike.isVisible());
                 if (hud.viplvImg) hud.viplvImg.setVisible(false);
@@ -10928,6 +10931,7 @@ var __NH_TW = (function () {
     function recruitState() { try { return (typeof GameConnection !== 'undefined' && GameConnection.__nhGetRecruitPopup) ? !!GameConnection.__nhGetRecruitPopup() : null; } catch (e) { return null; } }
     var loginTarget = {
         onTip_Login: function () {                         // sama persis dengan SetUpScene.onTip_Login
+            try { if (typeof GameConnection !== 'undefined' && typeof GameConnection.sessionClose === 'function') GameConnection.sessionClose(); } catch (e0) { }
             try { CostumeData.getInstance().reset(); } catch (e) { }
             MainView.setPageView('login', { switchAccount: true });
             try { if (accountUtil.getAccountType() == 'FACEBOOK') channelBinding.logoutFacebook(); } catch (e2) { }
@@ -11118,6 +11122,7 @@ var __NH_TW = (function () {
         s = spr('hl_vip.png');
         if (s) { s.setScale(0.62 * k); s.setPosition(cc.p(lcx, ay - 128 * k)); L.addChild(s, 7); }
         L.addChild(lbl('VIP ' + d.vip, 13 * k, DARKBR, lcx, ay - 128 * k, 0.5, 0.5), 8);
+        button(L, LG('Logout'), lcx, ly + 58 * k, lw - 32 * k, 38 * k, true, function () { openThen(function () { loginTarget.onTip_Login(); }); }, 16 * k);
         L.addChild(lbl('ID: ' + d.id, 13 * k, GREY, lcx, ly + 22 * k, 0.5, 0.5, lw - 20 * k), 7);
 
         // ── kanan ──

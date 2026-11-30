@@ -23,7 +23,7 @@ EMU_REL_DIR = os.path.join(EMU_OTA_DIR, "releases", "1.0.0")
 TARGET_DOMAIN = "nh.digislams.my.id"
 TARGET_HTTP = f"https://{TARGET_DOMAIN}"
 TARGET_WS_PORT = 80
-MANIFEST_VERSION = 1000
+MANIFEST_VERSION = 1001
 
 SCRATCH_TOOLS = r"C:\Users\Administrator\.gemini\antigravity\brain\16458abb-41b1-4481-81c9-0bf769ffb882\scratch"
 BAKSMALI_JAR = os.path.join(SCRATCH_TOOLS, "baksmali.jar")
@@ -69,6 +69,59 @@ def patch_adapter_js_text(js_text: str, add_openurl_hook: bool = True) -> str:
         r"var match = String(url).match(/^https?:\/\/[^/]+(\/(?:game\/[^?#]+|notice)(?:\?[^#]*)?)$/);",
         r"var match = String(url).match(/^https?:\/\/.*?(\/(?:game\/[^?#]+|notice)(?:\?[^#]*)?)$/);",
     )
+
+    # 2c. Fix HUD stamina timer pill showing literal "null" when Cocos2d-JS LabelTTF.getString() returns null on empty string
+    js_text = js_text.replace(
+        "hud.__nhEnergyTF.setString(text);",
+        "hud.__nhEnergyText = text || '';\n        hud.__nhEnergyTF.setString(text);",
+    )
+    js_text = js_text.replace(
+        "hud.__nhEnergyText = text || '';\n        hud.__nhEnergyText = text || '';",
+        "hud.__nhEnergyText = text || '';",
+    )
+    old_hud_tick = (
+        "                var on = !!(hud.__nhEnergyPill && hud.__nhEnergyTF && hud.__nhEnergyTF.getString() !== '');\n"
+        "                rg.setVisible(on); rgIc.setVisible(on);\n"
+        "                if (on) setText(rgTF, hud.__nhEnergyTF.getString(), 38); else rgTF.setString('');"
+    )
+    new_hud_tick = (
+        "                var es = hud.__nhEnergyText != null ? String(hud.__nhEnergyText) : (hud.__nhEnergyTF ? String(hud.__nhEnergyTF.getString() || '') : '');\n"
+        "                if (es === 'null' || es === 'undefined') es = '';\n"
+        "                var on = !!(hud.__nhEnergyPill && es !== '');\n"
+        "                rg.setVisible(on); rgIc.setVisible(on);\n"
+        "                if (on) setText(rgTF, es, 38); else rgTF.setString('');"
+    )
+    js_text = js_text.replace(old_hud_tick, new_hud_tick)
+
+    # 2d. Add direct Logout button on left card of Player Profile & ensure clean WS session close on logout
+    js_text = js_text.replace(
+        "'Switch': 'Ganti', 'Open': 'Buka' }",
+        "'Switch': 'Ganti', 'Open': 'Buka', 'Logout': 'Keluar' }",
+    )
+    js_text = js_text.replace(
+        "'Switch': '切替', 'Open': '開く' }",
+        "'Switch': '切替', 'Open': '開く', 'Logout': 'ログアウト' }",
+    )
+    old_on_tip_login = (
+        "        onTip_Login: function () {                         // sama persis dengan SetUpScene.onTip_Login\n"
+        "            try { CostumeData.getInstance().reset(); } catch (e) { }\n"
+        "            MainView.setPageView('login', { switchAccount: true });"
+    )
+    new_on_tip_login = (
+        "        onTip_Login: function () {                         // sama persis dengan SetUpScene.onTip_Login\n"
+        "            try { if (typeof GameConnection !== 'undefined' && typeof GameConnection.sessionClose === 'function') GameConnection.sessionClose(); } catch (e0) { }\n"
+        "            try { CostumeData.getInstance().reset(); } catch (e) { }\n"
+        "            MainView.setPageView('login', { switchAccount: true });"
+    )
+    js_text = js_text.replace(old_on_tip_login, new_on_tip_login)
+
+    profile_id_line = "        L.addChild(lbl('ID: ' + d.id, 13 * k, GREY, lcx, ly + 22 * k, 0.5, 0.5, lw - 20 * k), 7);"
+    profile_logout_line = (
+        "        button(L, LG('Logout'), lcx, ly + 58 * k, lw - 32 * k, 38 * k, true, function () { openThen(function () { loginTarget.onTip_Login(); }); }, 16 * k);\n"
+        + profile_id_line
+    )
+    if "button(L, LG('Logout')" not in js_text and profile_id_line in js_text:
+        js_text = js_text.replace(profile_id_line, profile_logout_line, 1)
 
     # 3. Replace any residual external domains
     replacements = [
