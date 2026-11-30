@@ -781,10 +781,10 @@ def execute_gacha(user_identifier, hut_type):
                         current_pity += 1
                         target_grade = roll_grade('advanced')
 
-                cur.execute("SELECT * FROM master_ninjas WHERE grade = %s AND gacha_available = 1 ORDER BY RAND() LIMIT 1", (target_grade,))
+                cur.execute("SELECT * FROM master_ninjas WHERE grade = %s AND gacha_available = 1 AND id BETWEEN 1 AND 221 ORDER BY RAND() LIMIT 1", (target_grade,))
                 ninja = cur.fetchone()
                 if not ninja:
-                    cur.execute("SELECT * FROM master_ninjas WHERE gacha_available = 1 ORDER BY RAND() LIMIT 1")
+                    cur.execute("SELECT * FROM master_ninjas WHERE gacha_available = 1 AND id BETWEEN 1 AND 221 ORDER BY RAND() LIMIT 1")
                     ninja = cur.fetchone()
 
                 is_main = 1 if (not has_ninja and i == 0) else 0
@@ -805,7 +805,7 @@ def execute_gacha(user_identifier, hut_type):
                 if is_crane:
                     while current_crane_pity >= 50:
                         current_crane_pity -= 50
-                        cur.execute("SELECT * FROM master_ninjas WHERE grade = 'UR' AND gacha_available = 1 ORDER BY RAND() LIMIT 1")
+                        cur.execute("SELECT * FROM master_ninjas WHERE grade = 'UR' AND gacha_available = 1 AND id BETWEEN 1 AND 221 ORDER BY RAND() LIMIT 1")
                         ur_ninja = cur.fetchone()
                         if ur_ninja:
                             cur.execute(
@@ -823,7 +823,7 @@ def execute_gacha(user_identifier, hut_type):
                 elif hut_type in ('advanced', 'special'):
                     while current_pity >= 50:
                         current_pity -= 50
-                        cur.execute("SELECT * FROM master_ninjas WHERE grade = 'UR' AND gacha_available = 1 ORDER BY RAND() LIMIT 1")
+                        cur.execute("SELECT * FROM master_ninjas WHERE grade = 'UR' AND gacha_available = 1 AND id BETWEEN 1 AND 221 ORDER BY RAND() LIMIT 1")
                         ur_ninja = cur.fetchone()
                         if ur_ninja:
                             cur.execute(
@@ -1068,30 +1068,45 @@ async def handler(websocket):
                         g_res = execute_gacha(current_user, hut_type)
                         print(f"[+] In-game Gacha Success: {g_res['count']} ninja(s) recruited (First ID: {g_res['first_ninja_id']})", flush=True)
 
-                        # NinJaRoomScene.openGainNinJa pops from the end of paramList -> reverse order so 1st ninja shows first, then bonus UR ninja!
-                        param_rid_list = [int(r["ninja_id"]) for r in reversed(g_res["recruited_ninjas"])]
+                        # IMPORTANT PROTOCOL DISTINCTION:
+                        # - 1x pulls ('basic', 'advanced', 'crane') open NinJaRoomSelect / NinJaCraneSelect, which REQUIRE operResult.param to be a SINGLE INTEGER!
+                        #   (Sending an array for 1x pulls triggers BOTH NinJaRoomScene AND NinJaRoomSelect = double popup, and a 2-element array crashes roleObject[[a,b]]!)
+                        #   When 49/50 -> 50/50 grants a 2nd Bonus UR Ninja on a 1x pull, send the 1st ninja as integer in `param` and bonus UR rid(s) in `nhBonusRids`!
+                        # - 10x pulls & direct Guarantee claims ('special', 'crane_10x', 'raffle50', 'raffle_new50') stay on NinJaRoomScene / NinJaCraneScene,
+                        #   which REQUIRE operResult.param to be a reversed ARRAY of integers popped by openGainNinJa()!
+                        is_single_select_scene = hut_type in ('basic', 'advanced', 'crane')
+                        if is_single_select_scene:
+                            oper_param_val = int(g_res["first_ninja_id"])
+                            bonus_rids = [int(r["ninja_id"]) for r in g_res["recruited_ninjas"][1:]]
+                        else:
+                            oper_param_val = [int(r["ninja_id"]) for r in reversed(g_res["recruited_ninjas"])]
+                            bonus_rids = []
+
                         up_data = g_res["updated_player_data"]
 
                         # Dismiss loading spinner
                         await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
 
-                        # Send atomic update with player (drawsCount/drawsNewCount), heros, buildings, and operResult param array
+                        src_gacha = {
+                            "player": up_data["player"],
+                            "heros": up_data["heros"],
+                            "buildings": {
+                                "build": up_data["buildings"]["build"]
+                            },
+                            "energyRegen": up_data["energyRegen"],
+                            "operResult": {
+                                "success": True,
+                                "type": 1,
+                                "res": 0,
+                                "param": oper_param_val
+                            }
+                        }
+                        if bonus_rids:
+                            src_gacha["nhBonusRids"] = bonus_rids
+
                         oper_reply = {
                             "type": 29,
-                            "source": {
-                                "player": up_data["player"],
-                                "heros": up_data["heros"],
-                                "buildings": {
-                                    "build": up_data["buildings"]["build"]
-                                },
-                                "energyRegen": up_data["energyRegen"],
-                                "operResult": {
-                                    "success": True,
-                                    "type": 1,
-                                    "res": 0,
-                                    "param": param_rid_list
-                                }
-                            },
+                            "source": src_gacha,
                             "timeStamp": now_ms()
                         }
                         await websocket.send(json.dumps(oper_reply))

@@ -23,7 +23,7 @@ EMU_REL_DIR = os.path.join(EMU_OTA_DIR, "releases", "1.0.0")
 TARGET_DOMAIN = "nh.digislams.my.id"
 TARGET_HTTP = f"https://{TARGET_DOMAIN}"
 TARGET_WS_PORT = 80
-MANIFEST_VERSION = 1002
+MANIFEST_VERSION = 1003
 
 SCRATCH_TOOLS = r"C:\Users\Administrator\.gemini\antigravity\brain\16458abb-41b1-4481-81c9-0bf769ffb882\scratch"
 BAKSMALI_JAR = os.path.join(SCRATCH_TOOLS, "baksmali.jar")
@@ -202,6 +202,34 @@ def patch_adapter_js_text(js_text: str, add_openurl_hook: bool = True) -> str:
             'var ch=(typeof serverUtil!=="undefined"&&serverUtil.getChannel)?serverUtil.getChannel():"108";'
             'return {accId:acc,pwd:pwd,channel:ch,lv:1};'
             '};'
+            '}'
+            'if(typeof GainNinJaScene!=="undefined"&&GainNinJaScene.prototype&&!GainNinJaScene.prototype.__nhSafeRid){'
+            'var _GNP=GainNinJaScene.prototype;_GNP.__nhSafeRid=true;'
+            'var _gnInit=_GNP.initUI;'
+            'if(typeof _gnInit==="function"){_GNP.initUI=function(d){'
+            'if(d&&Object.prototype.toString.call(d.rid)==="[object Array]")d.rid=Number(d.rid[0])||1;'
+            'return _gnInit.apply(this,arguments);};}'
+            '}'
+            'if(typeof GameConnection!=="undefined"&&GameConnection.onmessage&&!GameConnection.__nhBonusUrHook){'
+            'GameConnection.__nhBonusUrHook=true;'
+            'var _nhBonusQ=[];'
+            'var _origOnM=GameConnection.onmessage;'
+            'GameConnection.onmessage=function(m){'
+            'if(m&&m.nhBonusRids&&m.nhBonusRids.length){'
+            'for(var bi=0;bi<m.nhBonusRids.length;bi++){var br=Number(m.nhBonusRids[bi]);if(br>0)_nhBonusQ.push(br);}'
+            'var cp={},cn=0;for(var k in m){if(Object.prototype.hasOwnProperty.call(m,k)&&k!=="nhBonusRids"){cp[k]=m[k];cn++;}}'
+            'if(cn===0)return;m=cp;}'
+            'return _origOnM.call(this,m);};'
+            'var _popBonusUr=function(){'
+            'if(!_nhBonusQ.length||typeof PromptView==="undefined")return;'
+            'var nr=_nhBonusQ.shift();if(nr>0)PromptView.setPageView("gainNinJa",{rid:nr,heti:true});};'
+            'if(typeof GainNinJaScene!=="undefined"&&GainNinJaScene.prototype&&typeof GainNinJaScene.prototype.onRemoveMe==="function"&&!GainNinJaScene.prototype.__nhBonusUrQ){'
+            'GainNinJaScene.prototype.__nhBonusUrQ=true;'
+            'var _origRm=GainNinJaScene.prototype.onRemoveMe;'
+            'GainNinJaScene.prototype.onRemoveMe=function(){'
+            'var rr=_origRm.apply(this,arguments);'
+            'if(_nhBonusQ.length>0)setTimeout(_popBonusUr,60);'
+            'return rr;};}'
             '}'
             '}catch(e){}})();\n'
         )
