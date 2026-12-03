@@ -235,6 +235,27 @@
         </div>
     </div>
 
+    <!-- Redeem Code Card -->
+    <div class="glass-panel p-5 sm:p-6 border-amber-500/25 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+        <div class="flex items-center gap-3.5">
+            <div class="w-11 h-11 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-300 flex items-center justify-center text-lg flex-shrink-0">
+                <i class="fa-solid fa-ticket"></i>
+            </div>
+            <div>
+                <h2 class="font-title font-bold text-base text-white">Tukar Kode Redeem Hadiah</h2>
+                <p class="text-xs text-slate-400">Masukkan kode event dari Game Master (contoh: <code class="text-amber-300 font-mono">NH2026</code>) untuk klaim Gold &amp; Silver.</p>
+            </div>
+        </div>
+
+        <form action="{{ route('player.redeem') }}" method="POST" class="flex items-center gap-2 w-full md:w-auto">
+            @csrf
+            <input type="text" name="code" placeholder="Masukkan kode..." required class="input-ninja text-xs font-mono uppercase w-full md:w-48">
+            <button type="submit" class="btn-ninja-gold text-xs py-2.5 px-4 whitespace-nowrap">
+                <i class="fa-solid fa-gift"></i> Klaim
+            </button>
+        </form>
+    </div>
+
     <!-- Feature Cards Grid -->
     <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
         <a href="{{ route('player.gacha') }}" class="glass-panel glass-card-hover p-6 group flex flex-col justify-between">

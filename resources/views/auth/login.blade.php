@@ -99,26 +99,19 @@
                     <p class="text-xs sm:text-sm text-slate-400 mt-1">Masuk menggunakan akun Shinobi atau beralih instan dengan akses cepat.</p>
                 </div>
 
-                <!-- Quick Access Cards -->
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-6">
-                    <a href="{{ route('quick.switch', 'player') }}" class="group p-3.5 rounded-xl bg-gradient-to-br from-cyan-500/10 to-blue-600/5 border border-cyan-500/30 hover:border-cyan-400 transition-all flex items-center gap-3">
-                        <div class="w-10 h-10 rounded-xl bg-cyan-500/20 text-cyan-300 flex items-center justify-center text-base group-hover:scale-105 transition-transform">
-                            <i class="fa-solid fa-gamepad"></i>
+                <!-- Quick Access Card (Player Demo Only) -->
+                <div class="mb-6">
+                    <a href="{{ route('quick.switch', 'player') }}" class="group p-3.5 rounded-xl bg-gradient-to-br from-cyan-500/10 to-blue-600/5 border border-cyan-500/30 hover:border-cyan-400 transition-all flex items-center justify-between gap-3">
+                        <div class="flex items-center gap-3 min-w-0">
+                            <div class="w-10 h-10 rounded-xl bg-cyan-500/20 text-cyan-300 flex items-center justify-center text-base group-hover:scale-105 transition-transform">
+                                <i class="fa-solid fa-gamepad"></i>
+                            </div>
+                            <div class="min-w-0">
+                                <div class="text-xs font-bold text-white group-hover:text-cyan-300 transition-colors">Akses Cepat Player Demo</div>
+                                <div class="text-[11px] text-slate-400 truncate">Coba Gacha, Team &amp; Menara Ujian</div>
+                            </div>
                         </div>
-                        <div class="min-w-0">
-                            <div class="text-xs font-bold text-white group-hover:text-cyan-300 transition-colors">Akses Cepat Player</div>
-                            <div class="text-[11px] text-slate-400 truncate">Gacha, Team &amp; Arena</div>
-                        </div>
-                    </a>
-
-                    <a href="{{ route('quick.switch', 'admin') }}" class="group p-3.5 rounded-xl bg-gradient-to-br from-amber-500/10 to-orange-600/5 border border-amber-500/30 hover:border-amber-400 transition-all flex items-center gap-3">
-                        <div class="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-300 flex items-center justify-center text-base group-hover:scale-105 transition-transform">
-                            <i class="fa-solid fa-crown"></i>
-                        </div>
-                        <div class="min-w-0">
-                            <div class="text-xs font-bold text-white group-hover:text-amber-300 transition-colors">Mode Game Master</div>
-                            <div class="text-[11px] text-slate-400 truncate">Kontrol Penuh Server</div>
-                        </div>
+                        <span class="text-xs font-bold text-cyan-300 whitespace-nowrap">Masuk →</span>
                     </a>
                 </div>
 

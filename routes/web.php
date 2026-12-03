@@ -120,7 +120,11 @@ Route::get('/', function () {
 Route::middleware(['auth'])->prefix('player')->name('player.')->group(function () {
     Route::get('/dashboard', [PlayerDashboardController::class, 'index'])->name('dashboard');
     Route::post('/ramen', [PlayerDashboardController::class, 'claimRamen'])->name('ramen');
+    Route::post('/redeem', [PlayerDashboardController::class, 'redeemCode'])->name('redeem');
     Route::post('/notice/{id}/claim', [PlayerDashboardController::class, 'claimNoticeGold'])->name('notice.claim');
+    Route::get('/leaderboard', [PlayerDashboardController::class, 'leaderboard'])->name('leaderboard');
+    Route::get('/profile', [PlayerDashboardController::class, 'profile'])->name('profile');
+    Route::post('/profile/password', [PlayerDashboardController::class, 'updatePassword'])->name('profile.password');
 
     // Gacha
     Route::get('/gacha', [GachaController::class, 'index'])->name('gacha');

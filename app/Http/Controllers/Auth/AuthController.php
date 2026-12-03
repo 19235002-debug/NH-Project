@@ -195,18 +195,12 @@ class AuthController extends Controller
     public function quickLoginAs(string $role)
     {
         if ($role === 'admin') {
-            $admin = User::where('role', 'admin')->first();
-            if (!$admin) {
-                $admin = User::first();
-                if ($admin) {
-                    $admin->role = 'admin';
-                    $admin->save();
-                }
+            if (!Auth::check() || !Auth::user()->isAdmin()) {
+                return redirect()->route('login')->withErrors([
+                    'username' => 'Akses Game Master memerlukan login dengan kredensial Admin.',
+                ]);
             }
-            if ($admin) {
-                Auth::login($admin);
-                return redirect()->route('admin.dashboard')->with('success', 'Beralih ke Akun GM: ' . $admin->username);
-            }
+            return redirect()->route('admin.dashboard')->with('success', 'Mode Game Master aktif.');
         } else {
             $player = User::where('role', '!=', 'admin')->first() ?? User::where('id', '>', 1)->first() ?? User::first();
             if ($player) {

@@ -25,7 +25,9 @@
             ['route' => 'player.team', 'pattern' => 'player.team*', 'label' => 'Shinobi Team', 'icon' => 'fa-users'],
             ['route' => 'player.combine', 'pattern' => 'player.combine*', 'label' => 'Combine', 'icon' => 'fa-wand-magic-sparkles'],
             ['route' => 'player.arena', 'pattern' => 'player.arena*', 'label' => 'Exam Tower', 'icon' => 'fa-khanda'],
+            ['route' => 'player.leaderboard', 'pattern' => 'player.leaderboard*', 'label' => 'Peringkat', 'icon' => 'fa-trophy'],
             ['route' => 'player.codex', 'pattern' => 'player.codex*', 'label' => 'Codex', 'icon' => 'fa-book-journal-whills'],
+            ['route' => 'player.profile', 'pattern' => 'player.profile*', 'label' => 'Profil', 'icon' => 'fa-user-gear'],
             ['route' => 'player.apk', 'pattern' => 'player.apk*', 'label' => 'Unduh APK', 'icon' => 'fa-mobile-screen-button'],
         ];
     @endphp
@@ -99,11 +101,6 @@
                         <a href="{{ route('admin.dashboard') }}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 text-amber-300 border border-amber-500/40 hover:bg-amber-400 hover:text-slate-950 font-bold text-xs transition-all">
                             <i class="fa-solid fa-crown"></i>
                             <span class="hidden sm:inline">GM Console</span>
-                        </a>
-                    @else
-                        <a href="{{ route('quick.switch', 'admin') }}" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/[0.04] hover:bg-amber-500/15 border border-white/10 hover:border-amber-500/40 text-slate-300 hover:text-amber-300 font-semibold text-xs transition-all" title="Beralih ke Mode Game Master">
-                            <i class="fa-solid fa-crown text-amber-400 text-xs"></i>
-                            <span class="hidden sm:inline">Mode GM</span>
                         </a>
                     @endif
 
