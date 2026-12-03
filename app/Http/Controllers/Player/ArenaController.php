@@ -19,10 +19,10 @@ class ArenaController extends Controller
         $deployedNinjas = $user->deployedNinjas()->with(['master.specialJutsu'])->get();
 
         $currentFloor = $user->exam_floor ?: 1;
-        // Display floors around user floor
+        // Display floors around user floor (id = floor number in master_exams)
         $floors = MasterExam::with('enemy')
-            ->where('floor', '<=', max(10, $currentFloor + 4))
-            ->orderBy('floor', 'asc')
+            ->where('id', '<=', max(12, $currentFloor + 5))
+            ->orderBy('id', 'asc')
             ->get();
 
         return view('player.arena', compact('user', 'floors', 'currentFloor', 'deployedNinjas'));
@@ -47,15 +47,16 @@ class ArenaController extends Controller
             return back()->with('error', 'Stamina tidak mencukupi (diperlukan minimal 10 Stamina). Silakan klaim Ramen Ichiraku!');
         }
 
-        $exam = MasterExam::with('enemy')->where('floor', $floor)->firstOrFail();
+        $exam = MasterExam::with('enemy')->where('id', $floor)->firstOrFail();
 
-        // Prepare Boss Stats (scaled based on floor and difficulty)
+        // Prepare Boss Stats (scaled based on authentic enemy_level & floor)
         $enemyMaster = $exam->enemy;
-        $diffMultiplier = max(1.0, 1.0 + (($floor - 1) * 0.12));
-        $bossHp = (int)(($enemyMaster ? $enemyMaster->base_hp : 600) * $diffMultiplier);
-        $bossAtk = (int)(($enemyMaster ? $enemyMaster->base_atk : 120) * $diffMultiplier);
-        $bossDef = (int)(($enemyMaster ? $enemyMaster->base_def : 90) * $diffMultiplier);
-        $bossName = $exam->enemy_name ?: ($enemyMaster ? $enemyMaster->name : "Ninja Guardian Lv.{$floor}");
+        $enemyLv = max(1, (int) ($exam->enemy_level ?: ($floor * 5)));
+        $diffMultiplier = max(1.0, 1.0 + (($enemyLv - 1) * 0.04));
+        $bossHp = (int) (($enemyMaster ? $enemyMaster->base_hp : 600) * $diffMultiplier);
+        $bossAtk = (int) (($enemyMaster ? $enemyMaster->base_atk : 120) * $diffMultiplier);
+        $bossDef = (int) (($enemyMaster ? $enemyMaster->base_def : 90) * $diffMultiplier);
+        $bossName = $exam->enemy_name ?: "Ninja Guardian Lv.{$enemyLv}";
 
         // Battle Simulation (3-Ninja Tag Team Progression)
         $battleLogs = [];
@@ -155,9 +156,9 @@ class ArenaController extends Controller
         $user->stamina = max(0, $user->stamina - 10);
 
         if ($playerWon) {
-            $rewardSilver = $exam->reward_silver ?: (5000 * $floor);
-            $rewardGold = $exam->reward_gold ?: (10 * $floor);
-            $rewardExp = $exam->reward_exp ?: (200 * $floor);
+            $rewardSilver = $exam->reward_silver ?: (2000 + ($floor * 100));
+            $rewardGold = $exam->reward_gold;
+            $rewardExp = ($exam->reward_exp ?: $exam->reward_rxp) ?: (50 + ($floor * 25));
 
             $user->silver += $rewardSilver;
             $user->gold += $rewardGold;

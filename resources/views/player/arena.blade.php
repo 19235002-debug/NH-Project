@@ -94,8 +94,8 @@
                                  onerror="this.onerror=null;this.src='{{ asset('images/ninja_heads/mingren_h.png') }}';">
                         </div>
                         <div class="min-w-0">
-                            <div class="text-[10px] text-slate-400 uppercase font-bold tracking-wider">Guardian Boss</div>
-                            <h3 class="font-title font-bold text-white text-sm sm:text-base truncate">{{ $f->enemy_name ?: ($enemy ? $enemy->name : 'Ninja Guardian') }}</h3>
+                            <div class="text-[10px] text-slate-400 uppercase font-bold tracking-wider">Guardian Boss · Lv. {{ $f->enemy_level ?: ($f->floor * 5) }}</div>
+                            <h3 class="font-title font-bold text-white text-sm sm:text-base truncate">{{ $f->enemy_name ?: 'Ninja Guardian' }}</h3>
                             <span class="inline-block px-2 py-0.5 rounded text-[9px] font-extrabold badge-grade-{{ $enemy->grade ?? 'B' }} mt-0.5">
                                 GRADE {{ $enemy->grade ?? 'B' }}
                             </span>
@@ -106,15 +106,15 @@
                     <div class="p-3 rounded-xl bg-slate-950/65 border border-white/[0.06] text-xs font-mono space-y-1.5 mb-4">
                         <div class="flex justify-between items-center">
                             <span class="text-slate-400 font-sans text-[11px]">Silver</span>
-                            <span class="text-slate-200 font-semibold">+{{ number_format($f->reward_silver ?: ($f->floor * 5000)) }}</span>
+                            <span class="text-slate-200 font-semibold">+{{ number_format($f->reward_silver ?: (2000 + $f->floor * 100)) }}</span>
                         </div>
                         <div class="flex justify-between items-center">
                             <span class="text-slate-400 font-sans text-[11px]">Gold</span>
-                            <span class="text-amber-300 font-bold">+{{ number_format($f->reward_gold ?: ($f->floor * 10)) }}</span>
+                            <span class="text-amber-300 font-bold">+{{ number_format($f->reward_gold) }}</span>
                         </div>
                         <div class="flex justify-between items-center">
                             <span class="text-slate-400 font-sans text-[11px]">EXP Desa</span>
-                            <span class="text-cyan-300 font-semibold">+{{ number_format($f->reward_exp ?: ($f->floor * 200)) }}</span>
+                            <span class="text-cyan-300 font-semibold">+{{ number_format(($f->reward_exp ?: $f->reward_rxp) ?: (50 + $f->floor * 25)) }}</span>
                         </div>
                     </div>
                 </div>
