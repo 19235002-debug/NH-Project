@@ -322,6 +322,18 @@ class TeamController extends Controller
             return back()->with('error', 'Slot Ninjutsu ke-5 hanya terbuka untuk akun VIP 3 atau lebih tinggi!');
         }
 
+        // Strict Skill.js type validation matching in-game equip rules
+        $skillType = \App\Services\GameTableService::getSkillType((int) $jutsu->id);
+        if ($slotType === 'summon' && $skillType !== 1) {
+            return back()->with('error', 'Slot Kuchiyose hanya dapat diisi oleh Summon Jutsu dari Sekolah Kuchiyose!');
+        }
+        if ($slotType === 'biju' && $skillType !== 3) {
+            return back()->with('error', 'Slot Bijuu hanya dapat diisi oleh Jurus Bijuu dari Altar Chakra Bijuu!');
+        }
+        if (in_array($slotType, ['slot1', 'slot2', 'slot3', 'slot4', 'slot5'], true) && in_array($skillType, [1, 3], true)) {
+            return back()->with('error', 'Summon/Bijuu Jutsu hanya dapat dipasang pada Slot Kuchiyose atau Slot Bijuu!');
+        }
+
         switch ($slotType) {
             case 'slot1': $target->jutsu_slot_1 = $jutsu->id; break;
             case 'slot2': $target->jutsu_slot_2 = $jutsu->id; break;

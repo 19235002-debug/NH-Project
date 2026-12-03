@@ -74,15 +74,22 @@ class PlayerManagementController extends Controller
         $player = User::findOrFail($id);
         $master = MasterNinja::findOrFail($request->ninja_id);
 
+        $starter = \App\Services\GameTableService::getRoleStarterSkills(
+            (int) $master->id,
+            (int) ($master->special_jutsu_id ?? 1007)
+        );
+
         PlayerNinja::create([
             'user_id' => $player->id,
             'ninja_id' => $master->id,
             'level' => 1,
             'exp' => 0,
             'is_main' => 0,
-            'jutsu_slot_1' => $master->special_jutsu_id ?? 1149,
-            'jutsu_slot_2' => 0,
-            'jutsu_slot_3' => 0
+            'jutsu_slot_1' => $starter['ninjutsu'],
+            'jutsu_slot_2' => null,
+            'jutsu_slot_3' => null,
+            'summon_jutsu_id' => $starter['summon'],
+            'biju_jutsu_id' => $starter['biju'],
         ]);
 
         return back()->with('success', "Berhasil menyuntikkan Shinobi [Grade {$master->grade}] {$master->name} ke akun {$player->username}!");

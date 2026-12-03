@@ -51,6 +51,14 @@ class GachaService
             ];
         }
 
+        $fmt = static function (array $rates): array {
+            $out = [];
+            foreach ($rates as $g => $v) {
+                $out[$g] = number_format((float) $v, 1) . '%';
+            }
+            return $out;
+        };
+
         return [
             'pity' => [
                 'current' => (int)$user->gacha_pity,
@@ -66,34 +74,10 @@ class GachaService
                 'crane_10x' => ['silver' => 0, 'gold' => self::CRANE_10X_GOLD_COST, 'count' => 10]
             ],
             'rates' => [
-                'basic' => [
-                    'D' => '55.0%',
-                    'C' => '35.0%',
-                    'B' => '8.5%',
-                    'A' => '1.4%',
-                    'S' => '0.1%'
-                ],
-                'advanced' => [
-                    'B' => '55.0%',
-                    'A' => '32.0%',
-                    'S' => '9.0%',
-                    'SS' => '3.0%',
-                    'SSS' => '0.8%',
-                    'UR' => '0.2%'
-                ],
-                'special_guarantee_slot' => [
-                    'A' => '50.0%',
-                    'S' => '30.0%',
-                    'SS' => '14.0%',
-                    'SSS' => '4.5%',
-                    'UR' => '1.5%'
-                ],
-                'crane' => [
-                    'S' => '88.4%',
-                    'SS' => '9.0%',
-                    'SSS' => '2.0%',
-                    'UR' => '0.6%'
-                ]
+                'basic' => $fmt(GameTableService::getRates('ninja_basic')),
+                'advanced' => $fmt(GameTableService::getRates('ninja_advanced')),
+                'special_guarantee_slot' => $fmt(GameTableService::getRates('ninja_special_slot10')),
+                'crane' => $fmt(GameTableService::getRates('ninja_crane')),
             ],
             'roster' => $rosterByGrade,
             'user_currency' => [
@@ -259,15 +243,22 @@ class GachaService
                 $recruited = $item['data'];
                 $isMain = (!$hasAnyNinja && $idx === 0) ? 1 : 0;
 
+                $starter = GameTableService::getRoleStarterSkills(
+                    (int) $recruited->id,
+                    (int) ($recruited->special_jutsu_id ?? 1007)
+                );
+
                 $pn = PlayerNinja::create([
                     'user_id' => $user->id,
                     'ninja_id' => $recruited->id,
                     'level' => 1,
                     'exp' => 0,
                     'is_main' => $isMain,
-                    'jutsu_slot_1' => $recruited->special_jutsu_id ?? 1149,
-                    'jutsu_slot_2' => 0,
-                    'jutsu_slot_3' => 0
+                    'jutsu_slot_1' => $starter['ninjutsu'],
+                    'jutsu_slot_2' => null,
+                    'jutsu_slot_3' => null,
+                    'summon_jutsu_id' => $starter['summon'],
+                    'biju_jutsu_id' => $starter['biju'],
                 ]);
 
                 $formattedNinjas[] = [
@@ -316,42 +307,22 @@ class GachaService
 
     private function rollBasicGrade(): string
     {
-        $rand = mt_rand(1, 1000);
-        if ($rand <= 550) return 'D';
-        if ($rand <= 900) return 'C';
-        if ($rand <= 985) return 'B';
-        if ($rand <= 999) return 'A';
-        return 'S';
+        return GameTableService::rollGradeFromRates(GameTableService::getRates('ninja_basic'));
     }
 
     private function rollAdvancedGrade(): string
     {
-        $rand = mt_rand(1, 1000);
-        if ($rand <= 550) return 'B';
-        if ($rand <= 870) return 'A';
-        if ($rand <= 960) return 'S';
-        if ($rand <= 990) return 'SS';
-        if ($rand <= 998) return 'SSS';
-        return 'UR';
+        return GameTableService::rollGradeFromRates(GameTableService::getRates('ninja_advanced'));
     }
 
     private function rollGuaranteedGrade(): string
     {
-        $rand = mt_rand(1, 1000);
-        if ($rand <= 500) return 'A';
-        if ($rand <= 800) return 'S';
-        if ($rand <= 940) return 'SS';
-        if ($rand <= 985) return 'SSS';
-        return 'UR';
+        return GameTableService::rollGradeFromRates(GameTableService::getRates('ninja_special_slot10'));
     }
 
     private function rollCraneGrade(): string
     {
-        $rand = mt_rand(1, 10000);
-        if ($rand <= 8840) return 'S';
-        if ($rand <= 9740) return 'SS';
-        if ($rand <= 9940) return 'SSS';
-        return 'UR';
+        return GameTableService::rollGradeFromRates(GameTableService::getRates('ninja_crane'));
     }
 
     const JUTSU_SILVER_COST = 30000;
@@ -365,50 +336,58 @@ class GachaService
         $costGold = 0;
         $pool = collect();
 
-        // 1. Determine cost and candidate pool
+        // 1. Determine cost and strictly separated authentic Skill.js pool
         if ($type === 'ninjutsu_silver') {
             $costSilver = self::JUTSU_SILVER_COST;
             if ($user->silver < $costSilver) {
                 throw new Exception("Silver tidak cukup. Diperlukan 30,000 Silver.");
             }
-            $grade = $this->rollBasicGrade(); // D, C, B, A, S
-            $pool = MasterJutsu::where('grade', $grade)
-                ->whereIn('category', ['Ninjutsu', 'Taijutsu', 'Genjutsu'])
-                ->get();
+            $grade = GameTableService::rollGradeFromRates(GameTableService::getRates('jutsu_silver'));
+            $ninIds = GameTableService::getNinjutsuSkillIds();
+            $pool = MasterJutsu::whereIn('id', $ninIds)->where('grade', $grade)->get();
+            if ($pool->isEmpty()) {
+                $pool = MasterJutsu::whereIn('id', $ninIds)->get();
+            }
         } elseif ($type === 'ninjutsu_gold') {
             $costGold = self::JUTSU_GOLD_COST;
             if ($user->gold < $costGold) {
                 throw new Exception("Gold tidak cukup. Diperlukan 50 Gold.");
             }
-            $grade = $this->rollAdvancedGrade(); // B, A, S, SS, SSS, UR
-            $pool = MasterJutsu::where('grade', $grade)->get();
+            $grade = GameTableService::rollGradeFromRates(GameTableService::getRates('jutsu_gold'));
+            $ninIds = GameTableService::getNinjutsuSkillIds();
+            $pool = MasterJutsu::whereIn('id', $ninIds)->where('grade', $grade)->get();
+            if ($pool->isEmpty()) {
+                $pool = MasterJutsu::whereIn('id', $ninIds)->get();
+            }
         } elseif ($type === 'summon') {
             $costGold = self::SUMMON_GOLD_COST;
             if ($user->gold < $costGold) {
                 throw new Exception("Gold tidak cukup. Diperlukan 98 Gold.");
             }
-            $pool = MasterJutsu::where(function($q) {
-                $q->where('name', 'like', '%summon%')
-                  ->orWhere('name', 'like', '%toad%')
-                  ->orWhere('name', 'like', '%slug%')
-                  ->orWhere('name', 'like', '%snake%')
-                  ->orWhere('name', 'like', '%bunta%')
-                  ->orWhere('name', 'like', '%manda%')
-                  ->orWhere('name', 'like', '%katsuyu%')
-                  ->orWhere('name', 'like', '%gama%')
-                  ->orWhere('description', 'like', '%summon%');
-            })->get();
+            $grade = GameTableService::rollGradeFromRates(GameTableService::getRates('jutsu_summon'));
+            $sumIds = GameTableService::getSummonSkillIds();
+            $pool = MasterJutsu::whereIn('id', $sumIds)->where('grade', $grade)->get();
+            if ($pool->isEmpty()) {
+                $pool = MasterJutsu::whereIn('id', $sumIds)->get();
+            }
         } elseif ($type === 'biju') {
             $costGold = self::BIJU_GOLD_COST;
             if ($user->gold < $costGold) {
                 throw new Exception("Gold tidak cukup. Diperlukan 298 Gold.");
             }
-            $beasts = MasterBeast::all();
-            $skillIds = [];
-            foreach ($beasts as $b) {
-                $skillIds = array_merge($skillIds, $b->skill_ids);
+            $grade = GameTableService::rollGradeFromRates(GameTableService::getRates('jutsu_biju'));
+            $bijuIds = GameTableService::getBijuSkillIds();
+            if (empty($bijuIds)) {
+                $beasts = MasterBeast::all();
+                foreach ($beasts as $b) {
+                    $bijuIds = array_merge($bijuIds, $b->skill_ids);
+                }
+                $bijuIds = array_unique($bijuIds);
             }
-            $pool = MasterJutsu::whereIn('id', array_unique($skillIds))->get();
+            $pool = MasterJutsu::whereIn('id', $bijuIds)->where('grade', $grade)->get();
+            if ($pool->isEmpty()) {
+                $pool = MasterJutsu::whereIn('id', $bijuIds)->get();
+            }
         } else {
             throw new Exception("Tipe Gacha Jutsu tidak valid.");
         }

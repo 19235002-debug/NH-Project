@@ -21,6 +21,7 @@
             ['route' => 'admin.dashboard', 'pattern' => 'admin.dashboard', 'label' => 'Ringkasan', 'icon' => 'fa-gauge-high'],
             ['route' => 'admin.players', 'pattern' => 'admin.players*', 'label' => 'Pemain', 'icon' => 'fa-users-gear'],
             ['route' => 'admin.servers', 'pattern' => 'admin.servers*', 'label' => 'Server Game', 'icon' => 'fa-server'],
+            ['route' => 'admin.gacha-rates', 'pattern' => 'admin.gacha-rates*', 'label' => 'Rate Gacha', 'icon' => 'fa-percent'],
             ['route' => 'admin.notices', 'pattern' => 'admin.notices*', 'label' => 'Pengumuman & Airdrop', 'icon' => 'fa-bullhorn'],
             ['route' => 'admin.inspector', 'pattern' => 'admin.inspector*', 'label' => 'Packet Inspector', 'icon' => 'fa-network-wired'],
         ];

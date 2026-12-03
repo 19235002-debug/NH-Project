@@ -83,15 +83,22 @@ class CombineController extends Controller
                     ->inRandomOrder()
                     ->first() ?? MasterNinja::where('grade', $targetGrade)->inRandomOrder()->first();
 
+                $starter = \App\Services\GameTableService::getRoleStarterSkills(
+                    (int) $rewardMaster->id,
+                    (int) ($rewardMaster->special_jutsu_id ?? 1007)
+                );
+
                 $newNinja = PlayerNinja::create([
                     'user_id' => $user->id,
                     'ninja_id' => $rewardMaster->id,
                     'level' => 1,
                     'exp' => 0,
                     'is_main' => 0,
-                    'jutsu_slot_1' => $rewardMaster->special_jutsu_id ?? 1149,
-                    'jutsu_slot_2' => 0,
-                    'jutsu_slot_3' => 0
+                    'jutsu_slot_1' => $starter['ninjutsu'],
+                    'jutsu_slot_2' => null,
+                    'jutsu_slot_3' => null,
+                    'summon_jutsu_id' => $starter['summon'],
+                    'biju_jutsu_id' => $starter['biju'],
                 ]);
 
                 DB::commit();

@@ -16,6 +16,7 @@ use App\Http\Controllers\Admin\PlayerManagementController;
 use App\Http\Controllers\Admin\NoticeManagementController;
 use App\Http\Controllers\Admin\PacketInspectorController;
 use App\Http\Controllers\Admin\ServerManagementController;
+use App\Http\Controllers\Admin\GachaRateController;
 use App\Http\Controllers\Game\GameClientAdapterController;
 
 /*
@@ -184,4 +185,9 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::post('/servers', [ServerManagementController::class, 'store'])->name('servers.store');
     Route::post('/servers/{id}/toggle', [ServerManagementController::class, 'toggle'])->name('servers.toggle');
     Route::delete('/servers/{id}', [ServerManagementController::class, 'destroy'])->name('servers.destroy');
+
+    // Gacha Drop Rate Settings
+    Route::get('/gacha-rates', [GachaRateController::class, 'index'])->name('gacha-rates');
+    Route::post('/gacha-rates/{poolKey}', [GachaRateController::class, 'update'])->name('gacha-rates.update');
+    Route::post('/gacha-rates/{poolKey}/reset', [GachaRateController::class, 'reset'])->name('gacha-rates.reset');
 });
