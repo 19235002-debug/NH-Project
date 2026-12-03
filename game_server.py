@@ -702,10 +702,7 @@ def get_player_full_data(user_identifier):
                     else:
                         func0_cd = 0
 
-                if b_id == 17:
-                    b_cds = [0, 0, 0, 0]
-                else:
-                    b_cds = [remaining_cd, func0_cd, func1_cd, 0]
+                b_cds = [remaining_cd, func0_cd, func1_cd, 0]
 
                 build_map[str(b_id)] = {
                     "id": b_id,
@@ -845,6 +842,9 @@ def get_player_full_data(user_identifier):
                 },
                 "skillLesson": {
                     "pending": None
+                },
+                "activities": {
+                    "list": [{"id": 60, "types": "33", "values": "190"}]
                 }
             }
             return data
@@ -1337,7 +1337,7 @@ async def handler(websocket):
                             "energyRegen": up_data["energyRegen"],
                             "operResult": {
                                 "success": True,
-                                "type": 1,
+                                "type": 41 if hut_type in ("crane", "crane_10x", "raffle_new50") else 1,
                                 "res": 0,
                                 "param": oper_param_val
                             }
@@ -2858,6 +2858,66 @@ async def handler(websocket):
                                 }))
                     finally:
                         conn_ge.close()
+
+                elif isinstance(source, dict) and ("practise" in source or "endPractise" in source):
+                    # Hot Spring (Building 6, WenQuanScene)
+                    is_end = "endPractise" in source
+                    print(f"[*] Received {'endPractise' if is_end else 'practise'} from {current_user}", flush=True)
+                    await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
+                    up_data = get_player_full_data(cur_uid)
+                    if is_end:
+                        reply_src = {
+                            "player": up_data["player"],
+                            "buildings": up_data["buildings"],
+                            "operResult": {
+                                "type": 9,
+                                "res": 0,
+                                "param": {"exp": 500, "completed": True}
+                            }
+                        }
+                    else:
+                        if "6" in up_data.get("buildings", {}):
+                            cds = list(up_data["buildings"]["6"].get("cd", [0, 0, 0, 0]))
+                            while len(cds) < 4:
+                                cds.append(0)
+                            cds[1] = 28800
+                            up_data["buildings"]["6"]["cd"] = cds
+                        reply_src = {
+                            "player": up_data["player"],
+                            "buildings": up_data["buildings"],
+                            "pracInfo": {
+                                "state": 1,
+                                "timeLeft": 28800,
+                                "exp": 0
+                            },
+                            "practiceRules": {
+                                "minLevel": 1,
+                                "duration": 28800
+                            },
+                            "operResult": {"type": 8, "res": 0, "success": True}
+                        }
+                    await websocket.send(json.dumps({
+                        "type": 29,
+                        "source": reply_src,
+                        "timeStamp": now_ms()
+                    }))
+
+                elif isinstance(source, dict) and any(k in source for k in ("recFight", "newRecFight", "refreshTeam", "newRefreshTeam", "recruit", "newRecruit")):
+                    # Shadow / Kage Ninja Hall (Building 12 RenYingTangScene & Building 15 RenYingTangNewScene)
+                    cmd_key = next(k for k in ("recFight", "newRecFight", "refreshTeam", "newRefreshTeam", "recruit", "newRecruit") if k in source)
+                    print(f"[*] Received {cmd_key} (Shadow Ninja Hall) from {current_user}", flush=True)
+                    await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
+                    up_data = get_player_full_data(cur_uid)
+                    await websocket.send(json.dumps({
+                        "type": 29,
+                        "source": {
+                            "player": up_data["player"],
+                            "heros": up_data["heros"],
+                            "buildings": up_data["buildings"],
+                            "operResult": {"type": 1, "res": 0, "success": True}
+                        },
+                        "timeStamp": now_ms()
+                    }))
 
                 else:
                     # Echo / Generic command ACK
