@@ -9,6 +9,9 @@ class PacketInspectorController extends Controller
 {
     public function index()
     {
+        // Auto-prune packet logs older than 7 days
+        ApkIncomingLog::where('created_at', '<', now()->subDays(7))->delete();
+
         $packets = ApkIncomingLog::orderBy('id', 'desc')->paginate(25);
         $totalPackets = ApkIncomingLog::count();
 

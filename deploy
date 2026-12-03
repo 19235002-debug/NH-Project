@@ -97,7 +97,10 @@ done
 if [ -n "$PY_BIN" ]; then
     pkill -f "game_server.py" 2>/dev/null || true
     sleep 1
-    nohup "$PY_BIN" game_server.py > game_server.log 2>&1 &
+    if [ -f "game_server.log" ]; then
+        tail -n 500 game_server.log > game_server.log.tmp 2>/dev/null && mv -f game_server.log.tmp game_server.log || true
+    fi
+    nohup "$PY_BIN" game_server.py >> game_server.log 2>&1 &
     sleep 3
     if pgrep -f "game_server.py" >/dev/null 2>&1; then
         echo "   [✔] Game Server (Python daemon) berhasil dijalankan aktif di background!"
