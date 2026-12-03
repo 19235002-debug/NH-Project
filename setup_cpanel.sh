@@ -44,7 +44,7 @@ sed -i "s/DB_PASSWORD=.*/DB_PASSWORD=\"$DB_PASS\"/" .env
 
 # 5. Pasang deploy alias & jalankan deploy
 echo "🚀 [4/4] Mendaftarkan shortcut 'deploy' & menjalankan deployment..."
-chmod +x deploy deploy.sh setup_cpanel.sh
+chmod +x deploy setup_cpanel.sh
 if [ -f "$HOME/.bashrc" ]; then
     if ! grep -q "alias deploy=" "$HOME/.bashrc" 2>/dev/null; then
         echo "alias deploy='cd /home/digisla3/nh.digislams.my.id && ./deploy'" >> "$HOME/.bashrc"

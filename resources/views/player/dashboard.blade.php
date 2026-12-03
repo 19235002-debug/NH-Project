@@ -3,269 +3,282 @@
 @section('title', 'Dashboard Shinobi - Ninja Heroes')
 
 @section('content')
-<div class="space-y-6">
+<div class="space-y-6 animate-fade-in">
 
-    <!-- Announcement Banner (Hanya muncul jika belum diklaim atau pengumuman info) -->
+    <!-- Server Notice & Gold Airdrop Banner -->
     @if($notice && !($notice->reward_gold > 0 && $hasClaimedNotice))
-        <div id="playerNoticeBanner" class="glass-panel p-4 sm:p-5 border {{ $notice->reward_gold > 0 ? 'border-amber-500/50 bg-gradient-to-r from-amber-500/10 via-black/40 to-black/60 shadow-glow-gold/10' : 'border-l-4 border-l-ninja-orange' }} flex flex-col md:flex-row items-start md:items-center justify-between gap-4 transition-all duration-300">
-            <div class="flex items-start gap-3.5 flex-1">
-                <span class="w-10 h-10 rounded-xl {{ $notice->reward_gold > 0 ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40 shadow-glow-gold/20' : 'bg-ninja-orange/20 text-ninja-orange border border-ninja-orange/30' }} flex items-center justify-center text-lg flex-shrink-0 mt-0.5">
-                    @if($notice->reward_gold > 0)
-                        <span>🎁</span>
-                    @else
-                        <i class="fa-solid fa-bullhorn"></i>
-                    @endif
+        <div id="playerNoticeBanner" class="glass-panel p-4 sm:p-5 border {{ $notice->reward_gold > 0 ? 'border-amber-500/45 bg-gradient-to-r from-amber-500/15 via-ninja-card/90 to-ninja-card/90' : 'border-l-4 border-l-ninja-orange' }} flex flex-col md:flex-row items-start md:items-center justify-between gap-4 transition-all duration-300">
+            <div class="flex items-start gap-3.5 flex-1 min-w-0">
+                <span class="w-11 h-11 rounded-2xl {{ $notice->reward_gold > 0 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-ninja-orange/20 text-ninja-orange border border-ninja-orange/30' }} flex items-center justify-center text-lg flex-shrink-0">
+                    <i class="fa-solid {{ $notice->reward_gold > 0 ? 'fa-gift' : 'fa-bullhorn' }}"></i>
                 </span>
-                <div class="space-y-1">
+                <div class="space-y-1 min-w-0">
                     <div class="flex flex-wrap items-center gap-2">
-                        <span class="text-xs font-black {{ $notice->reward_gold > 0 ? 'text-amber-400' : 'text-ninja-orange' }} uppercase tracking-wider">
+                        <span class="text-xs sm:text-sm font-bold {{ $notice->reward_gold > 0 ? 'text-amber-300' : 'text-white' }}">
                             {{ $notice->title }}
                         </span>
                         @if($notice->reward_gold > 0)
-                            <span class="px-2 py-0.5 rounded text-[10px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/50 flex items-center gap-1 shadow-glow-gold/10">
-                                <i class="fa-solid fa-gem text-amber-400 text-xs"></i>
-                                Hadiah: +{{ number_format($notice->reward_gold) }} Gold
+                            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400/20 text-amber-300 border border-amber-400/40 inline-flex items-center gap-1">
+                                <i class="fa-solid fa-gem text-amber-400"></i>
+                                +{{ number_format($notice->reward_gold) }} Gold Gratis
                             </span>
                         @endif
                     </div>
-                    <p class="text-xs text-slate-300 leading-relaxed">{{ $notice->content }}</p>
-                    <div class="text-[10px] text-slate-400 font-mono flex items-center gap-1.5">
-                        <i class="fa-regular fa-clock text-slate-500"></i>
-                        <span>Dipublikasikan: {{ \Carbon\Carbon::parse($notice->created_at)->timezone('Asia/Jakarta')->translatedFormat('d M Y, H:i') }} WIB</span>
+                    <p class="text-xs text-slate-300 leading-relaxed whitespace-pre-line">{{ $notice->content }}</p>
+                    <div class="text-[11px] text-slate-500 font-mono flex items-center gap-1.5">
+                        <i class="fa-regular fa-clock"></i>
+                        <span>{{ \Carbon\Carbon::parse($notice->created_at)->timezone('Asia/Jakarta')->translatedFormat('d M Y, H:i') }} WIB</span>
                     </div>
                 </div>
             </div>
 
-            <!-- Reward Claim Action & Dismiss -->
-            <div class="flex items-center gap-2.5 flex-shrink-0 self-end md:self-center w-full md:w-auto justify-end">
+            <div class="flex items-center gap-2.5 flex-shrink-0 self-end md:self-center">
                 @if($notice->reward_gold > 0 && !$hasClaimedNotice)
                     <form action="{{ route('player.notice.claim', $notice->id) }}" method="POST">
                         @csrf
-                        <button type="submit" class="btn-ninja-gold px-4 py-2 font-black text-xs flex items-center gap-2 shadow-glow-gold hover:scale-105 transition-all">
-                            <i class="fa-solid fa-gift text-sm"></i>
+                        <button type="submit" class="btn-ninja-gold px-4 py-2 text-xs font-extrabold">
+                            <i class="fa-solid fa-gift"></i>
                             <span>Klaim +{{ number_format($notice->reward_gold) }} Gold</span>
                         </button>
                     </form>
                 @endif
-
-                <!-- Close / Dismiss button -->
-                <button type="button" onclick="dismissNotice('playerNoticeBanner')" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors" title="Tutup pengumuman">
+                <button type="button" onclick="dismissNotice('playerNoticeBanner')" class="w-8 h-8 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors" title="Tutup pengumuman">
                     <i class="fa-solid fa-xmark text-sm"></i>
                 </button>
             </div>
         </div>
     @endif
 
-    <!-- Top Hero Section: Deployed Main Ninja Showcase -->
-    <div class="glass-panel p-6 sm:p-8 relative overflow-hidden">
-        <!-- Background element glowing effect -->
-        <div class="absolute -right-20 -bottom-20 w-80 h-80 rounded-full bg-ninja-orange/10 blur-3xl pointer-events-none"></div>
+    <!-- Hero Bento Section -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <!-- Welcome & Quick Actions Card -->
+        <div class="lg:col-span-7 glass-panel p-6 sm:p-8 relative overflow-hidden flex flex-col justify-between">
+            <div class="absolute -right-16 -top-16 w-72 h-72 rounded-full bg-ninja-orange/15 blur-3xl pointer-events-none"></div>
+            <div class="absolute -left-16 -bottom-16 w-64 h-64 rounded-full bg-ninja-cyan/10 blur-3xl pointer-events-none"></div>
 
-        <div class="flex flex-col lg:flex-row items-center justify-between gap-8 relative z-10">
-            <!-- Left Info -->
-            <div class="space-y-4 max-w-xl text-center lg:text-left">
-                <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs font-bold text-ninja-cyan">
-                    <span class="w-2 h-2 rounded-full bg-ninja-cyan animate-pulse"></span>
-                    Shinobi Rank: Level {{ $user->level }} (VIP {{ $user->vip_level }})
+            <div class="relative z-10 space-y-4">
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-ninja-cyan/15 border border-ninja-cyan/30 text-xs font-bold text-cyan-300">
+                        <span class="w-2 h-2 rounded-full bg-cyan-400 animate-pulse"></span>
+                        Desa Level {{ $user->level }}
+                    </span>
+                    <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-xs font-bold text-amber-300">
+                        <i class="fa-solid fa-crown text-[10px]"></i> VIP {{ $user->vip_level }}
+                    </span>
                 </div>
 
-                <h1 class="font-title font-black text-3xl sm:text-4xl text-white tracking-wide">
-                    SELAMAT DATANG, <span class="text-ninja-orange">{{ strtoupper($user->username) }}</span>!
-                </h1>
-
-                <p class="text-sm text-slate-300 leading-relaxed">
-                    Kembangkan tim ninjamu, lakukan rekrutmen di Ninja Hut & Special Claw Crane, kombinasikan shinobi untuk berevolusi, dan taklukkan Ujian Menara Ninja!
-                </p>
-
-                <!-- Action Button Cluster -->
-                <div class="flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-2">
-                    <a href="{{ route('player.gacha') }}" class="btn-ninja-primary">
-                        <i class="fa-solid fa-torii-gate"></i> Rekrut Ninja Sekarang
-                    </a>
-                    <a href="{{ route('player.arena') }}" class="btn-ninja-cyan">
-                        <i class="fa-solid fa-khanda"></i> Tantang Ujian (Floor {{ $user->exam_floor }})
-                    </a>
-                    <a href="{{ route('player.team') }}" class="btn-ninja-secondary">
-                        <i class="fa-solid fa-users"></i> Atur Tim
-                    </a>
+                <div>
+                    <h1 class="font-title font-bold text-2xl sm:text-4xl text-white tracking-tight">
+                        Selamat Datang, <span class="bg-gradient-to-r from-ninja-orange to-amber-400 bg-clip-text text-transparent">{{ $user->username }}</span>!
+                    </h1>
+                    <p class="text-xs sm:text-sm text-slate-400 mt-2.5 max-w-xl leading-relaxed">
+                        Kelola markas Shinobi secara instan. Semua rekrutmen Gacha, peningkatan level ninja, kombinasi grade, dan pengaturan jutsu langsung tersinkronisasi dengan karakter in-game Anda.
+                    </p>
                 </div>
             </div>
 
-            <!-- Right: Active Main Ninja Card Showcase -->
+            <div class="relative z-10 flex flex-wrap items-center gap-3 pt-6 mt-4 border-t border-white/[0.07]">
+                <a href="{{ route('player.gacha') }}" class="btn-ninja-primary">
+                    <i class="fa-solid fa-torii-gate"></i> Rekrut Shinobi
+                </a>
+                <a href="{{ route('player.arena') }}" class="btn-ninja-cyan">
+                    <i class="fa-solid fa-khanda"></i> Menara Ujian (Lt. {{ $user->exam_floor }})
+                </a>
+                <a href="{{ route('player.team') }}" class="btn-ninja-secondary">
+                    <i class="fa-solid fa-users"></i> Formasi Tim
+                </a>
+            </div>
+        </div>
+
+        <!-- Active Main Shinobi Card -->
+        <div class="lg:col-span-5 glass-panel p-6 relative overflow-hidden flex flex-col justify-between border-ninja-orange/30">
             @if($user->mainNinja && $user->mainNinja->master)
-                @php 
-                    $main = $user->mainNinja; 
+                @php
+                    $main = $user->mainNinja;
                     $master = $main->master;
                 @endphp
-                <div class="w-full sm:w-80 glass-panel-subtle p-5 border-2 border-ninja-orange/40 relative shadow-glow-orange/20 rounded-2xl group hover:border-ninja-orange transition-all">
-                    <div class="absolute top-3 right-3 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-ninja-orange text-white">
-                        MAIN DEPLOYED
+                <div>
+                    <div class="flex items-center justify-between gap-2 mb-4">
+                        <span class="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                            <i class="fa-solid fa-shield-halved text-ninja-orange"></i> Leader Formasi Aktif
+                        </span>
+                        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold badge-grade-{{ $master->grade }}">
+                            GRADE {{ $master->grade }}
+                        </span>
                     </div>
 
                     <div class="flex items-center gap-4 mb-4">
-                        <div class="w-16 h-16 rounded-xl ninja-frame-{{ $master->grade }} bg-black overflow-hidden shadow-lg flex-shrink-0">
-                            <img src="{{ asset('images/ninja_heads/' . ($master->xmlfile ?? 'mingren') . '_h.png') }}" alt="{{ $master->name }}" class="w-full h-full object-cover" onerror="this.onerror=null;this.src='{{ asset('images/ninja_heads/mingren_h.png') }}';">
+                        <div class="w-16 h-16 rounded-2xl ninja-frame-{{ $master->grade }} bg-slate-950 overflow-hidden shadow-lg flex-shrink-0">
+                            <img src="{{ asset('images/ninja_heads/' . ($master->xmlfile ?? 'mingren') . '_h.png') }}"
+                                 alt="{{ $master->name }}"
+                                 class="w-full h-full object-cover"
+                                 onerror="this.onerror=null;this.src='{{ asset('images/ninja_heads/mingren_h.png') }}';">
                         </div>
-                        <div>
-                            <span class="inline-block px-2 py-0.5 rounded text-[10px] font-black badge-grade-{{ $master->grade }}">
-                                GRADE {{ $master->grade }}
-                            </span>
-                            <h3 class="font-bold text-white text-base mt-1 leading-tight">{{ $master->name }}</h3>
-                            <div class="text-[11px] text-slate-400">Level {{ $main->level }} • [{{ $master->element ?? 'Neutral' }}]</div>
-                        </div>
-                    </div>
-
-                    <!-- Combat Stats Grid -->
-                    <div class="grid grid-cols-2 gap-2 p-3 rounded-xl bg-black/40 border border-white/5 font-mono text-xs">
-                        <div class="flex justify-between items-center text-slate-300">
-                            <span class="text-slate-500 font-sans text-[10px] uppercase font-bold">ATK:</span>
-                            <span class="font-bold text-white">{{ number_format($main->atk) }}</span>
-                        </div>
-                        <div class="flex justify-between items-center text-slate-300">
-                            <span class="text-slate-500 font-sans text-[10px] uppercase font-bold">DEF:</span>
-                            <span class="font-bold text-white">{{ number_format($main->def) }}</span>
-                        </div>
-                        <div class="flex justify-between items-center text-slate-300">
-                            <span class="text-slate-500 font-sans text-[10px] uppercase font-bold">HP:</span>
-                            <span class="font-bold text-white">{{ number_format($main->hp) }}</span>
-                        </div>
-                        <div class="flex justify-between items-center text-slate-300">
-                            <span class="text-slate-500 font-sans text-[10px] uppercase font-bold">AGI:</span>
-                            <span class="font-bold text-white">{{ number_format($main->speed) }}</span>
-                        </div>
-                    </div>
-
-                    <!-- 3-Ninja Battle Formation Lineup Preview -->
-                    @if($deployedNinjas->isNotEmpty())
-                        <div class="mt-3 pt-3 border-t border-white/10 flex items-center justify-between">
-                            <span class="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Formasi Tempur:</span>
-                            <div class="flex items-center gap-1.5">
-                                @foreach([1, 2, 3] as $sNum)
-                                    @php $sNinja = $deployedNinjas->firstWhere('is_main', $sNum); @endphp
-                                    @if($sNinja && $sNinja->master)
-                                        <div class="w-8 h-8 rounded-lg ninja-frame-{{ $sNinja->master->grade }} bg-black overflow-hidden shadow-sm" title="Slot {{ $sNum }}: {{ $sNinja->master->name }}">
-                                            <img src="{{ asset('images/ninja_heads/' . ($sNinja->master->xmlfile ?? 'mingren') . '_h.png') }}" class="w-full h-full object-cover" onerror="this.onerror=null;this.src='{{ asset('images/ninja_heads/mingren_h.png') }}';">
-                                        </div>
-                                    @else
-                                        <div class="w-8 h-8 rounded-lg border border-dashed border-white/20 bg-black/40 flex items-center justify-center text-[10px] text-slate-500 font-bold" title="Slot {{ $sNum }} Kosong">
-                                            {{ $sNum }}
-                                        </div>
-                                    @endif
-                                @endforeach
+                        <div class="min-w-0">
+                            <h2 class="font-title font-bold text-lg text-white truncate">{{ $master->name }}</h2>
+                            <div class="text-xs text-slate-400 flex items-center gap-2 mt-0.5">
+                                <span class="font-mono text-amber-300 font-semibold">Lv. {{ $main->level }}</span>
+                                <span>·</span>
+                                <span>Elemen {{ $master->element ?? 'Neutral' }}</span>
                             </div>
                         </div>
-                    @endif
+                    </div>
 
-                    <a href="{{ route('player.team') }}" class="mt-3 block text-center text-xs font-bold text-ninja-cyan hover:underline">
-                        Atur Formasi 3 Shinobi di Team →
+                    <!-- Stats 2x2 -->
+                    <div class="grid grid-cols-2 gap-2 p-3 rounded-xl bg-slate-950/65 border border-white/[0.06] font-mono text-xs">
+                        <div class="flex justify-between items-center px-1">
+                            <span class="text-slate-500 font-sans text-[11px] font-semibold">ATK</span>
+                            <span class="font-bold text-white">{{ number_format($main->atk) }}</span>
+                        </div>
+                        <div class="flex justify-between items-center px-1">
+                            <span class="text-slate-500 font-sans text-[11px] font-semibold">DEF</span>
+                            <span class="font-bold text-white">{{ number_format($main->def) }}</span>
+                        </div>
+                        <div class="flex justify-between items-center px-1">
+                            <span class="text-slate-500 font-sans text-[11px] font-semibold">HP</span>
+                            <span class="font-bold text-emerald-300">{{ number_format($main->hp) }}</span>
+                        </div>
+                        <div class="flex justify-between items-center px-1">
+                            <span class="text-slate-500 font-sans text-[11px] font-semibold">AGI</span>
+                            <span class="font-bold text-cyan-300">{{ number_format($main->speed) }}</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 3-Slot Lineup Preview -->
+                <div class="mt-4 pt-3.5 border-t border-white/[0.08] flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                        <span class="text-[11px] text-slate-400 font-semibold">Lineup 3 Slot:</span>
+                        <div class="flex items-center gap-1.5">
+                            @foreach([1, 2, 3] as $sNum)
+                                @php $sNinja = $deployedNinjas->firstWhere('is_main', $sNum); @endphp
+                                @if($sNinja && $sNinja->master)
+                                    <div class="w-8 h-8 rounded-lg ninja-frame-{{ $sNinja->master->grade }} bg-slate-950 overflow-hidden" title="Slot {{ $sNum }}: {{ $sNinja->master->name }}">
+                                        <img src="{{ asset('images/ninja_heads/' . ($sNinja->master->xmlfile ?? 'mingren') . '_h.png') }}"
+                                             alt="{{ $sNinja->master->name }}"
+                                             class="w-full h-full object-cover"
+                                             onerror="this.onerror=null;this.src='{{ asset('images/ninja_heads/mingren_h.png') }}';">
+                                    </div>
+                                @else
+                                    <div class="w-8 h-8 rounded-lg border border-dashed border-white/20 bg-slate-950/50 flex items-center justify-center text-[10px] text-slate-500 font-mono font-bold" title="Slot {{ $sNum }} Kosong">
+                                        {{ $sNum }}
+                                    </div>
+                                @endif
+                            @endforeach
+                        </div>
+                    </div>
+                    <a href="{{ route('player.team') }}" class="text-xs font-bold text-ninja-cyan hover:text-cyan-300 transition-colors">
+                        Kelola →
                     </a>
+                </div>
+            @else
+                <div class="my-auto text-center py-6 space-y-3">
+                    <div class="w-14 h-14 rounded-2xl bg-white/5 border border-white/10 mx-auto flex items-center justify-center text-2xl text-slate-400">
+                        <i class="fa-solid fa-user-ninja"></i>
+                    </div>
+                    <div class="text-sm font-bold text-white">Belum Ada Leader Tempur</div>
+                    <p class="text-xs text-slate-400">Pilih Shinobi utama Anda melalui halaman Formasi Tim.</p>
+                    <a href="{{ route('player.team') }}" class="btn-ninja-secondary text-xs py-2">Atur Formasi Tim</a>
                 </div>
             @endif
         </div>
     </div>
 
-    <!-- Quick Stats Cards Row -->
-    <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <!-- Stat 1: Total Ninjas -->
-        <div class="glass-panel p-4 flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center text-lg flex-shrink-0">
+    <!-- KPI Metrics Row -->
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="glass-panel p-4 sm:p-5 flex items-center gap-3.5">
+            <div class="w-11 h-11 rounded-2xl bg-blue-500/15 border border-blue-500/25 text-blue-400 flex items-center justify-center text-lg flex-shrink-0">
                 <i class="fa-solid fa-users"></i>
             </div>
-            <div>
-                <div class="text-[11px] text-slate-400 font-semibold">Koleksi Shinobi</div>
-                <div class="text-lg font-black text-white font-mono">{{ $totalNinjas }} <span class="text-xs font-normal text-slate-500">Ninja</span></div>
+            <div class="min-w-0">
+                <div class="text-xs text-slate-400 font-medium">Koleksi Shinobi</div>
+                <div class="text-lg sm:text-xl font-bold text-white font-mono">{{ number_format($totalNinjas) }} <span class="text-xs font-sans font-normal text-slate-500">Unit</span></div>
             </div>
         </div>
 
-        <!-- Stat 2: Highest Grade Ninja -->
-        <div class="glass-panel p-4 flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl bg-pink-500/20 text-pink-400 flex items-center justify-center text-lg flex-shrink-0">
+        <div class="glass-panel p-4 sm:p-5 flex items-center gap-3.5">
+            <div class="w-11 h-11 rounded-2xl bg-pink-500/15 border border-pink-500/25 text-pink-400 flex items-center justify-center text-lg flex-shrink-0">
                 <i class="fa-solid fa-crown"></i>
             </div>
-            <div>
-                <div class="text-[11px] text-slate-400 font-semibold">Shinobi Tertinggi</div>
-                <div class="text-sm font-black text-pink-400 truncate max-w-[120px]">
-                    {{ $highestGradeNinja ? $highestGradeNinja->master->name : 'None' }}
+            <div class="min-w-0">
+                <div class="text-xs text-slate-400 font-medium">Shinobi Tertinggi</div>
+                <div class="text-sm sm:text-base font-bold text-pink-300 truncate">
+                    {{ $highestGradeNinja?->master?->name ?? 'Belum ada' }}
                 </div>
             </div>
         </div>
 
-        <!-- Stat 3: Exam Tower Floor -->
-        <div class="glass-panel p-4 flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center text-lg flex-shrink-0">
+        <div class="glass-panel p-4 sm:p-5 flex items-center gap-3.5">
+            <div class="w-11 h-11 rounded-2xl bg-amber-500/15 border border-amber-500/25 text-amber-400 flex items-center justify-center text-lg flex-shrink-0">
                 <i class="fa-solid fa-dungeon"></i>
             </div>
-            <div>
-                <div class="text-[11px] text-slate-400 font-semibold">Ujian Tertinggi</div>
-                <div class="text-lg font-black text-amber-400 font-mono">Floor {{ $user->exam_floor }}</div>
+            <div class="min-w-0">
+                <div class="text-xs text-slate-400 font-medium">Menara Ujian</div>
+                <div class="text-lg sm:text-xl font-bold text-amber-300 font-mono">Floor {{ $user->exam_floor }}</div>
             </div>
         </div>
 
-        <!-- Stat 4: UR Pity Tracker -->
-        <div class="glass-panel p-4 flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl bg-ninja-orange/20 text-ninja-orange flex items-center justify-center text-lg flex-shrink-0">
-                <i class="fa-solid fa-gem"></i>
+        <div class="glass-panel p-4 sm:p-5 flex items-center gap-3.5">
+            <div class="w-11 h-11 rounded-2xl bg-ninja-orange/15 border border-ninja-orange/25 text-ninja-orange flex items-center justify-center text-lg flex-shrink-0">
+                <i class="fa-solid fa-fire-flame-curved"></i>
             </div>
-            <div>
-                <div class="text-[11px] text-slate-400 font-semibold">Pity UR Terkumpul</div>
-                <div class="text-lg font-black text-ninja-orange font-mono">{{ $user->gacha_pity }} / 50</div>
+            <div class="min-w-0">
+                <div class="text-xs text-slate-400 font-medium">Progres Pity UR</div>
+                <div class="text-lg sm:text-xl font-bold text-orange-300 font-mono">{{ $user->gacha_pity }} <span class="text-xs text-slate-500">/ 50</span></div>
             </div>
         </div>
     </div>
 
-    <!-- Quick Navigation Feature Cards -->
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-6">
-        <!-- Feature 1: Gacha Hut & Crane -->
-        <a href="{{ route('player.gacha') }}" class="glass-panel p-6 group hover:border-ninja-orange/60 transition-all flex flex-col justify-between">
+    <!-- Feature Cards Grid -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <a href="{{ route('player.gacha') }}" class="glass-panel glass-card-hover p-6 group flex flex-col justify-between">
             <div>
-                <div class="w-12 h-12 rounded-2xl bg-ninja-orange/20 text-ninja-orange flex items-center justify-center text-2xl mb-4 group-hover:scale-110 transition-transform shadow-glow-orange/20">
-                    🏮
+                <div class="w-12 h-12 rounded-2xl bg-ninja-orange/15 border border-ninja-orange/30 text-ninja-orange flex items-center justify-center text-xl mb-4 group-hover:scale-110 transition-transform">
+                    <i class="fa-solid fa-torii-gate"></i>
                 </div>
-                <h3 class="font-title font-bold text-lg text-white mb-2 group-hover:text-ninja-orange transition-colors">
-                    Ninja Hut & Crane
+                <h3 class="font-title font-bold text-lg text-white mb-1.5 group-hover:text-ninja-orange transition-colors">
+                    Ninja Hut &amp; Claw Crane
                 </h3>
-                <p class="text-xs text-slate-400 leading-relaxed mb-4">
-                    Rekrut ninja otentik dari Basic Capture, Advanced, Special 10-Combo, dan Special Claw Crane (Gedung 17) dengan jaminan Pity UR!
+                <p class="text-xs text-slate-400 leading-relaxed mb-5">
+                    Rekrut Shinobi otentik dari Basic Capture, Advanced, Special 10-Combo, hingga Special Claw Crane dengan sistem jaminan UR 50x!
                 </p>
             </div>
-            <span class="text-xs font-bold text-ninja-orange flex items-center gap-1">
-                Kunjungi Rekrutmen <i class="fa-solid fa-arrow-right text-[10px]"></i>
+            <span class="text-xs font-bold text-ninja-orange inline-flex items-center gap-1.5">
+                Buka Rekrutmen <i class="fa-solid fa-arrow-right text-[10px] group-hover:translate-x-1 transition-transform"></i>
             </span>
         </a>
 
-        <!-- Feature 2: Ninja Combine -->
-        <a href="{{ route('player.combine') }}" class="glass-panel p-6 group hover:border-purple-500/60 transition-all flex flex-col justify-between">
+        <a href="{{ route('player.combine') }}" class="glass-panel glass-card-hover p-6 group flex flex-col justify-between">
             <div>
-                <div class="w-12 h-12 rounded-2xl bg-purple-500/20 text-purple-400 flex items-center justify-center text-2xl mb-4 group-hover:scale-110 transition-transform">
-                    🔮
+                <div class="w-12 h-12 rounded-2xl bg-purple-500/15 border border-purple-500/30 text-purple-400 flex items-center justify-center text-xl mb-4 group-hover:scale-110 transition-transform">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i>
                 </div>
-                <h3 class="font-title font-bold text-lg text-white mb-2 group-hover:text-purple-400 transition-colors">
-                    Ninja Combine
+                <h3 class="font-title font-bold text-lg text-white mb-1.5 group-hover:text-purple-300 transition-colors">
+                    Altar Ninja Combine
                 </h3>
-                <p class="text-xs text-slate-400 leading-relaxed mb-4">
-                    Kombinasikan 3–5 ninja dari Grade yang sama untuk berevolusi ke Grade berikutnya hingga mencapai Shinobi Legendaris UR!
+                <p class="text-xs text-slate-400 leading-relaxed mb-5">
+                    Sintesis 3 hingga 5 ninja ber-grade sama untuk berevolusi naik tingkat hingga mencapai Shinobi Legendaris kelas UR.
                 </p>
             </div>
-            <span class="text-xs font-bold text-purple-400 flex items-center gap-1">
-                Buka Sintesis <i class="fa-solid fa-arrow-right text-[10px]"></i>
+            <span class="text-xs font-bold text-purple-400 inline-flex items-center gap-1.5">
+                Mulai Sintesis <i class="fa-solid fa-arrow-right text-[10px] group-hover:translate-x-1 transition-transform"></i>
             </span>
         </a>
 
-        <!-- Feature 3: Game Client APK -->
-        <a href="{{ route('player.apk') }}" class="glass-panel p-6 group hover:border-ninja-cyan/60 transition-all flex flex-col justify-between">
+        <a href="{{ route('player.apk') }}" class="glass-panel glass-card-hover p-6 group flex flex-col justify-between">
             <div>
-                <div class="w-12 h-12 rounded-2xl bg-ninja-cyan/20 text-ninja-cyan flex items-center justify-center text-2xl mb-4 group-hover:scale-110 transition-transform shadow-glow-cyan/20">
-                    📱
+                <div class="w-12 h-12 rounded-2xl bg-ninja-cyan/15 border border-ninja-cyan/30 text-ninja-cyan flex items-center justify-center text-xl mb-4 group-hover:scale-110 transition-transform">
+                    <i class="fa-solid fa-mobile-screen-button"></i>
                 </div>
-                <h3 class="font-title font-bold text-lg text-white mb-2 group-hover:text-ninja-cyan transition-colors">
-                    Download APK Game
+                <h3 class="font-title font-bold text-lg text-white mb-1.5 group-hover:text-cyan-300 transition-colors">
+                    Client APK Android &amp; PC
                 </h3>
-                <p class="text-xs text-slate-400 leading-relaxed mb-4">
-                    Unduh file APK resmi Ninja Heroes Private Server untuk dimainkan di perangkat Android atau emulator (LDPlayer / Bluestacks).
+                <p class="text-xs text-slate-400 leading-relaxed mb-5">
+                    Unduh installer resmi APK Private Server yang telah terhubung otomatis ke domain utama untuk Android &amp; LDPlayer.
                 </p>
             </div>
-            <span class="text-xs font-bold text-ninja-cyan flex items-center gap-1">
-                Unduh Client APK <i class="fa-solid fa-arrow-right text-[10px]"></i>
+            <span class="text-xs font-bold text-ninja-cyan inline-flex items-center gap-1.5">
+                Unduh Client APK <i class="fa-solid fa-arrow-right text-[10px] group-hover:translate-x-1 transition-transform"></i>
             </span>
         </a>
     </div>
@@ -278,10 +291,9 @@
     function dismissNotice(id) {
         const el = document.getElementById(id);
         if (el) {
-            el.style.transition = 'all 0.3s ease';
             el.style.opacity = '0';
-            el.style.transform = 'translateY(-10px)';
-            setTimeout(() => el.remove(), 300);
+            el.style.transform = 'translateY(-8px)';
+            setTimeout(() => el.remove(), 250);
         }
     }
 </script>

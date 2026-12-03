@@ -1,178 +1,218 @@
-@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Cinzel+Decorative:wght@700;900&family=Montserrat:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@700;900&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap');
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
+  html {
+    @apply scroll-smooth;
+  }
+
   body {
     @apply bg-ninja-dark text-slate-200 font-ninja antialiased selection:bg-ninja-orange selection:text-white min-h-screen;
-    background-image: 
-      radial-gradient(circle at 15% 15%, rgba(255, 85, 0, 0.08) 0%, transparent 40%),
-      radial-gradient(circle at 85% 85%, rgba(0, 210, 255, 0.08) 0%, transparent 40%),
-      radial-gradient(circle at 50% 50%, rgba(15, 20, 34, 0.95) 0%, rgba(8, 10, 17, 1) 100%);
+    background-image:
+      radial-gradient(ellipse 80% 50% at 15% -10%, rgba(255, 90, 31, 0.12), transparent 55%),
+      radial-gradient(ellipse 70% 50% at 88% 8%, rgba(6, 182, 212, 0.10), transparent 55%),
+      radial-gradient(ellipse 60% 50% at 50% 100%, rgba(236, 72, 153, 0.06), transparent 60%),
+      linear-gradient(180deg, #070a15 0%, #050710 100%);
     background-attachment: fixed;
+  }
+
+  input[type='text'],
+  input[type='email'],
+  input[type='password'],
+  input[type='number'],
+  input[type='search'],
+  select,
+  textarea {
+    @apply bg-slate-950/75 border-white/10 text-slate-100 placeholder-slate-500 rounded-xl focus:border-ninja-orange focus:ring-2 focus:ring-ninja-orange/25 transition-all duration-200;
+  }
+
+  input[type='checkbox'] {
+    @apply rounded bg-slate-950/80 border-white/20 text-ninja-orange focus:ring-ninja-orange/30 focus:ring-offset-0;
   }
 }
 
 @layer components {
-  /* Glass card */
+  /* Modern Glassmorphic Surfaces */
   .glass-panel {
-    @apply bg-ninja-card/80 backdrop-blur-xl border border-white/10 rounded-2xl shadow-2xl;
-  }
-  
-  .glass-panel-subtle {
-    @apply bg-white/[0.03] backdrop-blur-md border border-white/5 rounded-xl;
+    @apply bg-ninja-card/80 backdrop-blur-xl border border-white/[0.08] rounded-2xl shadow-glass;
   }
 
-  /* Buttons */
+  .glass-panel-subtle {
+    @apply bg-white/[0.03] backdrop-blur-md border border-white/[0.06] rounded-xl;
+  }
+
+  .glass-card-hover {
+    @apply transition-all duration-300 hover:-translate-y-0.5 hover:border-white/20 hover:bg-ninja-cardHover/85;
+  }
+
+  /* Modern Form Input */
+  .input-ninja {
+    @apply w-full px-3.5 py-2.5 rounded-xl bg-slate-950/75 border border-white/10 text-sm text-white placeholder-slate-500 focus:border-ninja-orange focus:ring-2 focus:ring-ninja-orange/25 outline-none transition-all;
+  }
+
+  /* Modern Action Buttons */
   .btn-ninja-primary {
-    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm tracking-wide text-white bg-gradient-to-r from-ninja-orange to-amber-500 shadow-glow-orange hover:brightness-110 active:scale-[0.98] transition-all duration-200 cursor-pointer;
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm tracking-wide text-white bg-gradient-to-r from-ninja-orange via-orange-500 to-amber-500 shadow-glow-orange hover:brightness-110 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] transition-all duration-200 cursor-pointer select-none;
   }
 
   .btn-ninja-cyan {
-    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm tracking-wide text-white bg-gradient-to-r from-ninja-cyan to-blue-600 shadow-glow-cyan hover:brightness-110 active:scale-[0.98] transition-all duration-200 cursor-pointer;
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm tracking-wide text-slate-950 bg-gradient-to-r from-cyan-400 via-ninja-cyan to-sky-500 shadow-glow-cyan hover:brightness-110 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] transition-all duration-200 cursor-pointer select-none;
   }
 
   .btn-ninja-gold {
-    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm tracking-wide text-ninja-dark bg-gradient-to-r from-amber-300 via-amber-400 to-amber-500 shadow-glow-gold hover:brightness-110 active:scale-[0.98] transition-all duration-200 cursor-pointer;
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm tracking-wide text-slate-950 bg-gradient-to-r from-amber-300 via-amber-400 to-orange-400 shadow-glow-gold hover:brightness-110 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] transition-all duration-200 cursor-pointer select-none;
   }
 
   .btn-ninja-secondary {
-    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm tracking-wide text-slate-300 bg-white/5 border border-white/10 hover:bg-white/10 hover:text-white active:scale-[0.98] transition-all duration-200 cursor-pointer;
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-sm tracking-wide text-slate-300 bg-white/[0.04] border border-white/10 hover:bg-white/[0.09] hover:border-white/20 hover:text-white active:scale-[0.98] transition-all duration-200 cursor-pointer select-none;
   }
 
+  .btn-ninja-danger {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl font-bold text-xs tracking-wide text-rose-300 bg-rose-500/15 border border-rose-500/35 hover:bg-rose-500 hover:text-white active:scale-[0.98] transition-all duration-200 cursor-pointer select-none;
+  }
+
+  /* Navigation Pills */
+  .nav-pill {
+    @apply px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all duration-200 flex items-center gap-2 text-slate-400 hover:text-white hover:bg-white/[0.06];
+  }
+
+  .nav-pill-active {
+    @apply bg-gradient-to-r from-ninja-orange to-amber-500 text-white font-bold shadow-glow-orange;
+  }
+
+  .nav-pill-gm-active {
+    @apply bg-gradient-to-r from-amber-400 to-orange-400 text-slate-950 font-extrabold shadow-glow-gold;
+  }
 }
 
 /* ========================================================
    AUTHENTIC NINJA HEROES GRADE STYLES (FRAMES, CARDS & BADGES)
    ======================================================== */
 
-/* 1. Avatar Head Frames (Bingkai Kepala/Foto Shinobi) */
+/* 1. Avatar Head Frames */
 .ninja-frame-UR {
   border: 2px solid #ec4899 !important;
-  box-shadow: 0 0 16px rgba(236, 72, 153, 0.6), inset 0 0 8px rgba(236, 72, 153, 0.3) !important;
-  outline: 1px solid rgba(244, 114, 182, 0.5) !important;
+  box-shadow: 0 0 16px rgba(236, 72, 153, 0.55), inset 0 0 8px rgba(236, 72, 153, 0.3) !important;
+  outline: 1px solid rgba(244, 114, 182, 0.45) !important;
 }
 .ninja-frame-SSS {
   border: 2px solid #f97316 !important;
-  box-shadow: 0 0 14px rgba(249, 115, 22, 0.55), inset 0 0 6px rgba(249, 115, 22, 0.25) !important;
-  outline: 1px solid rgba(251, 146, 60, 0.45) !important;
+  box-shadow: 0 0 14px rgba(249, 115, 22, 0.5), inset 0 0 6px rgba(249, 115, 22, 0.25) !important;
+  outline: 1px solid rgba(251, 146, 60, 0.4) !important;
 }
 .ninja-frame-SS {
   border: 2px solid #eab308 !important;
-  box-shadow: 0 0 14px rgba(234, 179, 8, 0.55), inset 0 0 6px rgba(234, 179, 8, 0.25) !important;
-  outline: 1px solid rgba(250, 204, 21, 0.45) !important;
+  box-shadow: 0 0 14px rgba(234, 179, 8, 0.5), inset 0 0 6px rgba(234, 179, 8, 0.25) !important;
+  outline: 1px solid rgba(250, 204, 21, 0.4) !important;
 }
 .ninja-frame-S {
   border: 2px solid #ef4444 !important;
-  box-shadow: 0 0 12px rgba(239, 68, 68, 0.5), inset 0 0 6px rgba(239, 68, 68, 0.25) !important;
-  outline: 1px solid rgba(248, 113, 113, 0.4) !important;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.45), inset 0 0 6px rgba(239, 68, 68, 0.25) !important;
+  outline: 1px solid rgba(248, 113, 113, 0.35) !important;
 }
 .ninja-frame-A {
   border: 2px solid #a855f7 !important;
-  box-shadow: 0 0 10px rgba(168, 85, 247, 0.4), inset 0 0 4px rgba(168, 85, 247, 0.2) !important;
+  box-shadow: 0 0 10px rgba(168, 85, 247, 0.38), inset 0 0 4px rgba(168, 85, 247, 0.2) !important;
   outline: 1px solid rgba(192, 132, 252, 0.3) !important;
 }
 .ninja-frame-B {
   border: 2px solid #3b82f6 !important;
-  box-shadow: 0 0 10px rgba(59, 130, 246, 0.4), inset 0 0 4px rgba(59, 130, 246, 0.2) !important;
+  box-shadow: 0 0 10px rgba(59, 130, 246, 0.38), inset 0 0 4px rgba(59, 130, 246, 0.2) !important;
   outline: 1px solid rgba(96, 165, 250, 0.3) !important;
 }
 .ninja-frame-C {
   border: 2px solid #10b981 !important;
   box-shadow: 0 0 8px rgba(16, 185, 129, 0.35) !important;
-  outline: 1px solid rgba(52, 211, 153, 0.3) !important;
+  outline: 1px solid rgba(52, 211, 153, 0.28) !important;
 }
 .ninja-frame-D {
   border: 2px solid #64748b !important;
   box-shadow: 0 0 4px rgba(100, 116, 139, 0.2) !important;
 }
 
-/* 2. Shinobi Card Outer Frames (Bingkai Kartu Shinobi) */
+/* 2. Shinobi Card Outer Frames */
 .ninja-card-UR {
-  border: 2px solid rgba(236, 72, 153, 0.55) !important;
-  background: linear-gradient(180deg, rgba(236, 72, 153, 0.08) 0%, rgba(15, 20, 34, 0.95) 45%, rgba(8, 10, 17, 1) 100%) !important;
-  box-shadow: 0 0 25px rgba(236, 72, 153, 0.15), 0 10px 25px rgba(0, 0, 0, 0.5) !important;
+  border: 1.5px solid rgba(236, 72, 153, 0.5) !important;
+  background: linear-gradient(180deg, rgba(236, 72, 153, 0.10) 0%, rgba(16, 22, 40, 0.92) 48%, rgba(8, 11, 22, 0.98) 100%) !important;
+  box-shadow: 0 0 25px rgba(236, 72, 153, 0.14), 0 12px 28px rgba(0, 0, 0, 0.45) !important;
 }
 .ninja-card-SSS {
-  border: 2px solid rgba(249, 115, 22, 0.5) !important;
-  background: linear-gradient(180deg, rgba(249, 115, 22, 0.08) 0%, rgba(15, 20, 34, 0.95) 45%, rgba(8, 10, 17, 1) 100%) !important;
-  box-shadow: 0 0 22px rgba(249, 115, 22, 0.15), 0 10px 25px rgba(0, 0, 0, 0.5) !important;
+  border: 1.5px solid rgba(249, 115, 22, 0.45) !important;
+  background: linear-gradient(180deg, rgba(249, 115, 22, 0.09) 0%, rgba(16, 22, 40, 0.92) 48%, rgba(8, 11, 22, 0.98) 100%) !important;
+  box-shadow: 0 0 22px rgba(249, 115, 22, 0.14), 0 12px 28px rgba(0, 0, 0, 0.45) !important;
 }
 .ninja-card-SS {
-  border: 2px solid rgba(234, 179, 8, 0.5) !important;
-  background: linear-gradient(180deg, rgba(234, 179, 8, 0.08) 0%, rgba(15, 20, 34, 0.95) 45%, rgba(8, 10, 17, 1) 100%) !important;
-  box-shadow: 0 0 22px rgba(234, 179, 8, 0.15), 0 10px 25px rgba(0, 0, 0, 0.5) !important;
+  border: 1.5px solid rgba(234, 179, 8, 0.45) !important;
+  background: linear-gradient(180deg, rgba(234, 179, 8, 0.09) 0%, rgba(16, 22, 40, 0.92) 48%, rgba(8, 11, 22, 0.98) 100%) !important;
+  box-shadow: 0 0 22px rgba(234, 179, 8, 0.14), 0 12px 28px rgba(0, 0, 0, 0.45) !important;
 }
 .ninja-card-S {
-  border: 2px solid rgba(239, 68, 68, 0.5) !important;
-  background: linear-gradient(180deg, rgba(239, 68, 68, 0.07) 0%, rgba(15, 20, 34, 0.95) 45%, rgba(8, 10, 17, 1) 100%) !important;
-  box-shadow: 0 0 20px rgba(239, 68, 68, 0.12), 0 10px 25px rgba(0, 0, 0, 0.5) !important;
+  border: 1.5px solid rgba(239, 68, 68, 0.45) !important;
+  background: linear-gradient(180deg, rgba(239, 68, 68, 0.08) 0%, rgba(16, 22, 40, 0.92) 48%, rgba(8, 11, 22, 0.98) 100%) !important;
+  box-shadow: 0 0 20px rgba(239, 68, 68, 0.12), 0 12px 28px rgba(0, 0, 0, 0.45) !important;
 }
 .ninja-card-A {
-  border: 2px solid rgba(168, 85, 247, 0.4) !important;
-  background: linear-gradient(180deg, rgba(168, 85, 247, 0.05) 0%, rgba(15, 20, 34, 0.95) 45%, rgba(8, 10, 17, 1) 100%) !important;
-  box-shadow: 0 0 15px rgba(168, 85, 247, 0.08), 0 10px 25px rgba(0, 0, 0, 0.5) !important;
+  border: 1.5px solid rgba(168, 85, 247, 0.38) !important;
+  background: linear-gradient(180deg, rgba(168, 85, 247, 0.06) 0%, rgba(16, 22, 40, 0.92) 48%, rgba(8, 11, 22, 0.98) 100%) !important;
 }
 .ninja-card-B {
-  border: 2px solid rgba(59, 130, 246, 0.4) !important;
-  background: linear-gradient(180deg, rgba(59, 130, 246, 0.05) 0%, rgba(15, 20, 34, 0.95) 45%, rgba(8, 10, 17, 1) 100%) !important;
-  box-shadow: 0 0 15px rgba(59, 130, 246, 0.08), 0 10px 25px rgba(0, 0, 0, 0.5) !important;
+  border: 1.5px solid rgba(59, 130, 246, 0.38) !important;
+  background: linear-gradient(180deg, rgba(59, 130, 246, 0.06) 0%, rgba(16, 22, 40, 0.92) 48%, rgba(8, 11, 22, 0.98) 100%) !important;
 }
 .ninja-card-C {
-  border: 2px solid rgba(16, 185, 129, 0.35) !important;
-  background: linear-gradient(180deg, rgba(16, 185, 129, 0.04) 0%, rgba(15, 20, 34, 0.95) 45%, rgba(8, 10, 17, 1) 100%) !important;
+  border: 1.5px solid rgba(16, 185, 129, 0.32) !important;
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.05) 0%, rgba(16, 22, 40, 0.92) 48%, rgba(8, 11, 22, 0.98) 100%) !important;
 }
 .ninja-card-D {
-  border: 2px solid rgba(100, 116, 139, 0.3) !important;
-  background: linear-gradient(180deg, rgba(100, 116, 139, 0.04) 0%, rgba(15, 20, 34, 0.95) 45%, rgba(8, 10, 17, 1) 100%) !important;
+  border: 1.5px solid rgba(100, 116, 139, 0.28) !important;
+  background: linear-gradient(180deg, rgba(100, 116, 139, 0.05) 0%, rgba(16, 22, 40, 0.92) 48%, rgba(8, 11, 22, 0.98) 100%) !important;
 }
 
-/* 3. Grade Badges (Pill Teks Grade Ninja) */
+/* 3. Grade Badges */
 .badge-grade-UR {
-  background-color: rgba(236, 72, 153, 0.25) !important;
+  background-color: rgba(236, 72, 153, 0.22) !important;
   color: #f472b6 !important;
-  border: 1px solid rgba(236, 72, 153, 0.7) !important;
-  box-shadow: 0 0 10px rgba(236, 72, 153, 0.4) !important;
+  border: 1px solid rgba(236, 72, 153, 0.65) !important;
+  box-shadow: 0 0 10px rgba(236, 72, 153, 0.35) !important;
 }
 .badge-grade-SSS {
-  background-color: rgba(249, 115, 22, 0.25) !important;
+  background-color: rgba(249, 115, 22, 0.22) !important;
   color: #fb923c !important;
-  border: 1px solid rgba(249, 115, 22, 0.7) !important;
-  box-shadow: 0 0 10px rgba(249, 115, 22, 0.35) !important;
+  border: 1px solid rgba(249, 115, 22, 0.65) !important;
+  box-shadow: 0 0 10px rgba(249, 115, 22, 0.3) !important;
 }
 .badge-grade-SS {
-  background-color: rgba(234, 179, 8, 0.25) !important;
+  background-color: rgba(234, 179, 8, 0.22) !important;
   color: #fde047 !important;
-  border: 1px solid rgba(250, 204, 21, 0.7) !important;
-  box-shadow: 0 0 8px rgba(234, 179, 8, 0.35) !important;
+  border: 1px solid rgba(250, 204, 21, 0.65) !important;
 }
 .badge-grade-S {
-  background-color: rgba(239, 68, 68, 0.25) !important;
+  background-color: rgba(239, 68, 68, 0.22) !important;
   color: #f87171 !important;
-  border: 1px solid rgba(239, 68, 68, 0.7) !important;
-  box-shadow: 0 0 8px rgba(239, 68, 68, 0.35) !important;
+  border: 1px solid rgba(239, 68, 68, 0.65) !important;
 }
 .badge-grade-A {
   background-color: rgba(168, 85, 247, 0.2) !important;
   color: #d8b4fe !important;
-  border: 1px solid rgba(168, 85, 247, 0.6) !important;
+  border: 1px solid rgba(168, 85, 247, 0.55) !important;
 }
 .badge-grade-B {
   background-color: rgba(59, 130, 246, 0.2) !important;
   color: #93c5fd !important;
-  border: 1px solid rgba(59, 130, 246, 0.6) !important;
+  border: 1px solid rgba(59, 130, 246, 0.55) !important;
 }
 .badge-grade-C {
   background-color: rgba(16, 185, 129, 0.2) !important;
   color: #6ee7b7 !important;
-  border: 1px solid rgba(16, 185, 129, 0.6) !important;
+  border: 1px solid rgba(16, 185, 129, 0.55) !important;
 }
 .badge-grade-D {
-  background-color: rgba(100, 116, 139, 0.25) !important;
+  background-color: rgba(100, 116, 139, 0.22) !important;
   color: #cbd5e1 !important;
-  border: 1px solid rgba(100, 116, 139, 0.6) !important;
+  border: 1px solid rgba(100, 116, 139, 0.55) !important;
 }
 
 /* Custom Scrollbar */
@@ -181,12 +221,12 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(8, 10, 17, 0.8);
+  background: rgba(6, 8, 18, 0.85);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 85, 0, 0.3);
+  background: rgba(255, 90, 31, 0.35);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 85, 0, 0.6);
+  background: rgba(255, 90, 31, 0.65);
 }

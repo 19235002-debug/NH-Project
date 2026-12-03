@@ -3,16 +3,17 @@
 @section('title', 'Pengumuman Server & Hadiah Gold - GM Console')
 
 @section('content')
-<div class="space-y-6">
+<div class="space-y-6 animate-fade-in">
 
     <!-- Header & Quick Metrics -->
-    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-            <h1 class="font-title font-black text-2xl text-white tracking-wide flex items-center gap-2">
-                <span class="text-amber-400">📢</span> PENGUMUMAN SERVER & HADIAH GOLD
+            <h1 class="font-title font-bold text-2xl text-white tracking-tight flex items-center gap-2.5">
+                <i class="fa-solid fa-bullhorn text-amber-400"></i>
+                <span>Pengumuman Server &amp; Airdrop Gold</span>
             </h1>
             <p class="text-xs text-slate-400 mt-1">
-                Publikasikan pengumuman penting server, berikan reward Gold gratis ke pemain, dan kelola distribusi airdrop langsung.
+                Publikasikan pengumuman resmi di web &amp; APK, sertakan hadiah klaim Gold, atau distribusikan airdrop instan ke seluruh pemain.
             </p>
         </div>
 

@@ -3,30 +3,31 @@
 @section('title', 'Formasi Tim, Papan Deploy 12 Slot & Jutsu - Ninja Heroes')
 
 @section('content')
-<div class="space-y-8 pb-12">
+<div class="space-y-8 pb-12 animate-fade-in">
 
     <!-- Header & Formation Summary -->
     <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-            <div class="flex flex-wrap items-center gap-2 mb-1">
-                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-ninja-orange/20 text-ninja-orange border border-ninja-orange/30">
+            <div class="flex flex-wrap items-center gap-2 mb-2">
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-ninja-orange/15 text-orange-300 border border-ninja-orange/30">
                     Sistem Tempur Otentik APK
                 </span>
-                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                     Papan Deploy 12 Slot
                 </span>
-                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-purple-500/15 text-purple-300 border border-purple-500/30">
                     Maks Level 150
                 </span>
-                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-amber-500/15 text-amber-300 border border-amber-500/30">
                     VIP {{ $user->vip_level }} {{ $user->vip_level >= 3 ? '(Slot 5 Terbuka)' : '' }}
                 </span>
             </div>
-            <h1 class="font-title font-black text-2xl sm:text-3xl text-white tracking-wide flex items-center gap-3">
-                <span class="text-ninja-orange">⚔️</span> FORMASI TEMPUR, DEPLOY 12 SLOT & JUTSU
+            <h1 class="font-title font-bold text-2xl sm:text-3xl text-white tracking-tight flex items-center gap-2.5">
+                <i class="fa-solid fa-shield-halved text-ninja-orange text-2xl"></i>
+                <span>Formasi Tempur, Deploy 12 Slot &amp; Jutsu</span>
             </h1>
-            <p class="text-xs sm:text-sm text-slate-400 mt-1 max-w-3xl leading-relaxed">
-                Pasang 3 Shinobi tempur utama dan manfaatkan 12 Slot Papan Deploy (HouYuanTuan) untuk mengaktifkan seluruh Sinergi Combo Skill (ZuHeJi). Setiap ninja memiliki 4 slot skill default (kosong), slot ke-5 (VIP 3+), 1 Summon Jutsu, dan 1 Bijuu Jutsu.
+            <p class="text-xs sm:text-sm text-slate-400 mt-1.5 max-w-3xl leading-relaxed">
+                Pasang 3 Shinobi garis depan dan optimalkan 12 Slot Papan Deploy (HouYuanTuan) untuk mengaktifkan sinergi Combo Skill (ZuHeJi) serta perlengkapan Ninjutsu, Summon, dan Bijuu.
             </p>
         </div>
 

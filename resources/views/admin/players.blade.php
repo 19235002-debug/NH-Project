@@ -3,23 +3,24 @@
 @section('title', 'Manajemen Pemain - GM Console')
 
 @section('content')
-<div class="space-y-6">
+<div class="space-y-6 animate-fade-in">
 
     <!-- Header & Search -->
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-            <h1 class="font-title font-black text-2xl text-white tracking-wide">
-                👥 MANAJEMEN PEMAIN
+            <h1 class="font-title font-bold text-2xl text-white tracking-tight flex items-center gap-2.5">
+                <i class="fa-solid fa-users-gear text-amber-400"></i>
+                <span>Manajemen Pemain</span>
             </h1>
             <p class="text-xs text-slate-400 mt-1">
-                Edit status pemain, suntikkan mata uang (Silver & Gold), atur hak akses GM, atau berikan shinobi secara instan.
+                Edit statistik desa, sesuaikan saldo Silver &amp; Gold, atur hak akses GM, atau suntikkan Shinobi secara instan.
             </p>
         </div>
 
         <form action="{{ route('admin.players') }}" method="GET" class="w-full sm:w-72">
             <div class="relative">
-                <input type="text" name="q" value="{{ $search }}" placeholder="Cari username atau email..." class="w-full pl-9 pr-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white placeholder-slate-500 focus:border-amber-500 outline-none">
-                <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-xs text-slate-500"></i>
+                <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-xs text-slate-500"></i>
+                <input type="search" name="q" value="{{ $search }}" placeholder="Cari username atau email..." class="input-ninja pl-9 py-2 text-xs">
             </div>
         </form>
     </div>

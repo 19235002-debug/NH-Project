@@ -3,15 +3,18 @@
 @section('title', 'Ninja Hut & Crane Gacha - Ninja Heroes')
 
 @section('content')
-<div class="space-y-6">
+<div class="space-y-6 animate-fade-in">
 
     <!-- Section Header -->
     <div class="text-center max-w-2xl mx-auto">
-        <h1 class="font-title font-black text-3xl sm:text-4xl text-white tracking-wide">
-            🏮 REKRUTMEN SHINOBI
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-ninja-orange/15 border border-ninja-orange/30 text-[11px] font-bold text-orange-300 mb-3">
+            <i class="fa-solid fa-torii-gate"></i> Sistem Gacha Otentik In-Game
+        </div>
+        <h1 class="font-title font-bold text-3xl sm:text-4xl text-white tracking-tight">
+            Rekrutmen Shinobi &amp; Claw Crane
         </h1>
         <p class="text-xs sm:text-sm text-slate-400 mt-2">
-            Sistem gacha 100% otentik sinkron dengan in-game client (Building.js, Catchninja.js & master database).
+            Probabilitas dan jaminan Pity UR 100% tersinkronisasi dengan Ninja Hut (Gedung 1) dan Special Claw Crane (Gedung 17).
         </p>
     </div>
 
