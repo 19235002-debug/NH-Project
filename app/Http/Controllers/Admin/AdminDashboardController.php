@@ -37,6 +37,15 @@ class AdminDashboardController extends Controller
             fclose($connection);
         }
 
-        return view('admin.dashboard', compact('admin', 'stats', 'recentUsers', 'recentPackets', 'notices', 'socketRunning'));
+        $serverLogLines = [];
+        $logPath = base_path('game_server.log');
+        if (file_exists($logPath)) {
+            $lines = @file($logPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+            if (is_array($lines)) {
+                $serverLogLines = array_slice($lines, -40);
+            }
+        }
+
+        return view('admin.dashboard', compact('admin', 'stats', 'recentUsers', 'recentPackets', 'notices', 'socketRunning', 'serverLogLines'));
     }
 }

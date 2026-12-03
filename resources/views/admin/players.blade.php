@@ -93,6 +93,11 @@
                                         <i class="fa-solid fa-wand-magic-sparkles"></i>
                                     </button>
 
+                                    <!-- Inject Jutsu Button -->
+                                    <button onclick="openInjectJutsuModal({{ $p->id }}, '{{ $p->username }}')" class="p-1.5 rounded-lg bg-ninja-cyan/15 hover:bg-ninja-cyan text-cyan-300 hover:text-slate-950 border border-ninja-cyan/30" title="Suntikkan Jutsu ke Inventory">
+                                        <i class="fa-solid fa-scroll"></i>
+                                    </button>
+
                                     <!-- Ban / Unban Toggle -->
                                     @if($p->id !== Auth::id())
                                         <form action="{{ route('admin.players.toggle-ban', $p->id) }}" method="POST" class="inline" onsubmit="return confirm('Ubah status ban akun {{ $p->username }}?')">
@@ -223,6 +228,44 @@
     </div>
 </div>
 
+<!-- Modal 3: Inject Jutsu to Player -->
+<div id="injectJutsuModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md hidden">
+    <div class="glass-panel p-6 max-w-md w-full border border-ninja-cyan/40 shadow-2xl animate-scale-up">
+        <div class="flex items-center justify-between pb-3 border-b border-white/10 mb-4">
+            <h3 class="font-title font-bold text-base text-cyan-300 flex items-center gap-2">
+                <i class="fa-solid fa-scroll"></i> SUNTIKKAN JUTSU
+            </h3>
+            <button onclick="closeModal('injectJutsuModal')" class="w-7 h-7 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white flex items-center justify-center">
+                <i class="fa-solid fa-xmark text-xs"></i>
+            </button>
+        </div>
+
+        <form id="injectJutsuForm" method="POST" class="space-y-4 text-xs">
+            @csrf
+            <div>
+                <label class="block text-slate-400 mb-1 font-bold">Penerima Jutsu:</label>
+                <div id="injectJutsuPlayerName" class="font-bold text-white text-sm bg-black/40 p-2 rounded-lg border border-white/5"></div>
+            </div>
+
+            <div>
+                <label class="block text-slate-400 mb-1 font-bold">Pilih Jutsu dari Master Database:</label>
+                <select name="jutsu_id" class="w-full p-2.5 rounded-lg bg-black/60 border border-white/10 text-white focus:border-ninja-cyan outline-none" required>
+                    @foreach($masterJutsus as $mj)
+                        <option value="{{ $mj->id }}">
+                            [{{ $mj->grade }}] {{ $mj->name }} ({{ $mj->category }})
+                        </option>
+                    @endforeach
+                </select>
+            </div>
+
+            <div class="pt-2 flex gap-2">
+                <button type="button" onclick="closeModal('injectJutsuModal')" class="flex-1 btn-ninja-secondary py-2 text-xs">Batal</button>
+                <button type="submit" class="flex-1 btn-ninja-cyan py-2 text-xs font-black">Suntikkan Jutsu</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 @endsection
 
 @push('scripts')
@@ -245,6 +288,13 @@
         document.getElementById('injectForm').action = `/admin/players/${playerId}/add-ninja`;
 
         openModal('injectModal');
+    }
+
+    function openInjectJutsuModal(playerId, username) {
+        document.getElementById('injectJutsuPlayerName').textContent = `${username} (ID: #${playerId})`;
+        document.getElementById('injectJutsuForm').action = `/admin/players/${playerId}/add-jutsu`;
+
+        openModal('injectJutsuModal');
     }
 
     function openModal(id) {

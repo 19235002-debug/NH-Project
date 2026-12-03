@@ -17,6 +17,7 @@ use App\Http\Controllers\Admin\NoticeManagementController;
 use App\Http\Controllers\Admin\PacketInspectorController;
 use App\Http\Controllers\Admin\ServerManagementController;
 use App\Http\Controllers\Admin\GachaRateController;
+use App\Http\Controllers\Admin\RedeemCodeController;
 use App\Http\Controllers\Game\GameClientAdapterController;
 
 /*
@@ -167,6 +168,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::post('/players/{id}/update', [PlayerManagementController::class, 'update'])->name('players.update');
     Route::post('/players/{id}/toggle-ban', [PlayerManagementController::class, 'toggleBan'])->name('players.toggle-ban');
     Route::post('/players/{id}/add-ninja', [PlayerManagementController::class, 'addNinja'])->name('players.add-ninja');
+    Route::post('/players/{id}/add-jutsu', [PlayerManagementController::class, 'addJutsu'])->name('players.add-jutsu');
     Route::post('/players/ninja/{ninjaId}/level', [PlayerManagementController::class, 'updateNinjaLevel'])->name('players.ninja-level');
 
     // Server Notices
@@ -190,4 +192,10 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::get('/gacha-rates', [GachaRateController::class, 'index'])->name('gacha-rates');
     Route::post('/gacha-rates/{poolKey}', [GachaRateController::class, 'update'])->name('gacha-rates.update');
     Route::post('/gacha-rates/{poolKey}/reset', [GachaRateController::class, 'reset'])->name('gacha-rates.reset');
+
+    // Redeem Codes
+    Route::get('/redeem-codes', [RedeemCodeController::class, 'index'])->name('redeem-codes');
+    Route::post('/redeem-codes', [RedeemCodeController::class, 'store'])->name('redeem-codes.store');
+    Route::post('/redeem-codes/{id}/toggle', [RedeemCodeController::class, 'toggle'])->name('redeem-codes.toggle');
+    Route::delete('/redeem-codes/{id}', [RedeemCodeController::class, 'destroy'])->name('redeem-codes.destroy');
 });

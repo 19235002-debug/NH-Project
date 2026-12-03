@@ -164,5 +164,21 @@
         </section>
     </div>
 
+    <!-- Live game_server.log Tail -->
+    <section class="glass-panel p-5 sm:p-6">
+        <div class="flex items-center justify-between pb-3.5 border-b border-white/[0.08] mb-3.5">
+            <h2 class="font-title font-bold text-sm sm:text-base text-white flex items-center gap-2">
+                <i class="fa-solid fa-terminal text-emerald-400"></i> Log Terbaru WebSocket (game_server.log)
+            </h2>
+            <span class="text-[11px] font-mono text-slate-400">40 baris terakhir</span>
+        </div>
+
+        @if(!empty($serverLogLines))
+            <pre class="p-3.5 rounded-xl bg-slate-950/90 border border-white/10 font-mono text-[11px] text-emerald-300/90 max-h-60 overflow-y-auto whitespace-pre-wrap break-words leading-relaxed">{{ implode("\n", $serverLogLines) }}</pre>
+        @else
+            <div class="text-center py-6 text-slate-500 text-xs">File <code class="font-mono">game_server.log</code> belum tersedia atau kosong.</div>
+        @endif
+    </section>
+
 </div>
 @endsection

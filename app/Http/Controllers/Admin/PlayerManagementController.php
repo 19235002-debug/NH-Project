@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Models\MasterNinja;
+use App\Models\MasterJutsu;
 use App\Models\PlayerNinja;
+use App\Models\PlayerJutsu;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
@@ -23,8 +25,9 @@ class PlayerManagementController extends Controller
 
         $players = $query->orderBy('id', 'desc')->paginate(15)->withQueryString();
         $masterNinjas = MasterNinja::orderBy('quality', 'desc')->orderBy('name', 'asc')->get();
+        $masterJutsus = MasterJutsu::orderBy('quality', 'desc')->orderBy('name', 'asc')->get();
 
-        return view('admin.players', compact('players', 'search', 'masterNinjas'));
+        return view('admin.players', compact('players', 'search', 'masterNinjas', 'masterJutsus'));
     }
 
     public function update(Request $request, int $id)
@@ -93,6 +96,30 @@ class PlayerManagementController extends Controller
         ]);
 
         return back()->with('success', "Berhasil menyuntikkan Shinobi [Grade {$master->grade}] {$master->name} ke akun {$player->username}!");
+    }
+
+    public function addJutsu(Request $request, int $id)
+    {
+        $request->validate([
+            'jutsu_id' => 'required|exists:master_jutsus,id',
+        ]);
+
+        $player = User::findOrFail($id);
+        $jutsu = MasterJutsu::findOrFail($request->jutsu_id);
+
+        $pj = PlayerJutsu::where('user_id', $player->id)->where('jutsu_id', $jutsu->id)->first();
+        if ($pj) {
+            $pj->quantity += 1;
+            $pj->save();
+        } else {
+            PlayerJutsu::create([
+                'user_id' => $player->id,
+                'jutsu_id' => $jutsu->id,
+                'quantity' => 1,
+            ]);
+        }
+
+        return back()->with('success', "Berhasil menyuntikkan Jutsu [{$jutsu->grade}] {$jutsu->name} ke akun {$player->username}!");
     }
 
     public function updateNinjaLevel(Request $request, int $ninjaId)
