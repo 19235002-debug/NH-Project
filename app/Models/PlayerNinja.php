@@ -4,6 +4,35 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 
+/**
+ * @property int $id
+ * @property int $user_id
+ * @property int $ninja_id
+ * @property int $level
+ * @property int $exp
+ * @property int $is_main
+ * @property int $deploy_slot
+ * @property int|null $jutsu_slot_1
+ * @property int|null $jutsu_slot_2
+ * @property int|null $jutsu_slot_3
+ * @property int|null $jutsu_slot_4
+ * @property int|null $jutsu_slot_5
+ * @property int|null $summon_jutsu_id
+ * @property int|null $biju_jutsu_id
+ * @property-read int $atk
+ * @property-read int $def
+ * @property-read int $hp
+ * @property-read int $speed
+ * @property-read int $combat_power
+ * @property-read \App\Models\MasterNinja|null $master
+ * @property-read \App\Models\MasterJutsu|null $jutsu1
+ * @property-read \App\Models\MasterJutsu|null $jutsu2
+ * @property-read \App\Models\MasterJutsu|null $jutsu3
+ * @property-read \App\Models\MasterJutsu|null $jutsu4
+ * @property-read \App\Models\MasterJutsu|null $jutsu5
+ * @property-read \App\Models\MasterJutsu|null $summonJutsu
+ * @property-read \App\Models\MasterJutsu|null $bijuJutsu
+ */
 class PlayerNinja extends Model
 {
     protected $table = 'player_ninjas';

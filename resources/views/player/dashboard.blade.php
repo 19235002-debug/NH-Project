@@ -3,6 +3,12 @@
 @section('title', 'Dashboard Shinobi - Ninja Heroes')
 
 @section('content')
+@php
+    /** @var \App\Models\User $user */
+    /** @var \App\Models\ServerNotice|null $notice */
+    /** @var \App\Models\PlayerNinja|null $highestGradeNinja */
+    /** @var \Illuminate\Database\Eloquent\Collection<int, \App\Models\PlayerNinja> $deployedNinjas */
+@endphp
 <div class="space-y-6 animate-fade-in">
 
     <!-- Server Notice & Gold Airdrop Banner -->

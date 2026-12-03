@@ -3,6 +3,10 @@
 @section('title', 'Formasi Tim, Papan Deploy 12 Slot & Jutsu - Ninja Heroes')
 
 @section('content')
+@php
+    /** @var \App\Models\User $user */
+    /** @var \Illuminate\Database\Eloquent\Collection<int, \App\Models\PlayerNinja> $ninjas */
+@endphp
 <div class="space-y-8 pb-12 animate-fade-in">
 
     <!-- Header & Formation Summary -->

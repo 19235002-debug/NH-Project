@@ -15,6 +15,7 @@
 </head>
 <body class="min-h-screen flex flex-col">
     @php
+        /** @var \App\Models\User $player */
         $player = Auth::user();
         $mainNinja = $player->mainNinja;
         $mn = $mainNinja?->master;

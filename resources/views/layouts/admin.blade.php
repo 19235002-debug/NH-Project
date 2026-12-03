@@ -15,6 +15,8 @@
 </head>
 <body class="min-h-screen flex flex-col">
     @php
+        /** @var \App\Models\User $gmUser */
+        $gmUser = Auth::user();
         $gmNav = [
             ['route' => 'admin.dashboard', 'pattern' => 'admin.dashboard', 'label' => 'Ringkasan', 'icon' => 'fa-gauge-high'],
             ['route' => 'admin.players', 'pattern' => 'admin.players*', 'label' => 'Pemain', 'icon' => 'fa-users-gear'],
@@ -54,7 +56,7 @@
 
                     <div class="flex items-center gap-2 pl-2.5 border-l border-white/10">
                         <div class="text-right hidden sm:block leading-tight">
-                            <div class="text-xs font-bold text-white">{{ Auth::user()->username }}</div>
+                            <div class="text-xs font-bold text-white">{{ $gmUser->username }}</div>
                             <div class="text-[10px] font-mono font-bold text-amber-400">GAME MASTER</div>
                         </div>
                         <form action="{{ route('logout') }}" method="POST" class="inline">
