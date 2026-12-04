@@ -115,6 +115,9 @@ ROLE_BY_ID = {}
 SKILL_BY_ID = {}
 NINJUTSU_BY_QUALITY = {}
 SUMMON_BY_QUALITY = {}
+RECRUIT_LIST_BY_TYPE = {1: [], 2: []}
+MATERIAL_BY_ID = {}
+HELPER_NINJA_POOL = []
 
 def _load_json_table_file(filename):
     base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -148,6 +151,19 @@ def _load_adventure_table():
         rid = int(row.get("id") or 0)
         if rid > 0:
             ROLE_BY_ID[rid] = row
+            rq = int(row.get("quality") or 0)
+            if 3 <= rq <= 7 and rid <= 180 and row.get("alt"):
+                HELPER_NINJA_POOL.append(rid)
+
+    for row in _load_json_table_file("Recruit.js"):
+        rtype = int(row.get("type") or 0)
+        if rtype in (1, 2):
+            RECRUIT_LIST_BY_TYPE[rtype].append(row)
+
+    for row in _load_json_table_file("Material.js"):
+        mid = int(row.get("id") or 0)
+        if mid > 0:
+            MATERIAL_BY_ID[mid] = row
 
     for row in _load_json_table_file("Skill.js"):
         sid = int(row.get("id") or 0)
@@ -308,6 +324,20 @@ def load_or_init_adv_progress(cur, user):
             if isinstance(obj, dict) and isinstance(obj.get("adv"), list) and len(obj["adv"]) >= 1:
                 adv_list = [[int(x) for x in ch_arr if int(x) > 0] for ch_arr in obj["adv"]]
                 eadv_list = [[int(x) for x in ch_arr if int(x) > 0] for ch_arr in (obj.get("eadv") or [])]
+                # Auto-unlock Hard chapter c whenever all Normal main-thread stages of chapter c are cleared
+                dirty_eadv = False
+                for idx_c, ch_done in enumerate(adv_list):
+                    c_num = idx_c + 1
+                    m_req = CHAPTER_MAIN_STAGES.get(c_num, list(range(1, 7)))
+                    if all(ms in ch_done for ms in m_req):
+                        while len(eadv_list) < c_num:
+                            eadv_list.append([])
+                            dirty_eadv = True
+                if dirty_eadv:
+                    try:
+                        cur.execute("UPDATE users SET adv_progress = %s WHERE id = %s", (json.dumps({"adv": adv_list, "eadv": eadv_list}), user_id))
+                    except Exception:
+                        pass
                 return adv_list, eadv_list
         except Exception:
             pass
@@ -321,12 +351,192 @@ def load_or_init_adv_progress(cur, user):
         else:
             cleared_in_cur = [s for s in range(1, user_st) if s <= max(main_stages)]
             adv_list.append(cleared_in_cur)
-    eadv_list = [[] for _ in range(max(0, user_ch - 1))]
+    eadv_list = []
+    for idx_c, ch_done in enumerate(adv_list):
+        c_num = idx_c + 1
+        m_req = CHAPTER_MAIN_STAGES.get(c_num, list(range(1, 7)))
+        if all(ms in ch_done for ms in m_req):
+            while len(eadv_list) < c_num:
+                eadv_list.append([])
     try:
         cur.execute("UPDATE users SET adv_progress = %s WHERE id = %s", (json.dumps({"adv": adv_list, "eadv": eadv_list}), user_id))
     except Exception:
         pass
     return adv_list, eadv_list
+
+
+HELPER_NAMES = [
+    ("Kakashi Ally", "Guy Support"),
+    ("Anbu Captain", "Jounin Guard"),
+    ("Konoha Elite", "Sand Striker"),
+    ("Leaf Vanguard", "Mist Tracker"),
+    ("Shadow Mentor", "Kage Escort"),
+]
+
+
+def _parse_reward_tag(raw_reward):
+    m = re.search(r"<(\d+)\|(\d+)>", str(raw_reward or ""))
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    return 0, 0
+
+
+def _roll_hall_team(hall_type, target_lv):
+    pool = HELPER_NINJA_POOL if HELPER_NINJA_POOL else [28, 30, 47, 52, 69, 71, 83, 89, 102]
+    picks = random.sample(pool, 2) if len(pool) >= 2 else [pool[0], pool[0]]
+    names_pair = random.choice(HELPER_NAMES)
+    base_lv = max(10, int(target_lv or 20))
+    team = []
+    for idx_h, rid in enumerate(picks):
+        hlv = max(5, base_lv + random.randint(-2, 6) + (8 if hall_type == 2 else 0))
+        hpwr = int(1200 + hlv * (95 if hall_type == 2 else 68) + random.randint(50, 350))
+        r_meta = ROLE_BY_ID.get(rid) or {}
+        hname = r_meta.get("alt") or names_pair[idx_h]
+        team.append([int(rid), str(hname)[:20], int(hlv), int(hpwr), None])
+    return team
+
+
+def get_or_init_recruit_hall_state(cur, user_id):
+    rec_out = {}
+    for h_type in (1, 2):
+        r_list = RECRUIT_LIST_BY_TYPE.get(h_type) or []
+        row = None
+        try:
+            cur.execute("SELECT idx, progress, team_json FROM player_recruit_hall WHERE user_id = %s AND hall_type = %s", (user_id, h_type))
+            row = cur.fetchone()
+        except Exception:
+            row = None
+
+        idx = int((row or {}).get("idx") or 0)
+        prog = max(0, min(100, int((row or {}).get("progress") or 0)))
+        completed = idx >= len(r_list) and len(r_list) > 0
+        eff_idx = min(idx, max(0, len(r_list) - 1)) if r_list else 0
+        entry = r_list[eff_idx] if r_list else {"id": 47 if h_type == 1 else 99, "level": 15, "energy": 10, "gold": 35, "reward": "<47|1>"}
+        target_lv = int(entry.get("level") or 20)
+
+        team = None
+        if row and row.get("team_json"):
+            try:
+                parsed_t = json.loads(row["team_json"])
+                if isinstance(parsed_t, list) and len(parsed_t) == 2:
+                    team = parsed_t
+            except Exception:
+                team = None
+
+        if not team:
+            team = _roll_hall_team(h_type, target_lv)
+            try:
+                cur.execute("""
+                    INSERT INTO player_recruit_hall (user_id, hall_type, idx, progress, team_json)
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE team_json = VALUES(team_json)
+                """, (user_id, h_type, idx, prog, json.dumps(team)))
+            except Exception:
+                pass
+
+        rew_id, _ = _parse_reward_tag(entry.get("reward"))
+        if h_type == 1:
+            rec_out["recInfo"] = {
+                "idx": idx,
+                "rid": None,
+                "progress": 100 if completed else prog,
+                "team": team,
+                "energy": int(entry.get("energy") or 10),
+                "completed": bool(completed)
+            }
+        else:
+            rec_out["newRecInfo"] = {
+                "idx": idx,
+                "rid": None,
+                "progress": 100 if completed else prog,
+                "team": team,
+                "gold": int(entry.get("gold") or 35),
+                "rewardHero": bool(0 < rew_id < 1000),
+                "completed": bool(completed)
+            }
+    return rec_out["recInfo"], rec_out["newRecInfo"]
+
+
+def get_hot_spring_state(cur, user_id, username, now_sec):
+    prac_info = {"ptype": -1, "hid": -1, "shine": ""}
+    practice_rules = {"current": None}
+    bath_cd = 0
+    try:
+        cur.execute("SELECT hid, ptype, start_time, duration, exp_reward FROM player_hot_springs WHERE user_id = %s LIMIT 1", (user_id,))
+        hs = cur.fetchone()
+        # Check if any active premium bath exists in realm for `shine`
+        cur.execute("""
+            SELECT u.username FROM player_hot_springs phs
+            JOIN users u ON u.id = phs.user_id
+            WHERE phs.ptype = 1 AND (%s - phs.start_time) < phs.duration
+            ORDER BY phs.start_time DESC LIMIT 1
+        """, (now_sec,))
+        sh_row = cur.fetchone()
+        shine_name = str(sh_row["username"]) if sh_row and sh_row.get("username") else ""
+        prac_info["shine"] = shine_name
+
+        if hs and int(hs.get("hid") or 0) > 0 and int(hs.get("ptype") if hs.get("ptype") is not None else -1) in (0, 1):
+            hid = int(hs["hid"])
+            ptype = int(hs["ptype"])
+            start_t = int(hs.get("start_time") or now_sec)
+            dur = max(1, int(hs.get("duration") or 28800))
+            rem = max(0, (start_t + dur) - now_sec)
+            bath_cd = rem
+            prac_info["ptype"] = ptype
+            prac_info["hid"] = hid
+            if ptype == 1 and rem > 0 and not prac_info["shine"]:
+                prac_info["shine"] = str(username or "Shinobi")
+            practice_rules["current"] = {
+                "sessionKey": f"{user_id}:{start_t}:{ptype}:{hid}"
+            }
+    except Exception:
+        pass
+    return prac_info, practice_rules, bath_cd
+
+
+def get_player_bag_items(cur, user_id):
+    items_out = []
+    try:
+        cur.execute("SELECT category, slot_idx, item_id, count FROM player_items WHERE user_id = %s AND count > 0 ORDER BY category ASC, slot_idx ASC", (user_id,))
+        for r in cur.fetchall():
+            items_out.append({
+                "c": int(r["category"]),
+                "idx": int(r["slot_idx"]),
+                "id": int(r["item_id"]),
+                "s": int(r["count"])
+            })
+    except Exception:
+        pass
+    return items_out
+
+
+def grant_bag_item(cur, user_id, item_id, add_count, category=3):
+    item_id = int(item_id)
+    add_count = max(1, int(add_count))
+    cur.execute(
+        "SELECT slot_idx, count FROM player_items WHERE user_id = %s AND category = %s AND item_id = %s LIMIT 1",
+        (user_id, category, item_id)
+    )
+    existing = cur.fetchone()
+    if existing:
+        slot_idx = int(existing["slot_idx"])
+        new_cnt = min(9999, int(existing["count"] or 0) + add_count)
+        cur.execute(
+            "UPDATE player_items SET count = %s WHERE user_id = %s AND category = %s AND slot_idx = %s",
+            (new_cnt, user_id, category, slot_idx)
+        )
+    else:
+        cur.execute("SELECT slot_idx FROM player_items WHERE user_id = %s AND category = %s ORDER BY slot_idx ASC", (user_id, category))
+        used = {int(r["slot_idx"]) for r in cur.fetchall()}
+        slot_idx = 0
+        while slot_idx in used:
+            slot_idx += 1
+        new_cnt = min(9999, add_count)
+        cur.execute(
+            "INSERT INTO player_items (user_id, category, slot_idx, item_id, count) VALUES (%s, %s, %s, %s, %s)",
+            (user_id, category, slot_idx, item_id, new_cnt)
+        )
+    return {"c": int(category), "idx": slot_idx, "id": item_id, "s": new_cnt}
 
 def get_player_full_data(user_identifier):
     conn = get_db()
@@ -592,6 +802,10 @@ def get_player_full_data(user_identifier):
             cur.execute("SELECT building_id, level, last_produce_time, last_basic_time, last_adv_time, free_draws, last_free_date FROM player_buildings WHERE user_id = %s", (user_id,))
             pb_rows = {r["building_id"]: r for r in cur.fetchall()}
 
+            prac_info, practice_rules, hot_spring_cd = get_hot_spring_state(cur, user_id, user.get("username"), now_sec)
+            rec_info_data, new_rec_info_data = get_or_init_recruit_hall_state(cur, user_id)
+            bag_items = get_player_bag_items(cur, user_id)
+
             build_map = {}
             for b_id in range(1, 18):
                 mb = mb_rows.get(b_id, {})
@@ -614,6 +828,10 @@ def get_player_full_data(user_identifier):
                     cd_sec = 3600
                 elif b_id in (5, 6):
                     cd_sec = 7200
+                elif b_id in (9, 12, 17):
+                    cd_sec = 14400
+                elif b_id in (7, 10, 14, 15, 16):
+                    cd_sec = 28800
 
                 remaining_cd = 0
                 if last_time > 0 and cd_sec > 0:
@@ -702,13 +920,31 @@ def get_player_full_data(user_identifier):
                     else:
                         func0_cd = 0
 
+                elif b_id == 6:
+                    # Hot Spring (Building 6) active bath countdown lives in cd[1] (`BuildData.getCD(6, 0)` -> `getCD_Idx(6, 1)`)
+                    func0_cd = hot_spring_cd
+
+                elif b_id in (12, 15):
+                    # Shadow Ninja Hall (12) & Kage Ninja Hall (15): 10 daily free team refreshes (`Building.js` initValue="10")
+                    last_f_date = pb.get("last_free_date") or ""
+                    if last_f_date != today_str:
+                        free_quota = 10
+                        cur.execute("""
+                            INSERT INTO player_buildings (user_id, building_id, level, last_produce_time, free_draws, last_free_date)
+                            VALUES (%s, %s, %s, %s, 10, %s)
+                            ON DUPLICATE KEY UPDATE free_draws = 10, last_free_date = %s
+                        """, (user_id, b_id, b_lv, last_time, today_str, today_str))
+                    else:
+                        free_quota = int(pb.get("free_draws") if pb.get("free_draws") is not None else 10)
+                    func0_cd = 0
+
                 b_cds = [remaining_cd, func0_cd, func1_cd, 0]
 
                 build_map[str(b_id)] = {
                     "id": b_id,
                     "lv": b_lv,
                     "state": 0,
-                    "num": free_quota if b_id in (1, 2, 3, 5) else 0,
+                    "num": free_quota if b_id in (1, 2, 3, 5, 12, 15) else 0,
                     "cd": b_cds
                 }
 
@@ -818,14 +1054,20 @@ def get_player_full_data(user_identifier):
                     "build": build_map
                 },
                 "inventory": {
-                    "items": []
+                    "items": bag_items,
+                    "itemList": bag_items
                 },
-                "itemList": {
-                    "list": []
-                },
+                "itemList": bag_items,
                 "quest": {
                     "quests": []
                 },
+                "pracInfo": prac_info,
+                "practiceRules": practice_rules,
+                "guys": {
+                    "list": []
+                },
+                "recInfo": rec_info_data,
+                "newRecInfo": new_rec_info_data,
                 "enterGame": {
                     "code": 1,
                     "success": True
@@ -845,6 +1087,10 @@ def get_player_full_data(user_identifier):
                 },
                 "activities": {
                     "list": [{"id": 60, "types": "33", "values": "190"}]
+                },
+                "activityRules": {
+                    "definitions": [{"id": 60, "name": "Special Claw Crane", "types": "33", "values": "190"}],
+                    "giftTextOverrides": []
                 }
             }
             return data
@@ -2560,6 +2806,10 @@ async def handler(websocket):
                                     reward_silver = int(m.group(1))
                             elif b_id in (5, 6):
                                 reward_silver = 4000
+                            elif b_id in (9, 12, 17):
+                                reward_silver = 8000
+                            elif b_id in (7, 10, 14, 15, 16):
+                                reward_silver = 15000
 
                             if mb_info and mb_info.get("cd"):
                                 try:
@@ -2568,12 +2818,19 @@ async def handler(websocket):
                                     cd_sec = 3600
                             elif b_id in (5, 6):
                                 cd_sec = 7200
+                            elif b_id in (9, 12, 17):
+                                cd_sec = 14400
+                            elif b_id in (7, 10, 14, 15, 16):
+                                cd_sec = 28800
 
-                            # 3. Check cooldown in player_buildings
+                            # Apply building level silver bonus (+10% per level above 1, matching Building.js upValue="10")
+                            b_lv_chk = 10
                             c_pb.execute("SELECT level, last_produce_time FROM player_buildings WHERE user_id = %s AND building_id = %s", (cur_uid, b_id))
                             pb_data = c_pb.fetchone()
                             last_time = pb_data.get("last_produce_time", 0) if pb_data else 0
                             b_lv = pb_data.get("level", 10) if pb_data else 10
+                            b_lv_chk = max(1, int(b_lv or 1))
+                            reward_silver = int(round(reward_silver * (1.0 + max(0, b_lv_chk - 1) * 0.1)))
                             elapsed = now_sec - last_time
 
                             if last_time > 0 and cd_sec > 0 and elapsed < cd_sec:
@@ -2611,7 +2868,7 @@ async def handler(websocket):
                     else:
                         print(f"[+] Building {b_id} harvest success: +{reward_silver} silver (total: {new_silver}), cd started: {cd_sec}s", flush=True)
                         up_data = get_player_full_data(cur_uid)
-                        # 2. Send operResult type 9 + full player data + updated complete buildings map
+                        # 2. Send operResult type 9 + homeCoinReward (for backend-adapter toast) + player + buildings
                         reply = {
                             "type": 29,
                             "source": {
@@ -2621,6 +2878,10 @@ async def handler(websocket):
                                     "param": {
                                         "silver": reward_silver
                                     }
+                                },
+                                "homeCoinReward": {
+                                    "id": f"{b_id}:{now_sec}",
+                                    "silver": reward_silver
                                 },
                                 "player": up_data["player"],
                                 "buildings": {
@@ -2713,13 +2974,24 @@ async def handler(websocket):
                         conn_ob.close()
 
                     await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
+                    ob_src = {
+                        "buildings": up_data["buildings"],
+                        "player": up_data["player"],
+                        "energyRegen": up_data["energyRegen"],
+                        "activities": up_data["activities"],
+                        "activityRules": up_data["activityRules"]
+                    }
+                    if int(ob_id) == 6:
+                        ob_src["pracInfo"] = up_data["pracInfo"]
+                        ob_src["practiceRules"] = up_data["practiceRules"]
+                        ob_src["guys"] = up_data["guys"]
+                    elif int(ob_id) == 12:
+                        ob_src["recInfo"] = up_data["recInfo"]
+                    elif int(ob_id) == 15:
+                        ob_src["newRecInfo"] = up_data["newRecInfo"]
                     await websocket.send(json.dumps({
                         "type": 29,
-                        "source": {
-                            "buildings": up_data["buildings"],
-                            "player": up_data["player"],
-                            "energyRegen": up_data["energyRegen"]
-                        },
+                        "source": ob_src,
                         "timeStamp": now_ms()
                     }))
 
@@ -2860,42 +3132,156 @@ async def handler(websocket):
                         conn_ge.close()
 
                 elif isinstance(source, dict) and ("practise" in source or "endPractise" in source):
-                    # Hot Spring (Building 6, WenQuanScene)
+                    # Hot Spring (Building 6, WenQuanScene): Basic (ptype=0, 1000 silver, 4000 base EXP, 8h) & Advance (ptype=1, 50 gold, 20000 base EXP, 8h)
                     is_end = "endPractise" in source
-                    print(f"[*] Received {'endPractise' if is_end else 'practise'} from {current_user}", flush=True)
+                    print(f"[*] Received {'endPractise' if is_end else 'practise'} from {current_user}: {source}", flush=True)
+                    now_sec = int(time.time())
+                    conn_hs = get_db()
+                    try:
+                        with conn_hs.cursor() as c_hs:
+                            cur_uid = 1
+                            if str(current_user).isdigit():
+                                c_hs.execute("SELECT * FROM users WHERE id = %s", (int(current_user),))
+                            else:
+                                c_hs.execute("SELECT * FROM users WHERE username = %s OR email = %s", (str(current_user), str(current_user)))
+                            u_hs = c_hs.fetchone() or {}
+                            if u_hs:
+                                cur_uid = int(u_hs["id"])
+
+                            c_hs.execute("SELECT level FROM player_buildings WHERE user_id = %s AND building_id = 6 LIMIT 1", (cur_uid,))
+                            pb6 = c_hs.fetchone()
+                            b6_lv = max(1, int((pb6 or {}).get("level") or 10))
+
+                            if not is_end:
+                                p_req = source.get("practise")
+                                ptype = 0
+                                hid = 0
+                                if isinstance(p_req, dict):
+                                    ptype = 1 if int(p_req.get("ptype") or 0) == 1 else 0
+                                    hid = int(p_req.get("hid") or p_req.get("key") or 0)
+                                elif isinstance(p_req, (int, float)):
+                                    ptype = 1 if int(p_req) == 1 else 0
+
+                                if hid <= 0:
+                                    c_hs.execute("SELECT id FROM player_ninjas WHERE user_id = %s ORDER BY is_main DESC, id ASC LIMIT 1", (cur_uid,))
+                                    fn_row = c_hs.fetchone()
+                                    if fn_row:
+                                        hid = int(fn_row["id"])
+
+                                # Check if already bathing
+                                c_hs.execute("SELECT * FROM player_hot_springs WHERE user_id = %s LIMIT 1", (cur_uid,))
+                                active_hs = c_hs.fetchone()
+                                oper_res = 0
+
+                                if not active_hs or int(active_hs.get("hid") or 0) <= 0:
+                                    c_hs.execute("SELECT id, level FROM player_ninjas WHERE id = %s AND user_id = %s LIMIT 1", (hid, cur_uid))
+                                    hero_row = c_hs.fetchone()
+                                    user_lv_cap = min(150, max(1, int(u_hs.get("level") or 1)))
+                                    if not hero_row:
+                                        oper_res = 1001
+                                    elif int(hero_row.get("level") or 1) >= user_lv_cap:
+                                        oper_res = 3021
+                                    elif ptype == 0:
+                                        cost_silv = 1000
+                                        cur_silv = int(u_hs.get("silver") or 0)
+                                        if cur_silv < cost_silv:
+                                            oper_res = 1004
+                                        else:
+                                            base_exp = int(round(4000 * (1.0 + max(0, b6_lv - 1) * 0.05)))
+                                            c_hs.execute("UPDATE users SET silver = silver - %s WHERE id = %s", (cost_silv, cur_uid))
+                                            c_hs.execute("""
+                                                INSERT INTO player_hot_springs (user_id, hid, ptype, start_time, duration, exp_reward)
+                                                VALUES (%s, %s, 0, %s, 28800, %s)
+                                                ON DUPLICATE KEY UPDATE hid = VALUES(hid), ptype = 0, start_time = VALUES(start_time), duration = 28800, exp_reward = VALUES(exp_reward)
+                                            """, (cur_uid, hid, now_sec, base_exp))
+                                            conn_hs.commit()
+                                            print(f"[+] Hot Spring Basic started for uid={cur_uid}, hid={hid}, exp={base_exp}", flush=True)
+                                    else:
+                                        cost_gold = 50
+                                        cur_gold = int(u_hs.get("gold") or 0)
+                                        if cur_gold < cost_gold:
+                                            oper_res = 1003
+                                        else:
+                                            base_exp = int(round(20000 * (1.0 + max(0, b6_lv - 1) * 0.05)))
+                                            c_hs.execute("UPDATE users SET gold = gold - %s WHERE id = %s", (cost_gold, cur_uid))
+                                            c_hs.execute("""
+                                                INSERT INTO player_hot_springs (user_id, hid, ptype, start_time, duration, exp_reward)
+                                                VALUES (%s, %s, 1, %s, 28800, %s)
+                                                ON DUPLICATE KEY UPDATE hid = VALUES(hid), ptype = 1, start_time = VALUES(start_time), duration = 28800, exp_reward = VALUES(exp_reward)
+                                            """, (cur_uid, hid, now_sec, base_exp))
+                                            conn_hs.commit()
+                                            print(f"[+] Hot Spring Advance started for uid={cur_uid}, hid={hid}, exp={base_exp}", flush=True)
+
+                                up_data = get_player_full_data(cur_uid)
+                                reply_src = {
+                                    "player": up_data["player"],
+                                    "heros": up_data["heros"],
+                                    "buildings": up_data["buildings"],
+                                    "pracInfo": up_data["pracInfo"],
+                                    "practiceRules": up_data["practiceRules"],
+                                    "guys": up_data["guys"],
+                                    "operResult": {
+                                        "type": 8,
+                                        "res": oper_res,
+                                        "success": (oper_res == 0)
+                                    }
+                                }
+                            else:
+                                # endPractise: check if 8-hour duration finished; if finished grant full EXP + realm premium bonus, else 0 EXP
+                                c_hs.execute("SELECT * FROM player_hot_springs WHERE user_id = %s LIMIT 1", (cur_uid,))
+                                active_hs = c_hs.fetchone()
+                                granted_exp = 0
+                                is_completed = False
+                                if active_hs and int(active_hs.get("hid") or 0) > 0:
+                                    hid = int(active_hs["hid"])
+                                    ptype = int(active_hs.get("ptype") or 0)
+                                    start_t = int(active_hs.get("start_time") or 0)
+                                    dur = max(1, int(active_hs.get("duration") or 28800))
+                                    elapsed = max(0, now_sec - start_t)
+                                    if elapsed >= dur:
+                                        is_completed = True
+                                        granted_exp = max(100, int(active_hs.get("exp_reward") or (20000 if ptype == 1 else 4000)))
+                                        if ptype == 1:
+                                            granted_exp = int(round(granted_exp * 1.2))
+                                        # Apply EXP & level-up to ninja (capped at min(150, player.lv))
+                                        c_hs.execute("SELECT id, level, exp FROM player_ninjas WHERE id = %s AND user_id = %s LIMIT 1", (hid, cur_uid))
+                                        pn_hs = c_hs.fetchone()
+                                        if pn_hs:
+                                            u_lv_cap = min(150, max(1, int(u_hs.get("level") or 1)))
+                                            new_hlv = max(1, int(pn_hs.get("level") or 1))
+                                            h_exp = int(pn_hs.get("exp") or 0) + granted_exp
+                                            while new_hlv < u_lv_cap and h_exp >= max(100, new_hlv * 100):
+                                                h_exp -= max(100, new_hlv * 100)
+                                                new_hlv += 1
+                                            if new_hlv >= u_lv_cap:
+                                                h_exp = min(h_exp, max(100, new_hlv * 100) - 1)
+                                            c_hs.execute("UPDATE player_ninjas SET level = %s, exp = %s WHERE id = %s", (new_hlv, h_exp, hid))
+                                    c_hs.execute("DELETE FROM player_hot_springs WHERE user_id = %s", (cur_uid,))
+                                    conn_hs.commit()
+                                    print(f"[+] Hot Spring endPractise for uid={cur_uid}, hid={hid}: completed={is_completed}, exp=+{granted_exp}", flush=True)
+
+                                up_data = get_player_full_data(cur_uid)
+                                reply_src = {
+                                    "player": up_data["player"],
+                                    "heros": up_data["heros"],
+                                    "buildings": up_data["buildings"],
+                                    "pracInfo": up_data["pracInfo"],
+                                    "practiceRules": up_data["practiceRules"],
+                                    "guys": up_data["guys"],
+                                    "operResult": {
+                                        "type": 9,
+                                        "res": 0,
+                                        "success": True,
+                                        "param": {
+                                            "exp": int(granted_exp),
+                                            "completed": bool(is_completed)
+                                        }
+                                    }
+                                }
+                    finally:
+                        conn_hs.close()
+
                     await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
-                    up_data = get_player_full_data(cur_uid)
-                    if is_end:
-                        reply_src = {
-                            "player": up_data["player"],
-                            "buildings": up_data["buildings"],
-                            "operResult": {
-                                "type": 9,
-                                "res": 0,
-                                "param": {"exp": 500, "completed": True}
-                            }
-                        }
-                    else:
-                        if "6" in up_data.get("buildings", {}):
-                            cds = list(up_data["buildings"]["6"].get("cd", [0, 0, 0, 0]))
-                            while len(cds) < 4:
-                                cds.append(0)
-                            cds[1] = 28800
-                            up_data["buildings"]["6"]["cd"] = cds
-                        reply_src = {
-                            "player": up_data["player"],
-                            "buildings": up_data["buildings"],
-                            "pracInfo": {
-                                "state": 1,
-                                "timeLeft": 28800,
-                                "exp": 0
-                            },
-                            "practiceRules": {
-                                "minLevel": 1,
-                                "duration": 28800
-                            },
-                            "operResult": {"type": 8, "res": 0, "success": True}
-                        }
                     await websocket.send(json.dumps({
                         "type": 29,
                         "source": reply_src,
@@ -2903,19 +3289,425 @@ async def handler(websocket):
                     }))
 
                 elif isinstance(source, dict) and any(k in source for k in ("recFight", "newRecFight", "refreshTeam", "newRefreshTeam", "recruit", "newRecruit")):
-                    # Shadow / Kage Ninja Hall (Building 12 RenYingTangScene & Building 15 RenYingTangNewScene)
+                    # Shadow Ninja Hall (Building 12 `RenYingTangScene`) & Kage Ninja Hall (Building 15 `RenYingTangNewScene`)
                     cmd_key = next(k for k in ("recFight", "newRecFight", "refreshTeam", "newRefreshTeam", "recruit", "newRecruit") if k in source)
-                    print(f"[*] Received {cmd_key} (Shadow Ninja Hall) from {current_user}", flush=True)
+                    is_new_hall = cmd_key in ("newRecFight", "newRefreshTeam", "newRecruit")
+                    h_type = 2 if is_new_hall else 1
+                    b_hall_id = 15 if is_new_hall else 12
+                    info_key = "newRecInfo" if is_new_hall else "recInfo"
+                    print(f"[*] Received {cmd_key} (Hall type={h_type}) from {current_user}", flush=True)
+
+                    today_str = today_wib_str()
+                    conn_rh = get_db()
+                    try:
+                        with conn_rh.cursor() as c_rh:
+                            cur_uid = 1
+                            if str(current_user).isdigit():
+                                c_rh.execute("SELECT * FROM users WHERE id = %s", (int(current_user),))
+                            else:
+                                c_rh.execute("SELECT * FROM users WHERE username = %s OR email = %s", (str(current_user), str(current_user)))
+                            u_rh = c_rh.fetchone() or {}
+                            if u_rh:
+                                cur_uid = int(u_rh["id"])
+
+                            rec_info_cur, new_rec_info_cur = get_or_init_recruit_hall_state(c_rh, cur_uid)
+                            hall_state = new_rec_info_cur if is_new_hall else rec_info_cur
+                            r_list = RECRUIT_LIST_BY_TYPE.get(h_type) or []
+                            cur_idx = int(hall_state.get("idx") or 0)
+                            cur_prog = int(hall_state.get("progress") or 0)
+                            is_done_all = cur_idx >= len(r_list) and len(r_list) > 0
+                            eff_idx = min(cur_idx, max(0, len(r_list) - 1)) if r_list else 0
+                            entry = r_list[eff_idx] if r_list else {"id": 47 if h_type == 1 else 99, "needLv": 5, "level": 15, "energy": 10, "gold": 35, "reward": "<47|1>", "exp": 5, "rxp": 100, "silver": 500}
+
+                            if cmd_key in ("refreshTeam", "newRefreshTeam"):
+                                c_rh.execute("SELECT * FROM player_buildings WHERE user_id = %s AND building_id = %s LIMIT 1", (cur_uid, b_hall_id))
+                                pb_h = c_rh.fetchone()
+                                b_lv = int((pb_h or {}).get("level") or 10)
+                                last_prod = int((pb_h or {}).get("last_produce_time") or 0)
+                                if pb_h and (pb_h.get("last_free_date") or "") == today_str:
+                                    rem_free = int(pb_h.get("free_draws") if pb_h.get("free_draws") is not None else 10)
+                                else:
+                                    rem_free = 10
+
+                                refresh_gold_cost = 20 if is_new_hall else 9
+                                can_refresh = True
+                                if rem_free > 0:
+                                    rem_free -= 1
+                                    c_rh.execute("""
+                                        INSERT INTO player_buildings (user_id, building_id, level, last_produce_time, free_draws, last_free_date)
+                                        VALUES (%s, %s, %s, %s, %s, %s)
+                                        ON DUPLICATE KEY UPDATE free_draws = %s, last_free_date = %s
+                                    """, (cur_uid, b_hall_id, b_lv, last_prod, rem_free, today_str, rem_free, today_str))
+                                else:
+                                    cur_gold = int(u_rh.get("gold") or 0)
+                                    if cur_gold >= refresh_gold_cost:
+                                        c_rh.execute("UPDATE users SET gold = gold - %s WHERE id = %s", (refresh_gold_cost, cur_uid))
+                                    else:
+                                        can_refresh = False
+
+                                if can_refresh:
+                                    new_team = _roll_hall_team(h_type, int(entry.get("level") or 20))
+                                    c_rh.execute("""
+                                        INSERT INTO player_recruit_hall (user_id, hall_type, idx, progress, team_json)
+                                        VALUES (%s, %s, %s, %s, %s)
+                                        ON DUPLICATE KEY UPDATE team_json = VALUES(team_json)
+                                    """, (cur_uid, h_type, cur_idx, cur_prog, json.dumps(new_team)))
+                                    conn_rh.commit()
+
+                                up_data = get_player_full_data(cur_uid)
+                                reply_src = {
+                                    "player": up_data["player"],
+                                    "buildings": up_data["buildings"],
+                                    info_key: up_data[info_key]
+                                }
+                                if not can_refresh:
+                                    reply_src["operResult"] = {"type": 1, "res": 1003, "success": False}
+
+                            elif cmd_key in ("recFight", "newRecFight"):
+                                # Build 3v1 Hall Combat (`[player_leader, helper1, helper2]` vs `[boss_rid]`) and return `"fightRes"`!
+                                pre_data = get_player_full_data(cur_uid)
+                                h_map_pre = pre_data["heros"].get("heros", {})
+                                mars_pre = pre_data["heros"].get("mars", [])
+                                lead_hid = 0
+                                for m_hid in mars_pre:
+                                    if m_hid and str(m_hid) in h_map_pre:
+                                        lead_hid = int(m_hid)
+                                        break
+                                if not lead_hid and h_map_pre:
+                                    lead_hid = int(next(iter(h_map_pre.keys())))
+
+                                p_fighters_sim = []
+                                if lead_hid and str(lead_hid) in h_map_pre:
+                                    lh = h_map_pre[str(lead_hid)]
+                                    raw_sk = [int(s) for s in (lh.get("skills") or []) if int(s) > 0][:5]
+                                    atk_sk = [s for s in raw_sk if is_offensive_attack_skill(s)]
+                                    p_fighters_sim.append({
+                                        "hid": lead_hid,
+                                        "id": int(lh["id"]),
+                                        "hp": max(200, int(lh["hp"])),
+                                        "att": max(55, int(lh.get("att") or 90)),
+                                        "def": max(25, int(lh.get("def") or 55)),
+                                        "skillList": raw_sk or [2000],
+                                        "atkSkills": atk_sk or [2000],
+                                        "lv": int(lh["lv"]),
+                                        "exp": int(lh["exp"]),
+                                        "isHelper": False
+                                    })
+                                else:
+                                    p_fighters_sim.append({
+                                        "hid": 0,
+                                        "id": 17,
+                                        "hp": 600,
+                                        "att": 110,
+                                        "def": 60,
+                                        "skillList": [1092],
+                                        "atkSkills": [1092],
+                                        "lv": max(1, int(u_rh.get("level") or 1)),
+                                        "exp": 0,
+                                        "isHelper": False
+                                    })
+
+                                # Append 2 NPC ally helpers from hall_state["team"]
+                                for t_ally in (hall_state.get("team") or [])[:2]:
+                                    ally_rid = int(t_ally[0]) if isinstance(t_ally, list) and len(t_ally) > 0 else 28
+                                    ally_lv = int(t_ally[2]) if isinstance(t_ally, list) and len(t_ally) > 2 else max(15, int(entry.get("level") or 20))
+                                    a_role = ROLE_BY_ID.get(ally_rid) or {}
+                                    a_raw_sk = str(a_role.get("skill") or "").split("|")[0].strip()
+                                    a_sig = int(a_raw_sk) if (a_raw_sk.isdigit() and is_offensive_attack_skill(int(a_raw_sk))) else 2000
+                                    a_sk_list = [a_sig]
+                                    p_fighters_sim.append({
+                                        "hid": 0,
+                                        "id": ally_rid,
+                                        "hp": max(260, 150 + ally_lv * 42),
+                                        "att": max(45, 35 + ally_lv * 14),
+                                        "def": max(20, 18 + ally_lv * 8),
+                                        "skillList": a_sk_list,
+                                        "atkSkills": a_sk_list,
+                                        "lv": ally_lv,
+                                        "exp": 0,
+                                        "isHelper": True
+                                    })
+
+                                boss_rid = int(entry.get("id") or 47)
+                                boss_lv = max(1, int(entry.get("level") or 15))
+                                b_role = ROLE_BY_ID.get(boss_rid) or {}
+                                b_raw_sk = str(b_role.get("skill") or "").split("|")[0].strip()
+                                b_sig = int(b_raw_sk) if (b_raw_sk.isdigit() and is_offensive_attack_skill(int(b_raw_sk))) else 2000
+                                b_sk_list = [b_sig]
+                                boss_hp = max(300, 140 + boss_lv * 40)
+                                boss_att = max(25, 20 + boss_lv * 9)
+                                boss_def = max(12, 10 + boss_lv * 6)
+
+                                enemy_roles = [{
+                                    "id": boss_rid,
+                                    "hp": boss_hp,
+                                    "skillList": b_sk_list
+                                }]
+                                e_fighters_sim = [{
+                                    "id": boss_rid,
+                                    "hp": boss_hp,
+                                    "att": boss_att,
+                                    "def": boss_def,
+                                    "atkSkills": b_sk_list
+                                }]
+
+                                combat_steps = []
+                                p_idx = 0
+                                e_idx = 0
+                                p_rem_hp = p_fighters_sim[0]["hp"]
+                                e_rem_hp = e_fighters_sim[0]["hp"]
+                                turn_count = 0
+
+                                while p_idx < len(p_fighters_sim) and e_idx < len(e_fighters_sim) and turn_count < 60:
+                                    p_cur = p_fighters_sim[p_idx]
+                                    e_cur = e_fighters_sim[e_idx]
+
+                                    use_p_sid = p_cur["atkSkills"][(turn_count // 2) % len(p_cur["atkSkills"])] if (turn_count % 2 == 0) else 2000
+                                    sk_mult = 1.45 if use_p_sid != 2000 else 1.0
+                                    raw_p_dmg = int(max(45, (p_cur["att"] * sk_mult) - (e_cur["def"] * 0.3)))
+                                    is_crit = (turn_count % 3 == 0)
+                                    if is_crit:
+                                        raw_p_dmg = int(raw_p_dmg * 1.25)
+                                    p_dmg = min(e_rem_hp, max(30, raw_p_dmg))
+                                    e_rem_hp -= p_dmg
+
+                                    combat_steps.append({
+                                        "idx": 0,
+                                        "when": 2,
+                                        "sid": int(use_p_sid),
+                                        "ahp": 0,
+                                        "bhp": -int(p_dmg),
+                                        "status": 3 if is_crit else 1
+                                    })
+                                    turn_count += 1
+
+                                    if e_rem_hp <= 0:
+                                        combat_steps.append({"idx": 1, "when": 6})
+                                        e_idx += 1
+                                        break
+
+                                    use_e_sid = e_cur["atkSkills"][0] if (turn_count % 3 == 1 and e_cur["atkSkills"]) else 2000
+                                    e_mult = 1.15 if use_e_sid != 2000 else 1.0
+                                    raw_e_dmg = int(max(12, (e_cur["att"] * e_mult) - (p_cur["def"] * 0.45)))
+                                    e_dmg = min(p_rem_hp, max(10, raw_e_dmg))
+                                    p_rem_hp -= e_dmg
+
+                                    combat_steps.append({
+                                        "idx": 1,
+                                        "when": 2,
+                                        "sid": int(use_e_sid),
+                                        "ahp": 0,
+                                        "bhp": -int(e_dmg),
+                                        "status": 1
+                                    })
+
+                                    if p_rem_hp <= 0:
+                                        combat_steps.append({"idx": 0, "when": 6})
+                                        p_idx += 1
+                                        if p_idx < len(p_fighters_sim):
+                                            p_rem_hp = p_fighters_sim[p_idx]["hp"]
+
+                                if e_idx < len(e_fighters_sim) and p_idx < len(p_fighters_sim):
+                                    combat_steps.append({
+                                        "idx": 0,
+                                        "when": 2,
+                                        "sid": int(p_fighters_sim[p_idx]["atkSkills"][0]),
+                                        "ahp": 0,
+                                        "bhp": -int(max(1, e_rem_hp)),
+                                        "status": 3
+                                    })
+                                    combat_steps.append({"idx": 1, "when": 6})
+                                    e_idx = len(e_fighters_sim)
+
+                                fight_win = 1 if e_idx >= len(e_fighters_sim) else 0
+                                combat_steps.append({"idx": -1, "when": -1})
+
+                                exp_gain = int(entry.get("exp") or 5) if fight_win else 0
+                                rxp_gain = int(entry.get("rxp") or 100) if fight_win else 0
+                                silver_gain = int(entry.get("silver") or 800) if fight_win else 0
+                                lead_lvup = False
+
+                                # Deduct challenge cost (10 energy for Building 12, 35 gold for Building 15)
+                                if is_new_hall:
+                                    g_cost = int(entry.get("gold") or 35)
+                                    new_gold = max(0, int(u_rh.get("gold") or 0) - g_cost)
+                                    new_stam = int(u_rh.get("stamina") if u_rh.get("stamina") is not None else 100)
+                                    new_stam_t = int(u_rh.get("last_stamina_time") or 0)
+                                else:
+                                    e_cost = int(entry.get("energy") or 10)
+                                    old_stam = int(u_rh.get("stamina") if u_rh.get("stamina") is not None else 100)
+                                    new_stam = max(0, old_stam - e_cost)
+                                    old_stam_t = int(u_rh.get("last_stamina_time") or 0)
+                                    new_stam_t = int(time.time()) if (new_stam < 200 and old_stam_t <= 0) else old_stam_t
+                                    new_gold = int(u_rh.get("gold") or 0)
+
+                                new_exp = int(u_rh.get("exp") or 0) + exp_gain
+                                new_silv = int(u_rh.get("silver") or 0) + silver_gain
+                                cur_ulv = max(1, int(u_rh.get("level") or 1))
+                                c_rh.execute("SELECT level FROM master_levels WHERE player_exp <= %s ORDER BY level DESC LIMIT 1", (new_exp,))
+                                lv_r = c_rh.fetchone()
+                                if lv_r:
+                                    cur_ulv = max(cur_ulv, int(lv_r["level"]))
+
+                                c_rh.execute("""
+                                    UPDATE users SET gold = %s, silver = %s, stamina = %s, last_stamina_time = %s, exp = %s, level = %s
+                                    WHERE id = %s
+                                """, (new_gold, new_silv, new_stam, new_stam_t, new_exp, cur_ulv, cur_uid))
+
+                                if fight_win and lead_hid > 0:
+                                    c_rh.execute("SELECT id, level, exp FROM player_ninjas WHERE id = %s AND user_id = %s LIMIT 1", (lead_hid, cur_uid))
+                                    pn_lead = c_rh.fetchone()
+                                    if pn_lead:
+                                        old_hlv = max(1, int(pn_lead.get("level") or 1))
+                                        h_exp = int(pn_lead.get("exp") or 0) + rxp_gain
+                                        new_hlv = old_hlv
+                                        while new_hlv < min(150, cur_ulv) and h_exp >= max(100, new_hlv * 100):
+                                            h_exp -= max(100, new_hlv * 100)
+                                            new_hlv += 1
+                                        lead_lvup = (new_hlv > old_hlv)
+                                        c_rh.execute("UPDATE player_ninjas SET level = %s, exp = %s WHERE id = %s", (new_hlv, h_exp, lead_hid))
+
+                                if fight_win and not is_done_all:
+                                    new_prog = min(100, cur_prog + 25)
+                                    next_team = _roll_hall_team(h_type, boss_lv)
+                                    c_rh.execute("""
+                                        INSERT INTO player_recruit_hall (user_id, hall_type, idx, progress, team_json)
+                                        VALUES (%s, %s, %s, %s, %s)
+                                        ON DUPLICATE KEY UPDATE progress = VALUES(progress), team_json = VALUES(team_json)
+                                    """, (cur_uid, h_type, cur_idx, new_prog, json.dumps(next_team)))
+
+                                conn_rh.commit()
+                                up_data = get_player_full_data(cur_uid)
+                                h_map_post = up_data["heros"].get("heros", {})
+
+                                player_roles = []
+                                for pf in p_fighters_sim:
+                                    if not pf.get("isHelper") and pf["hid"] and str(pf["hid"]) in h_map_post:
+                                        post_h = h_map_post[str(pf["hid"])]
+                                        player_roles.append({
+                                            "id": int(pf["id"]),
+                                            "hp": int(pf["hp"]),
+                                            "skillList": pf["skillList"],
+                                            "lv": int(post_h.get("lv") or pf["lv"]),
+                                            "exp": int(post_h.get("exp") or 0),
+                                            "lvUp": bool(lead_lvup)
+                                        })
+                                    else:
+                                        player_roles.append({
+                                            "id": int(pf["id"]),
+                                            "hp": int(pf["hp"]),
+                                            "skillList": pf["skillList"],
+                                            "lv": int(pf["lv"]),
+                                            "exp": 0,
+                                            "lvUp": False
+                                        })
+
+                                combat_payload = {
+                                    "win": fight_win,
+                                    "pass": fight_win,
+                                    "fighters": [
+                                        {"roleList": player_roles},
+                                        {"roleList": enemy_roles}
+                                    ],
+                                    "combat": combat_steps,
+                                    "reward": {
+                                        "silver": silver_gain,
+                                        "exp": exp_gain,
+                                        "rxp": rxp_gain
+                                    }
+                                }
+                                reply_src = {
+                                    "fightRes": combat_payload,
+                                    "heros": up_data["heros"],
+                                    "player": up_data["player"],
+                                    "buildings": up_data["buildings"],
+                                    "energyRegen": up_data["energyRegen"],
+                                    info_key: up_data[info_key]
+                                }
+                                print(f"[+] Hall {cmd_key} win={fight_win} for uid={cur_uid}: idx={cur_idx}, progress={up_data[info_key]['progress']}%", flush=True)
+
+                            else:
+                                # recruit / newRecruit: claim boss ninja or summon card fragments when progress >= 100
+                                oper_res = 0
+                                claimed_hero_rid = None
+                                frag_param = None
+                                changed_slot = None
+
+                                if is_done_all or cur_prog < 100:
+                                    oper_res = 1
+                                else:
+                                    rew_id, rew_cnt = _parse_reward_tag(entry.get("reward"))
+                                    if rew_id <= 0:
+                                        rew_id = int(entry.get("id") or 47)
+                                        rew_cnt = 1
+
+                                    if rew_id < 1000:
+                                        # Grant whole Ninja into `player_ninjas`
+                                        c_rh.execute("SELECT id, name, special_jutsu_id FROM master_ninjas WHERE id = %s LIMIT 1", (rew_id,))
+                                        mn_row = c_rh.fetchone()
+                                        nin_s1, sum_s1, biju_s1 = get_role_starter_skills(rew_id, (mn_row or {}).get("special_jutsu_id") or 0)
+                                        r_tbl = ROLE_BY_ID.get(rew_id) or {}
+                                        n_name = (mn_row or {}).get("name") or r_tbl.get("alt") or f"Ninja #{rew_id}"
+                                        # Ensure master_ninjas has this ninja id so JOIN in get_player_full_data succeeds
+                                        if not mn_row:
+                                            q_val = max(1, min(8, int(r_tbl.get("quality") or 5)))
+                                            grade_map = {1: "D", 2: "C", 3: "B", 4: "A", 5: "S", 6: "SS", 7: "SSS", 8: "UR"}
+                                            c_rh.execute("""
+                                                INSERT IGNORE INTO master_ninjas (id, name, grade, quality, chakra_type, base_hp, base_atk, base_def, base_speed, special_jutsu_id)
+                                                VALUES (%s, %s, %s, %s, 1, 550, 130, 100, 110, %s)
+                                            """, (rew_id, n_name, grade_map.get(q_val, "S"), q_val, nin_s1))
+                                        c_rh.execute("""
+                                            INSERT INTO player_ninjas (user_id, ninja_id, name, level, exp, is_main, deploy_slot, jutsu_slot_1, summon_jutsu_id, biju_jutsu_id)
+                                            VALUES (%s, %s, %s, 1, 0, 0, 0, %s, %s, %s)
+                                        """, (cur_uid, rew_id, n_name, nin_s1, sum_s1, biju_s1))
+                                        claimed_hero_rid = int(rew_id)
+                                    else:
+                                        # Grant fragment / material item into `player_items` (category 3 = Materials/Scrolls)
+                                        changed_slot = grant_bag_item(c_rh, cur_uid, rew_id, rew_cnt, category=3)
+                                        frag_param = {str(rew_id): int(rew_cnt)}
+
+                                    next_idx = cur_idx + 1
+                                    next_eff = min(next_idx, max(0, len(r_list) - 1)) if r_list else 0
+                                    next_lv = int(r_list[next_eff].get("level") or 20) if r_list else 20
+                                    next_team = _roll_hall_team(h_type, next_lv)
+                                    c_rh.execute("""
+                                        INSERT INTO player_recruit_hall (user_id, hall_type, idx, progress, team_json)
+                                        VALUES (%s, %s, %s, 0, %s)
+                                        ON DUPLICATE KEY UPDATE idx = VALUES(idx), progress = 0, team_json = VALUES(team_json)
+                                    """, (cur_uid, h_type, next_idx, json.dumps(next_team)))
+                                    conn_rh.commit()
+                                    print(f"[+] Hall {cmd_key} claimed reward <{rew_id}|{rew_cnt}> for uid={cur_uid}, advanced to idx={next_idx}", flush=True)
+
+                                up_data = get_player_full_data(cur_uid)
+                                hall_payload = dict(up_data[info_key])
+                                if claimed_hero_rid:
+                                    # Triggers native `PromptView.setPageView("gainNinJa", {heti: true, rid})` in `onChangeRecInfoData`!
+                                    hall_payload["rid"] = claimed_hero_rid
+
+                                reply_src = {
+                                    "player": up_data["player"],
+                                    "heros": up_data["heros"],
+                                    "buildings": up_data["buildings"],
+                                    info_key: hall_payload
+                                }
+                                if changed_slot:
+                                    reply_src["itemList"] = [changed_slot]
+                                if is_new_hall:
+                                    if oper_res != 0:
+                                        reply_src["operResult"] = {"type": 36, "res": oper_res, "success": False}
+                                    elif frag_param:
+                                        # Triggers `RenYingTangNewScene.onChangeOperResult` (type 36) -> `PropertyTools.gainItem({6199: 50})`!
+                                        reply_src["operResult"] = {"type": 36, "res": 0, "success": True, "param": frag_param}
+                                    else:
+                                        # Clear loading spinner on RenYingTangNewScene when claiming whole hero via newRecInfo.rid
+                                        reply_src["operResult"] = {"type": 1, "res": 0, "success": True}
+                    finally:
+                        conn_rh.close()
+
                     await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
-                    up_data = get_player_full_data(cur_uid)
                     await websocket.send(json.dumps({
                         "type": 29,
-                        "source": {
-                            "player": up_data["player"],
-                            "heros": up_data["heros"],
-                            "buildings": up_data["buildings"],
-                            "operResult": {"type": 1, "res": 0, "success": True}
-                        },
+                        "source": reply_src,
                         "timeStamp": now_ms()
                     }))
 
@@ -2985,6 +3777,42 @@ async def main():
         conn = get_db()
         with conn.cursor() as cur:
             # Safely check and add required runtime columns if not present
+            try:
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS player_hot_springs (
+                        user_id INT PRIMARY KEY,
+                        hid INT NOT NULL DEFAULT 0,
+                        ptype TINYINT NOT NULL DEFAULT 0,
+                        start_time INT NOT NULL DEFAULT 0,
+                        duration INT NOT NULL DEFAULT 28800,
+                        exp_reward INT NOT NULL DEFAULT 4000
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS player_recruit_hall (
+                        user_id INT NOT NULL,
+                        hall_type TINYINT NOT NULL,
+                        idx INT NOT NULL DEFAULT 0,
+                        progress INT NOT NULL DEFAULT 0,
+                        team_json TEXT NULL,
+                        PRIMARY KEY (user_id, hall_type)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS player_items (
+                        user_id INT NOT NULL,
+                        category TINYINT NOT NULL DEFAULT 3,
+                        slot_idx INT NOT NULL DEFAULT 0,
+                        item_id INT NOT NULL,
+                        count INT NOT NULL DEFAULT 1,
+                        PRIMARY KEY (user_id, category, slot_idx),
+                        KEY idx_user_item (user_id, item_id)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """)
+                conn.commit()
+            except Exception as eTblCreate:
+                print(f"[i] Note on runtime tables check: {eTblCreate}", flush=True)
+
             try:
                 cur.execute("SHOW COLUMNS FROM users LIKE 'remember_token'")
                 if not cur.fetchone():

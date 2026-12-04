@@ -7274,7 +7274,12 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         var spCreate = cc.Sprite.create;
         cc.Sprite.create = function (f) {
             if (f === 'image/ibg/facebook-like.png') arguments[0] = 'image/ibg/nh_discord.png';
-            return spCreate.apply(this, arguments);
+            var sp = spCreate.apply(this, arguments);
+            if (!sp && f === 'image/ibg/eliteAdventureBg.png') {
+                sp = spCreate.call(this);
+                if (sp && sp.setOpacity) { try { sp.setOpacity(0); } catch (eOp) { } }
+            }
+            return sp;
         };
         cc.Sprite.__nhDiscord = true;
     }
@@ -16143,7 +16148,18 @@ __NH_LOGIN_PANEL_SHIFT();
             if (typeof base !== 'function') return;
             var wrapped = capped(base);
             P[nm] = function () {
-                var r = wrapped.apply(this, arguments);
+                var r;
+                try {
+                    r = wrapped.apply(this, arguments);
+                } catch (eCh15) {
+                    if (nm === 'switchEliteAdventure' || nm === 'switchCommonAdventure') {
+                        try { if (typeof this.onChange === 'function') this.onChange(null); } catch (e1) { }
+                        try { if (typeof this.setEnabledAll === 'function') this.setEnabledAll(this.enableds); } catch (e2) { }
+                        this.lastImgBtn = null;
+                    } else {
+                        throw eCh15;
+                    }
+                }
                 if (refreshAfter[nm]) refresh(this);
                 return r;
             };
@@ -16500,8 +16516,7 @@ function NH_CH_TITLE(n) { return NH_CH_NAMES[n - 1] ? NH_CH_NAMES[n - 1] + ' | '
     };
     ['switchCommonAdventure', 'switchEliteAdventure'].forEach(function (m) {
         var o = P[m]; if (typeof o !== 'function') return;
-        P[m] = function () { var r; try { r = o.apply(this, arguments); } catch (eS) { } try {   // reorderChild asli melempar error karena tab sudah dipindah ke csRoot; data sudah berpindah sebelum itu
-             var st = this.__nhCS; if (st) { st.sel = 0; st.top = 0; paint(this); } } catch (e) { } return r; };
+        P[m] = function () { var r; try { r = o.apply(this, arguments); } catch (eS) { } try { this.lastImgBtn = null; var st = this.__nhCS; if (st) { st.sel = 0; st.top = 0; paint(this); } } catch (e) { } return r; };
     });
     var oEn = P.setEnabledAll;
     if (typeof oEn === 'function') P.setEnabledAll = function (v) { var r = oEn.apply(this, arguments); try { if (v && this.__nhCS) show(this, true); } catch (e) { } return r; };
@@ -16754,5 +16769,52 @@ function NH_CH_TITLE(n) { return NH_CH_NAMES[n - 1] ? NH_CH_NAMES[n - 1] + ' | '
     var rm = BP.onExit;
     if (typeof rm === 'function') BP.onExit = function () { try { if (ST && ST.scene === this) { closeDlg(); ST = null; } } catch (e) { } return rm.apply(this, arguments); };
     BP.__nhSellMass = true;
+}());
+;(function installNhGameplayFixes() {
+    try {
+        if (typeof cc !== 'undefined' && cc.Sprite && typeof cc.Sprite.create === 'function' && !cc.Sprite.__nhEliteBgSafe) {
+            var _spC = cc.Sprite.create;
+            cc.Sprite.create = function (f) {
+                var s = _spC.apply(this, arguments);
+                if (!s && f === 'image/ibg/eliteAdventureBg.png') {
+                    s = _spC.call(this);
+                    if (s && s.setOpacity) { try { s.setOpacity(0); } catch (e0) { } }
+                }
+                return s;
+            };
+            cc.Sprite.__nhEliteBgSafe = true;
+        }
+        if (typeof NinJaCraneScene !== 'undefined' && NinJaCraneScene.prototype && !NinJaCraneScene.prototype.__nhCraneBuildingFix) {
+            var _CP = NinJaCraneScene.prototype, _cInit = _CP.initUI, _cChg = _CP.onChange;
+            if (typeof _cInit === 'function') {
+                _CP.initUI = function () {
+                    this.buildingID = 17;
+                    var r = _cInit.apply(this, arguments);
+                    this.buildingID = 17;
+                    var self = this;
+                    try {
+                        if (this.rootNode && this.rootNode.runAction) {
+                            this.rootNode.runAction(cc.Sequence.create(cc.DelayTime.create(0.35), cc.CallFunc.create(function () {
+                                try {
+                                    if (!self.initBoon) {
+                                        self.buildingID = 17;
+                                        self.onChange(true);
+                                    }
+                                } catch (eC) { }
+                            }, this.rootNode)));
+                        }
+                    } catch (eR) { }
+                    return r;
+                };
+            }
+            if (typeof _cChg === 'function') {
+                _CP.onChange = function () {
+                    this.buildingID = 17;
+                    return _cChg.apply(this, arguments);
+                };
+            }
+            _CP.__nhCraneBuildingFix = true;
+        }
+    } catch (eFix) { }
 }());
 ;(function(){try{if(typeof cc!=="undefined"&&cc.Application&&cc.Application.getInstance){var _a=cc.Application.getInstance();if(_a&&_a.openURL&&!_a.__nhOpenUrlDigislams){_a.__nhOpenUrlDigislams=true;var _o=_a.openURL;_a.openURL=function(u){if(typeof u==="string"){u=u.replace(/https?:\/\/([a-z0-9-]+\.)*(?:heroeslegends\.web\.id|kageherostudio\.com|redgamestudio\.com|ninjaheroesnewera\.com|studioninjafighter\.com)(\/[^\s]*)?/gi,"https://nh.digislams.my.id");}return _o.call(this,u);};}}if(typeof LoginScene!=="undefined"&&LoginScene.prototype&&!LoginScene.prototype.__nhAuthPreserveCase){var _LP=LoginScene.prototype;_LP.__nhAuthPreserveCase=true;_LP.validateMail=function(s){return typeof s==="string"&&s.replace(/^\s+|\s+$/g,"").length>=3;};_LP.checkAccountAndPwd=function(preset){var acc="",pwd="";if(preset&&preset.accId){acc=String(preset.accId);pwd=String(preset.pwd||"");}else{if(this.mailTTF&&this.mailTTF.getText)acc=String(this.mailTTF.getText()||"");if(this.pwdTTF1&&this.pwdTTF1.getText)pwd=String(this.pwdTTF1.getText()||"");else if(this.pwdTTF&&this.pwdTTF.getText)pwd=String(this.pwdTTF.getText()||"");}acc=acc.replace(/^\s+|\s+$/g,"");if(acc.length<3){if(typeof PromptView!=="undefined")PromptView.setPageView("loginTip",{target:this,text:"Masukkan Email atau Username yang valid."});return;}if(!pwd||pwd.length<4){if(typeof PromptView!=="undefined")PromptView.setPageView("loginTip",{target:this,text:"Password minimal 4 karakter."});return;}var ch=(typeof serverUtil!=="undefined"&&serverUtil.getChannel)?serverUtil.getChannel():"108";return {accId:acc,pwd:pwd,channel:ch,lv:1};};}if(typeof GainNinJaScene!=="undefined"&&GainNinJaScene.prototype&&!GainNinJaScene.prototype.__nhSafeRid){var _GNP=GainNinJaScene.prototype;_GNP.__nhSafeRid=true;var _gnInit=_GNP.initUI;if(typeof _gnInit==="function"){_GNP.initUI=function(d){if(d&&Object.prototype.toString.call(d.rid)==="[object Array]")d.rid=Number(d.rid[0])||1;return _gnInit.apply(this,arguments);};}}if(typeof GameConnection!=="undefined"&&GameConnection.onmessage&&!GameConnection.__nhBonusUrHook){GameConnection.__nhBonusUrHook=true;var _nhBonusQ=[];var _origOnM=GameConnection.onmessage;GameConnection.onmessage=function(m){if(m&&m.nhBonusRids&&m.nhBonusRids.length){for(var bi=0;bi<m.nhBonusRids.length;bi++){var br=Number(m.nhBonusRids[bi]);if(br>0)_nhBonusQ.push(br);}var cp={},cn=0;for(var k in m){if(Object.prototype.hasOwnProperty.call(m,k)&&k!=="nhBonusRids"){cp[k]=m[k];cn++;}}if(cn===0)return;m=cp;}return _origOnM.call(this,m);};var _popBonusUr=function(){if(!_nhBonusQ.length||typeof PromptView==="undefined")return;var nr=_nhBonusQ.shift();if(nr>0)PromptView.setPageView("gainNinJa",{rid:nr,heti:true});};if(typeof GainNinJaScene!=="undefined"&&GainNinJaScene.prototype&&typeof GainNinJaScene.prototype.onRemoveMe==="function"&&!GainNinJaScene.prototype.__nhBonusUrQ){GainNinJaScene.prototype.__nhBonusUrQ=true;var _origRm=GainNinJaScene.prototype.onRemoveMe;GainNinJaScene.prototype.onRemoveMe=function(){var rr=_origRm.apply(this,arguments);if(_nhBonusQ.length>0)setTimeout(_popBonusUr,60);return rr;};}}}catch(e){}})();

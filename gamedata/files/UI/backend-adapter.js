@@ -1,6 +1,3 @@
-// === NH_DATA_SEARCHPATH ===========================================================
-// Fungsi: menambah folder data hasil unduhan Data Manager ke search path cocos2d-x,
-// supaya armatures/, costume/, sound/ ditemukan walau tidak ada di dalam APK.
 (function NH_DATA_SEARCHPATH() {
     function say(m) { try { if (typeof log === 'function') log('NH_SP ' + m); } catch (e) {} }
     try {
@@ -26,1901 +23,248 @@
 })();
 // ==================================================================================
 var __NH_BACKEND_CONFIG={"http": "https://nh.digislams.my.id", "gameHost": "nh.digislams.my.id", "wsPort": 80, "version": "1.1.3"};
-// === NH_SAFETY_GUARDS =============================================================
-// Mengamankan crash native C++ pada TalkingData, JSBTools, AnySDK, CommonJsb,
-// EditBox, dan Scene lifecycle pada LDPlayer / emulator Android.
-(function NH_INSTALL_SAFETY_GUARDS() {
-    function say(m) {
-        try {
-            if (typeof log === 'function') log('[NH Guard] ' + m);
-            else if (typeof cc !== 'undefined' && typeof cc.log === 'function') cc.log('[NH Guard] ' + m);
-        } catch (e) {}
-    }
-
-    say('Installing TalkingData and Native Crash Guards...');
-
-    // 1. Safe cc.log wrapper
-    try {
-        if (typeof cc !== 'undefined' && typeof cc.log === 'function' && !cc.log.__nhSafe) {
-            var _origCCLog = cc.log;
-            var safeLog = function () {
-                try {
-                    var parts = [];
-                    for (var i = 0; i < arguments.length; i++) {
-                        var a = arguments[i];
-                        if (a === null) parts.push('null');
-                        else if (typeof a === 'undefined') parts.push('undefined');
-                        else if (typeof a === 'object') {
-                            try { parts.push(JSON.stringify(a)); } catch (je) { parts.push(String(a)); }
-                        } else {
-                            parts.push(String(a));
-                        }
-                    }
-                    return _origCCLog.call(cc, '%s', parts.join(' '));
-                } catch (err) {
-                    // ignore logger failures
-                }
-            };
-            safeLog.__nhSafe = true;
-            cc.log = safeLog;
-        }
-    } catch (eLog) {}
-
-    // 1b. Global Error Interceptor to prevent native SpiderMonkey crash in js_ReportErrorAgain
-    try {
-        if (typeof window !== 'undefined') {
-            window.onerror = function (msg, url, line) {
-                say('[Intercepted JS Error] ' + msg + ' (' + url + ':' + line + ')');
-                return true;
-            };
-        }
-        if (typeof sys !== 'undefined' && sys) {
-            sys.onError = function (msg) {
-                say('[Intercepted Sys Error] ' + msg);
-                return true;
-            };
-        }
-    } catch (eTrap) {}
-
-    // 1c. Safe polyfill for Array.prototype.forEach and CCNode getChildren
-    try {
-        if (!Array.prototype.forEach) {
-            Array.prototype.forEach = function (callback, thisArg) {
-                for (var idx = 0; idx < this.length; idx++) {
-                    callback.call(thisArg, this[idx], idx, this);
-                }
-            };
-        }
-    } catch (eArr) {}
-
-    try {
-        var patchGetChildren = function (targetProto) {
-            if (!targetProto || !targetProto.getChildren || targetProto.getChildren.__nhSafe) return;
-            var _orig = targetProto.getChildren;
-            var safeGetChildren = function () {
-                var ch = null;
-                try {
-                    ch = _orig.apply(this, arguments);
-                } catch (eCh) {}
-                if (!ch) ch = [];
-                if (!ch.forEach) {
-                    ch.forEach = function (cb, ctx) {
-                        for (var i = 0; i < this.length; i++) {
-                            cb.call(ctx, this[i], i, this);
-                        }
-                    };
-                }
-                return ch;
-            };
-            safeGetChildren.__nhSafe = true;
-            targetProto.getChildren = safeGetChildren;
-        };
-
-        if (typeof cc !== 'undefined') {
-            if (cc.Node && cc.Node.prototype) patchGetChildren(cc.Node.prototype);
-            if (cc.Layer && cc.Layer.prototype) patchGetChildren(cc.Layer.prototype);
-            if (cc.Scene && cc.Scene.prototype) patchGetChildren(cc.Scene.prototype);
-            if (cc.Sprite && cc.Sprite.prototype) patchGetChildren(cc.Sprite.prototype);
-        }
-    } catch (eNode) {}
-
-    // 1d. Safe GameTools.prototype.onTouchesHit ensuring hidden layers cannot intercept touches
-    try {
-        if (typeof GameTools !== 'undefined' && GameTools.prototype && !GameTools.prototype.__nhHitGuarded) {
-            var _origTouchesHit = GameTools.prototype.onTouchesHit;
-            GameTools.prototype.onTouchesHit = function (touch, touchList) {
-                if (!touch || !touchList || !touchList.length) return null;
-                try {
-                    var safeList = [];
-                    for (var i = 0; i < touchList.length; i++) {
-                        var item = touchList[i];
-                        if (!item) continue;
-                        if (typeof item.isVisible === 'function' && !item.isVisible()) continue;
-                        var cur = (typeof item.getParent === 'function') ? item.getParent() : null;
-                        var visibleHierarchy = true;
-                        while (cur) {
-                            if (typeof cur.isVisible === 'function' && !cur.isVisible()) {
-                                visibleHierarchy = false;
-                                break;
-                            }
-                            cur = (typeof cur.getParent === 'function') ? cur.getParent() : null;
-                        }
-                        if (visibleHierarchy) {
-                            safeList.push(item);
-                        }
-                    }
-                    return _origTouchesHit.call(this, touch, safeList.length > 0 ? safeList : touchList);
-                } catch (eTouches) {
-                    return _origTouchesHit.call(this, touch, touchList);
-                }
-            };
-            GameTools.prototype.__nhHitGuarded = true;
-        }
-    } catch (eHit) {}
-
-    // 1e. Safe UserData giftStatus & activity guards to prevent scene init crashes
-    try {
-        if (typeof UserData !== 'undefined' && UserData.prototype) {
-            UserData.prototype.giftStatus = {};
-            UserData.prototype.giftValue = {};
-            UserData.prototype.giftDay = 0;
-            UserData.prototype.spoint = 0;
-            UserData.prototype.operStatus = 0;
-            UserData.prototype.fund = 1;
-            UserData.prototype.mCard = 0;
-            UserData.prototype.unlockSkillLv = 3;
-            UserData.prototype.isOpenMonthCard = 1;
-            UserData.prototype.isOpenGiftCode = 1;
-
-            if (UserData.prototype.isHDCompleted && !UserData.prototype.isHDCompleted.__nhSafe) {
-                var _origIsHD = UserData.prototype.isHDCompleted;
-                UserData.prototype.isHDCompleted = function (id) {
-                    try {
-                        if (!this.giftStatus) this.giftStatus = {};
-                        return _origIsHD.call(this, id);
-                    } catch (eHD) {
-                        return true;
-                    }
-                };
-                UserData.prototype.isHDCompleted.__nhSafe = true;
-            }
-
-            if (UserData.prototype.isHasJCHDPrizeReceive && !UserData.prototype.isHasJCHDPrizeReceive.__nhSafe) {
-                var _origHasPrize = UserData.prototype.isHasJCHDPrizeReceive;
-                UserData.prototype.isHasJCHDPrizeReceive = function () {
-                    try {
-                        if (!this.giftStatus) this.giftStatus = {};
-                        return _origHasPrize.apply(this, arguments);
-                    } catch (ePrize) {
-                        return false;
-                    }
-                };
-                UserData.prototype.isHasJCHDPrizeReceive.__nhSafe = true;
-            }
-
-            if (typeof UserData.getInstance === 'function') {
-                try {
-                    var uInst = UserData.getInstance();
-                    if (uInst) {
-                        uInst.giftStatus = uInst.giftStatus || {};
-                        uInst.giftValue = uInst.giftValue || {};
-                    }
-                } catch (eUInst) {}
-            }
-        }
-    } catch (eUD) {}
-
-    // 2. Neutralize TalkingData
-    var safeNoop = function () { return true; };
-    try {
-        if (typeof TalkingData !== 'undefined' && TalkingData.prototype) {
-            var tdMethods = [
-                'loading', 'guideStep', 'onReward', 'onCost', 'chargeRequest',
-                'chargeSuccess', 'setAccount', 'employNanja', 'missionAdv',
-                'missionExam', 'missionYRT', 'wantedTask', 'arena', 'treasureHunt',
-                'dailyReward', 'freeFunction', 'hotSpring', 'nanjaRoom',
-                'nanjaRoomReachMaximum', 'nanjaRoomGetEnergy', 'skillSchool',
-                'tlCollege', 'transferXJ', 'wsjt', 'lhht'
-            ];
-            for (var mIdx = 0; mIdx < tdMethods.length; mIdx++) {
-                TalkingData.prototype[tdMethods[mIdx]] = safeNoop;
-            }
-        }
-    } catch (eTDProto) {}
-
-    try {
-        if (typeof talkingData !== 'undefined' && talkingData) {
-            talkingData.loading = safeNoop;
-            talkingData.guideStep = safeNoop;
-            talkingData.onReward = safeNoop;
-            talkingData.onCost = safeNoop;
-            talkingData.chargeRequest = safeNoop;
-            talkingData.chargeSuccess = safeNoop;
-            talkingData.setAccount = safeNoop;
-            talkingData.employNanja = safeNoop;
-            talkingData.missionAdv = safeNoop;
-            talkingData.missionExam = safeNoop;
-            talkingData.missionYRT = safeNoop;
-            talkingData.wantedTask = safeNoop;
-            talkingData.arena = safeNoop;
-            talkingData.treasureHunt = safeNoop;
-            talkingData.dailyReward = safeNoop;
-            talkingData.freeFunction = safeNoop;
-            talkingData.hotSpring = safeNoop;
-            talkingData.nanjaRoom = safeNoop;
-            talkingData.nanjaRoomReachMaximum = safeNoop;
-            talkingData.nanjaRoomGetEnergy = safeNoop;
-            talkingData.skillSchool = safeNoop;
-            talkingData.tlCollege = safeNoop;
-            talkingData.transferXJ = safeNoop;
-            talkingData.wsjt = safeNoop;
-            talkingData.lhht = safeNoop;
-            // Guide step constants
-            talkingData.L_LOGIN_SCENE = 1;
-            talkingData.L_REGISTER_SCENE = 2;
-        }
-    } catch (eTDInst) {}
-
-    // 3. Neutralize native JSBTools analytics methods
-    try {
-        var jsbAnalyticsMethods = [
-            'onGuideStep', 'onTalkingDataStart', 'onCommonEvent', 'onPurchaseItem',
-            'onReward', 'onCost', 'onMissionBegin', 'onMissionComplete',
-            'onChargeRequest', 'onChargeSuccess', 'onCustomerEvent', 'setAccount',
-            'onUseItem', 'trackEvent'
-        ];
-        if (typeof ts !== 'undefined' && ts.JSBTools && ts.JSBTools.prototype) {
-            for (var jIdx = 0; jIdx < jsbAnalyticsMethods.length; jIdx++) {
-                ts.JSBTools.prototype[jsbAnalyticsMethods[jIdx]] = safeNoop;
-            }
-        }
-        if (typeof jsbTools !== 'undefined' && jsbTools) {
-            for (var jIdx2 = 0; jIdx2 < jsbAnalyticsMethods.length; jIdx2++) {
-                jsbTools[jsbAnalyticsMethods[jIdx2]] = safeNoop;
-            }
-        }
-    } catch (eJSB) {}
-
-    // 4. Neutralize AnySDK and CommonJsb external calls
-    try {
-        if (typeof anySDK !== 'undefined' && anySDK) {
-            anySDK.switchAccount = function () { say('anySDK.switchAccount ignored'); return true; };
-            anySDK.loginChannel = safeNoop;
-            anySDK.buy = safeNoop;
-        }
-        if (typeof commonJsb !== 'undefined' && commonJsb) {
-            commonJsb.switchAccount = function () { say('commonJsb.switchAccount ignored'); return true; };
-        }
-    } catch (eAny) {}
-
-    // 5. Ensure serverUtil.getSDKType returns safe value "0" (standalone)
-    try {
-        if (typeof serverUtil !== 'undefined' && serverUtil) {
-            var origGetSDK = serverUtil.getSDKType;
-            serverUtil.getSDKType = function () {
-                var res = origGetSDK ? origGetSDK.apply(this, arguments) : null;
-                if (!res || res === "null" || res === "undefined") return "0";
-                return res;
-            };
-        }
-    } catch (eSDK) {}
-
-    // 6. Guard RegisterBox and relax account validation
-    try {
-        if (typeof RegisterBox !== 'undefined' && RegisterBox.prototype && !RegisterBox.prototype.__nhGuarded) {
-            var origRegCCB = RegisterBox.prototype.onDidLoadFromCCB;
-            if (typeof origRegCCB === 'function') {
-                RegisterBox.prototype.onDidLoadFromCCB = function () {
-                    try {
-                        return origRegCCB.apply(this, arguments);
-                    } catch (err) {
-                        say('RegisterBox onDidLoadFromCCB caught: ' + err);
-                    }
-                };
-            }
-
-            // Relax checkAccountAndPwd on RegisterBox so usernames without @ are accepted
-            RegisterBox.prototype.checkAccountAndPwd = function () {
-                var acc = "", pwd = "";
-                if (this.mailTTF && typeof this.mailTTF.getText === 'function') acc = this.mailTTF.getText();
-                if (this.pwdTTF && typeof this.pwdTTF.getText === 'function') pwd = this.pwdTTF.getText();
-                acc = String(acc || "").trim();
-                pwd = String(pwd || "").trim();
-
-                if (!acc || acc.length < 3) {
-                    if (typeof PromptView !== 'undefined' && PromptView.setPageView) {
-                        PromptView.setPageView("loginTip", { target: this, text: "Username/Email minimal 3 karakter." });
-                    }
-                    return;
-                }
-                if (!pwd || pwd.length < 1) {
-                    if (typeof PromptView !== 'undefined' && PromptView.setPageView) {
-                        PromptView.setPageView("loginTip", { target: this, text: "Silakan masukkan password." });
-                    }
-                    return;
-                }
-
-                var channel = 1;
-                if (typeof serverUtil !== 'undefined' && serverUtil.getChannel) {
-                    channel = serverUtil.getChannel();
-                }
-
-                return {
-                    accId: acc.toLowerCase(),
-                    pwd: pwd.toLowerCase(),
-                    channel: channel,
-                    lv: 1
-                };
-            };
-
-            RegisterBox.prototype.__nhGuarded = true;
-            say('RegisterBox protected successfully.');
-        }
-    } catch (eReg) {
-        say('Error guarding RegisterBox: ' + eReg);
-    }
-
-    // 7. Guard LoginScene and all related lifecycle & switchLayer methods
-    try {
-        if (typeof LoginScene !== 'undefined' && LoginScene.prototype) {
-            // Guard enterLoginSceneScheduleOnce
-            LoginScene.prototype.enterLoginSceneScheduleOnce = function () {
-                say('enterLoginSceneScheduleOnce called safely.');
-                try {
-                    if (this.controller && typeof this.controller.onPressToRegister === 'function') {
-                        return this.controller.onPressToRegister();
-                    }
-                } catch (eLoginOnce) {
-                    say('enterLoginSceneScheduleOnce error: ' + eLoginOnce);
-                }
-            };
-
-            // Guard startInitUI to safely assign button types and touches
-            LoginScene.prototype.startInitUI = function (arg) {
-                say('Safe startInitUI invoked.');
-                try {
-                    if (typeof DeleteData !== 'undefined') {
-                        try { DeleteData(); } catch (eDel) {}
-                    }
-                    var btnTags = {
-                        bt_serverInfo: "showServers",
-                        bt_fastEntrance: "fastEntrance",
-                        bt_register: "toRegister",
-                        bt_enterGame: "enterGame",
-                        bt_currentServer: "backToEntrance",
-                        bt_facebook: "loginFacebook",
-                        bt_googleplus: "loginGooglePlus",
-                        btn_login: "btn_login",
-                        btn_signup: "btn_signup",
-                        btn_create: "btn_create",
-                        btn_back: "btn_back"
-                    };
-                    for (var bName in btnTags) {
-                        if (this[bName]) {
-                            this[bName]._ty = btnTags[bName];
-                        }
-                    }
-                    var winSize = cc.Director.getInstance().getVisibleSize();
-                    var origin = cc.Director.getInstance().getVisibleOrigin ? cc.Director.getInstance().getVisibleOrigin() : cc.p(0, 0);
-                    var cx = origin.x + winSize.width / 2;
-                    var cy = origin.y + winSize.height / 2;
-
-                    var getLocalCenter = function (layer, wX, wY) {
-                        if (!layer) return cc.p(wX, wY);
-                        try {
-                            if (typeof layer.convertToNodeSpace === 'function') {
-                                return layer.convertToNodeSpace(cc.p(wX, wY));
-                            }
-                        } catch (eConv) {}
-                        var pos = layer.getPosition ? layer.getPosition() : cc.p(0, 0);
-                        return cc.p(wX - pos.x, wY - pos.y);
-                    };
-
-                    // Customize RegButtonLayer buttons with responsive layout
-                    if (this.RegButtonLayer) {
-                        var regCenter = getLocalCenter(this.RegButtonLayer, cx, cy);
-
-                        // 1. Add / configure Google Login button on RegButtonLayer
-                        if (!this.regGoogleBtn) {
-                            try {
-                                var gBtn = cc.Sprite.create("image/ibg/bt_login_google.png");
-                                if (gBtn) {
-                                    gBtn._ty = "loginGooglePlus";
-                                    gBtn.setAnchorPoint(cc.p(0.5, 0.5));
-                                    gBtn.setPosition(cc.p(regCenter.x, regCenter.y + 45));
-                                    this.RegButtonLayer.addChild(gBtn, 10);
-                                    this.regGoogleBtn = gBtn;
-                                }
-                            } catch (eGBtn) {}
-                        } else {
-                            this.regGoogleBtn.setAnchorPoint(cc.p(0.5, 0.5));
-                            this.regGoogleBtn.setPosition(cc.p(regCenter.x, regCenter.y + 45));
-                            this.regGoogleBtn.setVisible(true);
-                        }
-
-                        // 2. Transform bt_fastEntrance into a LOGIN button centered below Google button
-                        if (this.bt_fastEntrance) {
-                            try {
-                                var loginTex = cc.TextureCache.getInstance().addImage("image/ibg/btn_login.png");
-                                if (loginTex && typeof this.bt_fastEntrance.setTexture === 'function') {
-                                    this.bt_fastEntrance.setTexture(loginTex);
-                                    if (typeof this.bt_fastEntrance.setTextureRect === 'function') {
-                                        this.bt_fastEntrance.setTextureRect(cc.rect(0, 0, loginTex.getContentSize().width, loginTex.getContentSize().height));
-                                    }
-                                }
-                            } catch (eTex) {}
-                            this.bt_fastEntrance.setAnchorPoint(cc.p(0.5, 0.5));
-                            this.bt_fastEntrance.setPosition(cc.p(regCenter.x, regCenter.y - 35));
-                            this.bt_fastEntrance.setVisible(true);
-                        }
-
-                        // 3. Position Register button below Login button
-                        if (this.bt_register) {
-                            this.bt_register.setAnchorPoint(cc.p(0.5, 0.5));
-                            this.bt_register.setPosition(cc.p(regCenter.x, regCenter.y - 110));
-                            this.bt_register.setVisible(true);
-                        }
-                    }
-
-                    var candidateTouches = [
-                        this.bt_register, this.bt_enterGame, this.bt_currentServer,
-                        this.bt_facebook, this.btn_login, this.btn_signup,
-                        this.btn_create, this.btn_back, this.bt_serverInfo,
-                        this.bt_fastEntrance, this.bt_googleplus, this.regGoogleBtn
-                    ];
-                    this.toucheList = [];
-                    for (var ti = 0; ti < candidateTouches.length; ti++) {
-                        if (candidateTouches[ti]) {
-                            this.toucheList.push(candidateTouches[ti]);
-                        }
-                    }
-                    if (typeof GameTools !== 'undefined' && GameTools.getInstance) {
-                        try { GameTools.getInstance().addTouches(this); } catch (eTouch) {}
-                    }
-                    if (typeof this.setEnabledAll === 'function') {
-                        try { this.setEnabledAll(true); } catch (eEn) {}
-                    }
-                    // Version label
-                    try {
-                        var vText = "v" + (typeof serverUtil !== 'undefined' && serverUtil.getVersion ? serverUtil.getVersion() : "1.0.0");
-                        var vLabel = cc.LabelTTF.create(vText, "Helvetica", 20, cc.size(0, 0), cc.TEXT_ALIGNMENT_LEFT);
-                        if (vLabel) {
-                            vLabel.setPosition(cc.p(19 * winSize.width / 20, 30));
-                            vLabel.setColor(cc.c3b(0, 0, 0));
-                            if (this.rootNode) this.rootNode.addChild(vLabel);
-                        }
-                    } catch (eVLabel) {}
-
-                    if (arg && arg.switchAccount) {
-                        if (typeof this.switchLayer === 'function') this.switchLayer(null);
-                        if (this.rootNode && typeof this.rootNode.scheduleOnce === 'function') {
-                            this.rootNode.scheduleOnce(this.enterLoginSceneScheduleOnce, 1);
-                        }
-                    } else if (arg && arg.tipCallBack) {
-                        if (typeof this.showEntranceLayer === 'function') this.showEntranceLayer();
-                    } else {
-                        if (typeof this.checkServerList === 'function') this.checkServerList();
-                    }
-
-                    try {
-                        if (typeof ArmatureLoad !== 'undefined' && ArmatureLoad.getInstance) {
-                            ArmatureLoad.getInstance().setDataList("mainAction", 1);
-                            ArmatureLoad.getInstance().setDataList("building", 1);
-                            ArmatureLoad.getInstance().setDataList("ui", 1);
-                        }
-                    } catch (eArm) {}
-                } catch (eFatalInit) {
-                    say('Fatal error in startInitUI intercepted: ' + eFatalInit);
-                }
-            };
-
-            // Recursive node visibility helper
-            var setNodeVisibleRecursive = function (node, vis) {
-                if (!node) return;
-                try {
-                    if (typeof node.setVisible === 'function') node.setVisible(vis);
-                    var chs = (typeof node.getChildren === 'function') ? node.getChildren() : [];
-                    for (var ci = 0; ci < chs.length; ci++) {
-                        setNodeVisibleRecursive(chs[ci], vis);
-                    }
-                } catch (eVis) {}
-            };
-
-            // Responsive Layout Helper
-            LoginScene.prototype.applyResponsiveLoginLayout = function () {
-                say('applyResponsiveLoginLayout invoked.');
-                try {
-                    var winSize = cc.Director.getInstance().getVisibleSize();
-                    var origin = cc.Director.getInstance().getVisibleOrigin ? cc.Director.getInstance().getVisibleOrigin() : cc.p(0, 0);
-                    var cx = origin.x + winSize.width / 2;
-                    var cy = origin.y + winSize.height / 2;
-
-                    var getLocalCenter = function (layer, wX, wY) {
-                        if (!layer) return cc.p(wX, wY);
-                        try {
-                            if (typeof layer.convertToNodeSpace === 'function') {
-                                return layer.convertToNodeSpace(cc.p(wX, wY));
-                            }
-                        } catch (eConv) {}
-                        var pos = (typeof layer.getPosition === 'function') ? layer.getPosition() : cc.p(0, 0);
-                        return cc.p(wX - pos.x, wY - pos.y);
-                    };
-
-                    // Robust position helper: translates target screen/world coords into the node's parent coordinate space
-                    var positionNodeAt = function (node, wX, wY, anchorX, anchorY) {
-                        if (!node) return;
-                        try {
-                            if (typeof node.ignoreAnchorPointForPosition === 'function') {
-                                node.ignoreAnchorPointForPosition(false);
-                            }
-                            if (typeof node.setAnchorPoint === 'function') {
-                                node.setAnchorPoint(cc.p(anchorX !== undefined ? anchorX : 0.5, anchorY !== undefined ? anchorY : 0.5));
-                            }
-                            var p = (typeof node.getParent === 'function') ? node.getParent() : null;
-                            var localPos = cc.p(wX, wY);
-                            if (p) {
-                                try {
-                                    if (typeof p.convertToNodeSpace === 'function') {
-                                        localPos = p.convertToNodeSpace(cc.p(wX, wY));
-                                    } else {
-                                        var pPos = (typeof p.getPosition === 'function') ? p.getPosition() : cc.p(0, 0);
-                                        localPos = cc.p(wX - pPos.x, wY - pPos.y);
-                                    }
-                                } catch (eConv) {
-                                    var pPos2 = (typeof p.getPosition === 'function') ? p.getPosition() : cc.p(0, 0);
-                                    localPos = cc.p(wX - pPos2.x, wY - pPos2.y);
-                                }
-                            }
-                            if (typeof node.setPosition === 'function') {
-                                node.setPosition(localPos);
-                            }
-                            if (typeof node.setVisible === 'function') {
-                                node.setVisible(true);
-                            }
-                        } catch (ePos) {
-                            say('positionNodeAt error: ' + ePos);
-                        }
-                    };
-
-                    var isChan = !!(this.currentLayer && (this.currentLayer === this.ChannelLayer || this.currentLayer === this.ChannelLayer_signup));
-                    var isEnt = !!(this.currentLayer && this.currentLayer === this.EntranceLayer);
-                    var isSrv = !!(this.currentLayer && this.currentLayer === this.ServerListLayer);
-                    var isReg = (!isChan && !isEnt && !isSrv);
-
-                    say('applyResponsiveLoginLayout state: isReg=' + isReg + ' isChan=' + isChan + ' isEnt=' + isEnt + ' isSrv=' + isSrv + ' cx=' + cx + ' cy=' + cy);
-
-                    // 1. Responsive RegButtonLayer (Welcome: Google, Login, Register)
-                    if (this.RegButtonLayer) {
-                        if (isReg) {
-                            setNodeVisibleRecursive(this.RegButtonLayer, true);
-                            if (this.regGoogleBtn) {
-                                positionNodeAt(this.regGoogleBtn, cx, cy + 45, 0.5, 0.5);
-                                this.regGoogleBtn._ty = "loginGooglePlus";
-                            }
-                            if (this.bt_fastEntrance) {
-                                positionNodeAt(this.bt_fastEntrance, cx, cy - 35, 0.5, 0.5);
-                                this.bt_fastEntrance._ty = "fastEntrance";
-                            }
-                            if (this.bt_register) {
-                                positionNodeAt(this.bt_register, cx, cy - 110, 0.5, 0.5);
-                                this.bt_register._ty = "toRegister";
-                            }
-                        } else {
-                            setNodeVisibleRecursive(this.RegButtonLayer, false);
-                        }
-                    }
-
-                    // 2. Responsive ChannelLayer (Login Dialog) & ChannelLayer_signup (Register Dialog)
-                    var isLoginLayer = !!(this.currentLayer && this.currentLayer === this.ChannelLayer);
-                    var isSignupLayer = !!(this.currentLayer && this.currentLayer === this.ChannelLayer_signup);
-
-                    if (this.ChannelLayer) {
-                        if (isLoginLayer) {
-                            setNodeVisibleRecursive(this.ChannelLayer, true);
-
-                            // Background dialog: Scale9Sprite diperlebar ke 460x470 agar seluruh elemen muat rapi di dalam card
-                            var chList = (typeof this.ChannelLayer.getChildren === 'function') ? this.ChannelLayer.getChildren() : [];
-                            for (var ci = 0; ci < chList.length; ci++) {
-                                var ch = chList[ci];
-                                if (!ch) continue;
-                                // Sembunyikan label teks statis CCB ("Email", "Input Password") agar tidak menumpuk dengan placeholder
-                                if (typeof ch.getString === 'function') {
-                                    ch.setVisible(false);
-                                }
-                                if (typeof ch.getContentSize === 'function') {
-                                    var cSz = ch.getContentSize();
-                                    say('ChannelLayer child[' + ci + '] sz=' + (cSz ? (cSz.width + 'x' + cSz.height) : 'none'));
-                                    if (cSz && cSz.width > 350 && cSz.height > 250) {
-                                        if (typeof ch.setPreferredSize === 'function') {
-                                            ch.setPreferredSize(cc.size(460, 470));
-                                        }
-                                        if (typeof ch.setContentSize === 'function') {
-                                            ch.setContentSize(cc.size(460, 470));
-                                        }
-                                        positionNodeAt(ch, cx, cy - 37, 0.5, 0.5);
-                                    }
-                                }
-                            }
-
-                            // Input fields: Username & Password diturunkan lagi agar pas di tengah modal
-                            var nameBox = this.img_input_name;
-                            if (nameBox) {
-                                positionNodeAt(nameBox, cx, cy + 57, 0.5, 0.5);
-                                if (this.mailTTF && typeof this.mailTTF.setPosition === 'function') {
-                                    this.mailTTF.setPosition(cc.p(0, 0));
-                                }
-                            }
-                            var pwdBox = this.img_input_password;
-                            if (pwdBox) {
-                                positionNodeAt(pwdBox, cx, cy - 5, 0.5, 0.5);
-                                if (this.pwdTTF1 && typeof this.pwdTTF1.setPosition === 'function') {
-                                    this.pwdTTF1.setPosition(cc.p(0, 0));
-                                }
-                                if (this.pwdTTF && typeof this.pwdTTF.setPosition === 'function') {
-                                    this.pwdTTF.setPosition(cc.p(0, 0));
-                                }
-                            }
-
-                            // Tombol LOGIN
-                            if (this.btn_login) {
-                                positionNodeAt(this.btn_login, cx, cy - 79, 0.5, 0.5);
-                                this.btn_login.setVisible(true);
-                                this.btn_login._ty = "btn_login";
-                            }
-
-                            // Tombol Sign in with Google
-                            if (this.bt_googleplus) {
-                                positionNodeAt(this.bt_googleplus, cx, cy - 159, 0.5, 0.5);
-                                this.bt_googleplus.setVisible(true);
-                                this.bt_googleplus._ty = "loginGooglePlus";
-                            }
-                            if (this.bt_facebook) this.bt_facebook.setVisible(false);
-
-                            // Baris Bawah: Tombol KEMBALI (kiri) & SIGN UP (kanan)
-                            if (this.btn_back) {
-                                if (typeof this.btn_back.setScale === 'function') this.btn_back.setScale(0.78);
-                                positionNodeAt(this.btn_back, cx - 100, cy - 227, 0.5, 0.5);
-                                this.btn_back.setVisible(true);
-                                this.btn_back._ty = "btn_back";
-                            }
-                            if (this.btn_signup) {
-                                if (typeof this.btn_signup.setScale === 'function') this.btn_signup.setScale(1.0);
-                                positionNodeAt(this.btn_signup, cx + 100, cy - 227, 0.5, 0.5);
-                                this.btn_signup.setVisible(true);
-                                this.btn_signup._ty = "btn_signup";
-                            }
-                        } else {
-                            setNodeVisibleRecursive(this.ChannelLayer, false);
-                        }
-                    }
-
-                    if (this.ChannelLayer_signup) {
-                        if (isSignupLayer) {
-                            setNodeVisibleRecursive(this.ChannelLayer_signup, true);
-
-                            // Background dialog Register
-                            var suList = (typeof this.ChannelLayer_signup.getChildren === 'function') ? this.ChannelLayer_signup.getChildren() : [];
-                            for (var si = 0; si < suList.length; si++) {
-                                var such = suList[si];
-                                if (!such) continue;
-                                if (typeof such.getString === 'function') {
-                                    such.setVisible(false);
-                                }
-                                if (typeof such.getContentSize === 'function') {
-                                    var suSz = such.getContentSize();
-                                    say('ChannelLayer_signup child[' + si + '] sz=' + (suSz ? (suSz.width + 'x' + suSz.height) : 'none'));
-                                    if (suSz && suSz.width > 350 && suSz.height > 250) {
-                                        if (typeof such.setPreferredSize === 'function') {
-                                            such.setPreferredSize(cc.size(460, 480));
-                                        }
-                                        if (typeof such.setContentSize === 'function') {
-                                            such.setContentSize(cc.size(460, 480));
-                                        }
-                                        positionNodeAt(such, cx, cy - 37, 0.5, 0.5);
-                                    }
-                                }
-                            }
-
-                            // 3 Input field pendaftaran (posisi diturunkan secara proporsional)
-                            if (this.img_login_name) {
-                                positionNodeAt(this.img_login_name, cx, cy + 57, 0.5, 0.5);
-                                if (this.mailTTF && typeof this.mailTTF.setPosition === 'function') {
-                                    this.mailTTF.setPosition(cc.p(0, 0));
-                                }
-                            }
-                            if (this.img_login_password1) {
-                                positionNodeAt(this.img_login_password1, cx, cy - 3, 0.5, 0.5);
-                                if (this.pwdTTF1 && typeof this.pwdTTF1.setPosition === 'function') {
-                                    this.pwdTTF1.setPosition(cc.p(0, 0));
-                                }
-                            }
-                            if (this.img_login_password2) {
-                                positionNodeAt(this.img_login_password2, cx, cy - 63, 0.5, 0.5);
-                                if (this.pwdTTF2 && typeof this.pwdTTF2.setPosition === 'function') {
-                                    this.pwdTTF2.setPosition(cc.p(0, 0));
-                                }
-                            }
-
-                            // Tombol DAFTAR (btn_create)
-                            if (this.btn_create) {
-                                positionNodeAt(this.btn_create, cx, cy - 137, 0.5, 0.5);
-                                this.btn_create.setVisible(true);
-                                this.btn_create._ty = "btn_create";
-                            }
-
-                            // Tombol KEMBALI
-                            if (this.btn_back) {
-                                if (typeof this.btn_back.setScale === 'function') this.btn_back.setScale(0.78);
-                                positionNodeAt(this.btn_back, cx, cy - 211, 0.5, 0.5);
-                                this.btn_back.setVisible(true);
-                                this.btn_back._ty = "btn_back";
-                            }
-                        } else {
-                            setNodeVisibleRecursive(this.ChannelLayer_signup, false);
-                        }
-                    }
-
-                    // 3. Responsive EntranceLayer (Server Selection & Enter Game)
-                    if (this.EntranceLayer) {
-                        if (isEnt) {
-                            setNodeVisibleRecursive(this.EntranceLayer, true);
-
-                            // IMPORTANT: Hide original CCB btn_back so it does NOT overlap with GANTI AKUN
-                            if (this.btn_back) {
-                                this.btn_back.setVisible(false);
-                            }
-                            if (this.TipTTF) {
-                                this.TipTTF.setVisible(false);
-                            }
-
-                            // Distinct, comfortable vertical spacing relative to screen center cy
-                            var serverCardY = cy + 45;
-                            var enterGameY = cy - 40;
-                            var switchAccY = cy - 128;
-
-                            // 1. Hide bt_currentServer on EntranceLayer (it belongs to ServerListLayer)
-                            if (this.bt_currentServer) {
-                                this.bt_currentServer.setVisible(false);
-                            }
-
-                            // 2. Position Server Card Button Background (bt_serverInfo)
-                            if (this.bt_serverInfo) {
-                                positionNodeAt(this.bt_serverInfo, cx, serverCardY, 0.5, 0.5);
-                                this.bt_serverInfo._ty = "showServers";
-                                this.bt_serverInfo.setVisible(true);
-                            }
-
-                            // 3. Format & Position Server Labels directly inside ServerNameLayer
-                            var srvName = "S1 - Konoha Village";
-                            var srvId = "1";
-                            try {
-                                if (typeof serverUtil !== 'undefined' && serverUtil.getServerById) {
-                                    var sObj = serverUtil.getServerById(this.lastSid || 1);
-                                    if (sObj && sObj[1]) {
-                                        srvName = sObj[1];
-                                        srvId = "" + (sObj[0] || 1);
-                                    }
-                                }
-                            } catch (eSName) {}
-
-                            // Position ServerNameLayer container directly over bt_serverInfo
-                            if (this.ServerNameLayer) {
-                                positionNodeAt(this.ServerNameLayer, cx, serverCardY, 0.5, 0.5);
-                                this.ServerNameLayer.setVisible(true);
-                                this.ServerNameLayer._ty = "showServers";
-
-                                var snSz = this.ServerNameLayer.getContentSize();
-                                var snW = (snSz && snSz.width > 0) ? snSz.width : 465;
-                                var snH = (snSz && snSz.height > 0) ? snSz.height : 65;
-                                var midY = snH / 2;
-
-                                // Server ID badge (left side inside ServerNameLayer)
-                                if (this.SIdTTF) {
-                                    var curId = (typeof this.SIdTTF.getString === 'function') ? this.SIdTTF.getString() : "";
-                                    if (!curId || curId === "") {
-                                        this.SIdTTF.setString(srvId);
-                                    }
-                                    if (typeof this.SIdTTF.setColor === 'function') {
-                                        this.SIdTTF.setColor(cc.c3b(255, 215, 0));
-                                    }
-                                    if (typeof this.SIdTTF.ignoreAnchorPointForPosition === 'function') {
-                                        this.SIdTTF.ignoreAnchorPointForPosition(false);
-                                    }
-                                    this.SIdTTF.setAnchorPoint(cc.p(0.5, 0.5));
-                                    this.SIdTTF.setPosition(cc.p(48, midY));
-                                    this.SIdTTF.setVisible(true);
-                                }
-
-                                // Server Name label (centered inside ServerNameLayer)
-                                if (this.SNameTTF) {
-                                    var curStr = (typeof this.SNameTTF.getString === 'function') ? this.SNameTTF.getString() : "";
-                                    if (!curStr || curStr === "" || curStr === "No server info") {
-                                        this.SNameTTF.setString(srvName);
-                                    }
-                                    if (typeof this.SNameTTF.setColor === 'function') {
-                                        this.SNameTTF.setColor(cc.c3b(255, 255, 255));
-                                    }
-                                    if (typeof this.SNameTTF.ignoreAnchorPointForPosition === 'function') {
-                                        this.SNameTTF.ignoreAnchorPointForPosition(false);
-                                    }
-                                    this.SNameTTF.setAnchorPoint(cc.p(0.5, 0.5));
-                                    this.SNameTTF.setPosition(cc.p(snW / 2 - 10, midY));
-                                    this.SNameTTF.setVisible(true);
-                                }
-
-                                // Elegant "Pilih Server >" indicator on the right side
-                                if (!this.lbl_chooseServer) {
-                                    try {
-                                        var csLbl = cc.LabelTTF.create("PILIH SERVER >", "Helvetica", 14, cc.size(130, 24), cc.TEXT_ALIGNMENT_RIGHT);
-                                        csLbl.setAnchorPoint(cc.p(1.0, 0.5));
-                                        csLbl.setPosition(cc.p(snW - 25, midY));
-                                        csLbl.setColor(cc.c3b(255, 215, 100));
-                                        this.ServerNameLayer.addChild(csLbl, 15);
-                                        this.lbl_chooseServer = csLbl;
-                                    } catch (eCsLbl) {}
-                                }
-                                if (this.lbl_chooseServer) {
-                                    this.lbl_chooseServer.setPosition(cc.p(snW - 25, midY));
-                                    this.lbl_chooseServer.setVisible(true);
-                                }
-                            }
-
-                            // 4. Position Enter Game Button (MAIN)
-                            if (this.bt_enterGame) {
-                                positionNodeAt(this.bt_enterGame, cx, enterGameY, 0.5, 0.5);
-                                this.bt_enterGame._ty = "enterGame";
-                            }
-
-                            // 4. Switch Account Button (GANTI AKUN)
-                            if (this.btn_switchAccount) {
-                                try { this.btn_switchAccount.removeFromParent(); } catch (eCl) {}
-                                this.btn_switchAccount = null;
-                            }
-                            try {
-                                var swSprite = cc.Sprite.create("UI/image/btn_switch_acc.png");
-                                if (!swSprite) swSprite = cc.Sprite.create("image/btn_switch_acc.png");
-                                if (!swSprite) swSprite = cc.Sprite.create("image/ibg/img_login_input.png");
-                                if (swSprite) {
-                                    swSprite.setScale(1.0);
-                                    swSprite._ty = "switchAccount";
-
-                                    var swLbl = cc.LabelTTF.create("GANTI AKUN", "Helvetica", 18, cc.size(190, 26), cc.TEXT_ALIGNMENT_CENTER);
-                                    swLbl.setPosition(cc.p(swSprite.getContentSize().width / 2, swSprite.getContentSize().height / 2));
-                                    swLbl.setColor(cc.c3b(255, 255, 255));
-                                    swSprite.addChild(swLbl);
-
-                                    this.EntranceLayer.addChild(swSprite, 20);
-                                    this.btn_switchAccount = swSprite;
-                                }
-                            } catch (eSwBtn) {
-                                say('create btn_switchAccount error: ' + eSwBtn);
-                            }
-                            if (this.btn_switchAccount) {
-                                positionNodeAt(this.btn_switchAccount, cx, switchAccY, 0.5, 0.5);
-                                this.btn_switchAccount.setVisible(true);
-                                this.btn_switchAccount._ty = "switchAccount";
-                            }
-                        } else {
-                            setNodeVisibleRecursive(this.EntranceLayer, false);
-                        }
-                    }
-
-                    // 4. Responsive ServerListLayer
-                    if (this.ServerListLayer) {
-                        if (isSrv) {
-                            setNodeVisibleRecursive(this.ServerListLayer, true);
-                            if (this.btn_back) {
-                                positionNodeAt(this.btn_back, cx - 180, cy - 210, 0.5, 0.5);
-                                this.btn_back.setVisible(true);
-                                this.btn_back._ty = "backToEntrance";
-                            }
-                        } else {
-                            setNodeVisibleRecursive(this.ServerListLayer, false);
-                        }
-                    }
-
-                    // Register active touch targets only
-                    this.toucheList = [];
-                    var candidateTouches = [];
-                    if (isLoginLayer) {
-                        candidateTouches = [this.btn_login, this.bt_googleplus, this.btn_back, this.btn_signup];
-                    } else if (isSignupLayer) {
-                        candidateTouches = [this.btn_create, this.btn_back];
-                    } else if (isEnt) {
-                        candidateTouches = [this.bt_enterGame, this.bt_serverInfo, this.ServerNameLayer, this.btn_switchAccount];
-                    } else if (isSrv) {
-                        candidateTouches = [this.btn_back, this.ChooseServer, this.ServerLine];
-                    } else {
-                        candidateTouches = [this.regGoogleBtn, this.bt_fastEntrance, this.bt_register];
-                    }
-                    for (var ti = 0; ti < candidateTouches.length; ti++) {
-                        var ct = candidateTouches[ti];
-                        if (ct && this.toucheList.indexOf(ct) === -1) {
-                            this.toucheList.push(ct);
-                        }
-                    }
-                    if (typeof GameTools !== 'undefined' && GameTools.getInstance) {
-                        try { GameTools.getInstance().addTouches(this); } catch (eTouch) {}
-                    }
-                } catch (eLay) {
-                    say('applyResponsiveLoginLayout error: ' + eLay);
-                }
-            };
-
-            // Override onPressFastEntrance so it never acts as guest
-            LoginScene.prototype.onPressFastEntrance = function () {
-                say('onPressFastEntrance intercepted -> open login directly.');
-                if (typeof this.switloginchLayer === 'function') {
-                    return this.switloginchLayer();
-                } else if (typeof this.switchLayer === 'function') {
-                    return this.switchLayer(this.ChannelLayer || null);
-                }
-            };
-
-            // Guard switchLayer against null layers or overlapping layers
-            LoginScene.prototype.switchLayer = function (targetLayer) {
-                say('Safe switchLayer invoked with targetLayer: ' + (targetLayer ? (targetLayer === this.EntranceLayer ? 'EntranceLayer' : (targetLayer === this.ChannelLayer ? 'ChannelLayer' : (targetLayer === this.RegButtonLayer ? 'RegButtonLayer' : 'OtherLayer'))) : 'null'));
-                try {
-                    var knownLayers = [this.RegButtonLayer, this.ChannelLayer, this.ChannelLayer_signup, this.EntranceLayer, this.ServerListLayer];
-                    for (var ki = 0; ki < knownLayers.length; ki++) {
-                        var kl = knownLayers[ki];
-                        if (kl && kl !== targetLayer) {
-                            setNodeVisibleRecursive(kl, false);
-                            if (typeof kl.setTouchEnabled === 'function') kl.setTouchEnabled(false);
-                        }
-                    }
-                    if (targetLayer) {
-                        this.currentLayer = targetLayer;
-                        setNodeVisibleRecursive(targetLayer, true);
-                        if (typeof targetLayer.setTouchEnabled === 'function') targetLayer.setTouchEnabled(true);
-                    } else {
-                        this.currentLayer = null;
-                    }
-                    if (this.mailTTF && typeof this.mailTTF.removeFromParent === 'function') {
-                        try { this.mailTTF.removeFromParent(); } catch (eMail) {}
-                    }
-                    if (this.pwdTTF && typeof this.pwdTTF.removeFromParent === 'function') {
-                        try { this.pwdTTF.removeFromParent(); } catch (ePwd) {}
-                    }
-                    if (typeof this.applyResponsiveLoginLayout === 'function') {
-                        this.applyResponsiveLoginLayout();
-                    }
-                } catch (eSwitch) {
-                    say('switchLayer error intercepted: ' + eSwitch);
-                }
-            };
-
-            // Guard switloginchLayer and ensure Google button & placeHolders are ready
-            LoginScene.prototype.switloginchLayer = function () {
-                say('Safe switloginchLayer invoked.');
-                try {
-                    this.switchLayer(this.ChannelLayer);
-                    if (typeof this.initeditbox === 'function') {
-                        try {
-                            var nb = this.img_input_name || this.img_login_name;
-                            var pb = this.img_input_password || this.img_login_password1;
-                            this.initeditbox(nb, pb);
-                        } catch (eInitEdit) {
-                            say('initeditbox error: ' + eInitEdit);
-                        }
-                    }
-                    if (this.bt_googleplus) {
-                        this.bt_googleplus.setVisible(true);
-                        this.bt_googleplus._ty = "loginGooglePlus";
-                        if (this.toucheList && this.toucheList.indexOf(this.bt_googleplus) === -1) {
-                            this.toucheList.push(this.bt_googleplus);
-                        }
-                    }
-                    if (this.mailTTF && typeof this.mailTTF.setPlaceHolder === 'function') {
-                        this.mailTTF.setPlaceHolder("Email atau Username");
-                    }
-                    if (this.pwdTTF1 && typeof this.pwdTTF1.setPlaceHolder === 'function') {
-                        this.pwdTTF1.setPlaceHolder("Password");
-                    }
-                    this.applyResponsiveLoginLayout();
-                } catch (eSwLogin) {
-                    say('switloginchLayer intercepted error: ' + eSwLogin);
-                }
-            };
-
-            // Google Login implementation
-            LoginScene.prototype.loginGooglePlus = function () {
-                say('loginGooglePlus invoked.');
-                var self = this;
-                try {
-                    var winSize = cc.Director.getInstance().getVisibleSize();
-                    var winW = winSize.width;
-                    var winH = winSize.height;
-
-                    if (self.__nhGoogleModal) {
-                        try { self.__nhGoogleModal.removeFromParent(); } catch (eClean) {}
-                        self.__nhGoogleModal = null;
-                    }
-
-                    var modalLayer = cc.LayerColor.create(cc.c4b(0, 0, 0, 200), winW, winH);
-                    modalLayer.setTouchEnabled(true);
-                    self.addChild(modalLayer, 9999);
-                    self.__nhGoogleModal = modalLayer;
-
-                    var bg = cc.Scale9Sprite.create("image/ibg/img_login_bg.png");
-                    bg.setContentSize(cc.size(460, 310));
-                    bg.setPosition(cc.p(winW / 2, winH / 2));
-                    modalLayer.addChild(bg);
-
-                    var titleLabel = cc.LabelTTF.create("LOGIN DENGAN GOOGLE", "Helvetica", 22, cc.size(420, 32), cc.TEXT_ALIGNMENT_CENTER);
-                    titleLabel.setPosition(cc.p(230, 275));
-                    titleLabel.setColor(cc.c3b(255, 215, 0));
-                    bg.addChild(titleLabel);
-
-                    var subLabel = cc.LabelTTF.create("Ketik alamat Gmail Anda di bawah ini:", "Helvetica", 15, cc.size(400, 22), cc.TEXT_ALIGNMENT_CENTER);
-                    subLabel.setPosition(cc.p(230, 238));
-                    subLabel.setColor(cc.c3b(220, 220, 220));
-                    bg.addChild(subLabel);
-
-                    var inputBg = cc.Scale9Sprite.create("image/ibg/img_login_input.png");
-                    var editBox = cc.EditBox.create(cc.size(380, 50), inputBg);
-                    editBox.setPosition(cc.p(230, 180));
-                    editBox.setFont("Arial", 18);
-                    editBox.setFontColor(cc.c3b(0, 0, 0));
-                    editBox.setPlaceHolder("nama@gmail.com");
-                    editBox.setMaxLength(50);
-                    editBox.setReturnType(cc.KEYBOARD_RETURNTYPE_DONE);
-
-                    var lastGoogle = "";
-                    try {
-                        if (typeof sys !== 'undefined' && sys.localStorage) {
-                            lastGoogle = sys.localStorage.getItem("nh_last_google_acc") || "";
-                        }
-                    } catch (eG) {}
-                    if (lastGoogle) editBox.setText(lastGoogle);
-                    bg.addChild(editBox);
-
-                    var doGoogleLogin = function (email) {
-                        email = String(email || "").trim();
-                        if (!email || email.length < 3) {
-                            if (typeof PromptBox !== 'undefined' && PromptBox.getInstance) {
-                                try { PromptBox.getInstance().updataTxt("Silakan masukkan email Gmail!"); } catch (e) {}
-                            }
-                            return;
-                        }
-                        if (email.indexOf("@") === -1) {
-                            email += "@gmail.com";
-                        }
-                        try {
-                            if (typeof sys !== 'undefined' && sys.localStorage) {
-                                sys.localStorage.setItem("nh_last_google_acc", email);
-                            }
-                        } catch (eG2) {}
-
-                        try { modalLayer.removeFromParent(); } catch (e) {}
-                        self.__nhGoogleModal = null;
-
-                        if (typeof PromptBox !== 'undefined' && PromptBox.getInstance) {
-                            try { PromptBox.getInstance().updataTxt("Login Google: " + email); } catch (e) {}
-                        }
-
-                        self.onPressLogin({
-                            accId: email.toLowerCase(),
-                            pwd: "google_oauth_auth"
-                        });
-                    }
-
-                    var btnSubmit = cc.Sprite.create("image/ibg/btn_google.png");
-                    btnSubmit.setScale(0.85);
-                    btnSubmit.setPosition(cc.p(230, 105));
-                    bg.addChild(btnSubmit);
-
-                    var btnQuick = cc.Sprite.create("image/ibg/bt_login_comfirm.png");
-                    btnQuick.setPosition(cc.p(130, 42));
-                    bg.addChild(btnQuick);
-                    var quickLabel = cc.LabelTTF.create("AKUN CEPAT", "Helvetica", 13, cc.size(130, 18), cc.TEXT_ALIGNMENT_CENTER);
-                    quickLabel.setPosition(cc.p(btnQuick.getContentSize().width / 2, btnQuick.getContentSize().height / 2));
-                    quickLabel.setColor(cc.c3b(255, 255, 255));
-                    btnQuick.addChild(quickLabel);
-
-                    var btnCancel = cc.Sprite.create("image/ibg/bt_login_comfirm.png");
-                    btnCancel.setPosition(cc.p(330, 42));
-                    bg.addChild(btnCancel);
-                    var cancelLabel = cc.LabelTTF.create("BATAL", "Helvetica", 13, cc.size(130, 18), cc.TEXT_ALIGNMENT_CENTER);
-                    cancelLabel.setPosition(cc.p(btnCancel.getContentSize().width / 2, btnCancel.getContentSize().height / 2));
-                    cancelLabel.setColor(cc.c3b(255, 180, 180));
-                    btnCancel.addChild(cancelLabel);
-
-                    modalLayer.setTouchPriority(-1000);
-                    modalLayer.registerScriptTouchHandler(function (eventType, touches) {
-                        if (eventType === "began") {
-                            return true;
-                        } else if (eventType === "ended") {
-                            var touch = touches[0];
-                            var loc = touch.getLocation();
-                            var pSub = btnSubmit.convertToNodeSpace(loc);
-                            var sSub = btnSubmit.getContentSize();
-                            if (pSub.x >= 0 && pSub.x <= sSub.width && pSub.y >= 0 && pSub.y <= sSub.height) {
-                                var txt = editBox.getText();
-                                return doGoogleLogin(txt || ("google_player_" + Math.floor(Math.random() * 89999 + 10000) + "@gmail.com"));
-                            }
-                            var pQ = btnQuick.convertToNodeSpace(loc);
-                            var sQ = btnQuick.getContentSize();
-                            if (pQ.x >= 0 && pQ.x <= sQ.width && pQ.y >= 0 && pQ.y <= sQ.height) {
-                                return doGoogleLogin("google_shinobi_" + Math.floor(Math.random() * 89999 + 10000) + "@gmail.com");
-                            }
-                            var pC = btnCancel.convertToNodeSpace(loc);
-                            var sC = btnCancel.getContentSize();
-                            if (pC.x >= 0 && pC.x <= sC.width && pC.y >= 0 && pC.y <= sC.height) {
-                                try { modalLayer.removeFromParent(); } catch (e) {}
-                                self.__nhGoogleModal = null;
-                                return true;
-                            }
-                            return true;
-                        }
-                    }, false, -1000, true);
-
-                } catch (eGModal) {
-                    say('loginGooglePlus modal error: ' + eGModal);
-                    self.onPressLogin({
-                        accId: "google_player_" + Math.floor(Math.random() * 89999 + 10000) + "@gmail.com",
-                        pwd: "google_oauth_auth"
-                    });
-                }
-            };
-
-            // Guard showEntranceLayer & showEntranceLayerScheduleOnce
-            if (LoginScene.prototype.showEntranceLayer) {
-                var _origShowEntrance = LoginScene.prototype.showEntranceLayer;
-                LoginScene.prototype.showEntranceLayer = function () {
-                    say('Safe showEntranceLayer invoked.');
-                    try {
-                        var res = _origShowEntrance.apply(this, arguments);
-                        if (typeof this.applyResponsiveLoginLayout === 'function') {
-                            this.applyResponsiveLoginLayout();
-                        }
-                        return res;
-                    } catch (eShowEnt) {
-                        say('showEntranceLayer intercepted error: ' + eShowEnt);
-                        if (this.EntranceLayer && typeof this.switchLayer === 'function') {
-                            this.switchLayer(this.EntranceLayer);
-                        }
-                    }
-                };
-            }
-            if (LoginScene.prototype.showEntranceLayerScheduleOnce) {
-                var _origShowEntranceOnce = LoginScene.prototype.showEntranceLayerScheduleOnce;
-                LoginScene.prototype.showEntranceLayerScheduleOnce = function () {
-                    say('Safe showEntranceLayerScheduleOnce invoked.');
-                    try {
-                        var resOnce = _origShowEntranceOnce.apply(this, arguments);
-                        if (typeof this.applyResponsiveLoginLayout === 'function') {
-                            this.applyResponsiveLoginLayout();
-                        }
-                        return resOnce;
-                    } catch (eShowEntOnce) {
-                        say('showEntranceLayerScheduleOnce intercepted error: ' + eShowEntOnce);
-                    }
-                };
-            }
-
-            // Guard onTouchesEnded to handle Google, FastEntrance, EnterGame, Servers, SwitchAccount, and Back
-            if (LoginScene.prototype.onTouchesEnded) {
-                var _origTouchEnded = LoginScene.prototype.onTouchesEnded;
-                LoginScene.prototype.onTouchesEnded = function (touches) {
-                    try {
-                        var target = this.lastTouchTarget || this.touchTarget;
-                        var ty = (target && target._ty) ? target._ty : "";
-                        var isChan = !!(this.currentLayer && (this.currentLayer === this.ChannelLayer || this.currentLayer === this.ChannelLayer_signup));
-                        var isEnt = !!(this.currentLayer && this.currentLayer === this.EntranceLayer);
-                        var isSrv = !!(this.currentLayer && this.currentLayer === this.ServerListLayer);
-                        say('LoginScene onTouchesEnded ty=' + ty + ' isChan=' + isChan + ' isEnt=' + isEnt + ' isSrv=' + isSrv);
-
-                        // 1. Switch Account (GANTI AKUN)
-                        if (ty === "switchAccount") {
-                            if (typeof AudioEngine !== 'undefined' && AudioEngine.getInstance) {
-                                try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) {}
-                            }
-                            if (typeof accountUtil !== 'undefined' && accountUtil.saveAccount) {
-                                try { accountUtil.saveAccount(null); } catch (eClear) {}
-                            }
-                            if (typeof this.switchLayer === 'function') {
-                                this.switchLayer(this.RegButtonLayer || null);
-                            }
-                            return;
-                        }
-
-                        // 2. Enter Game (ENTER GAME)
-                        if (ty === "enterGame") {
-                            if (typeof AudioEngine !== 'undefined' && AudioEngine.getInstance) {
-                                try { AudioEngine.getInstance().playerEffectSound('japaneseknock'); } catch (e) {}
-                            }
-                            if (typeof this.onPressEnterGame === 'function') {
-                                return this.onPressEnterGame();
-                            }
-                        }
-
-                        // 3. Show Servers list
-                        if (ty === "showServers") {
-                            if (typeof AudioEngine !== 'undefined' && AudioEngine.getInstance) {
-                                try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) {}
-                            }
-                            if (typeof this.showServerListLayer === 'function') {
-                                return this.showServerListLayer();
-                            } else if (typeof this.clickUpdateServerList === 'function') {
-                                return this.clickUpdateServerList();
-                            }
-                        }
-
-                        // 4. Back to Entrance
-                        if (ty === "backToEntrance") {
-                            if (typeof AudioEngine !== 'undefined' && AudioEngine.getInstance) {
-                                try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) {}
-                            }
-                            if (typeof this.showEntranceLayer === 'function') {
-                                return this.showEntranceLayer();
-                            }
-                        }
-
-                        // 5. Open Login Dialog from welcome screen
-                        if (!isChan && !isEnt && !isSrv) {
-                            if (ty === "fastEntrance" || ty === "btn_login") {
-                                if (typeof AudioEngine !== 'undefined' && AudioEngine.getInstance) {
-                                    try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) {}
-                                }
-                                if (typeof this.switloginchLayer === 'function') {
-                                    return this.switloginchLayer();
-                                } else if (typeof this.switchLayer === 'function') {
-                                    return this.switchLayer(this.ChannelLayer || null);
-                                }
-                            }
-                        }
-
-                        // 6. Google Login button
-                        if (ty === "loginGooglePlus") {
-                            if (typeof AudioEngine !== 'undefined' && AudioEngine.getInstance) {
-                                try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) {}
-                            }
-                            if (typeof this.loginGooglePlus === 'function') {
-                                return this.loginGooglePlus();
-                            }
-                        } else if (ty === "fastEntrance") {
-                            if (typeof AudioEngine !== 'undefined' && AudioEngine.getInstance) {
-                                try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) {}
-                            }
-                            if (typeof this.switloginchLayer === 'function') {
-                                return this.switloginchLayer();
-                            } else if (typeof this.switchLayer === 'function') {
-                                return this.switchLayer(this.ChannelLayer || null);
-                            }
-                        } else if (ty === "btn_signup" || ty === "toRegister") {
-                            if (typeof AudioEngine !== 'undefined' && AudioEngine.getInstance) {
-                                try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) {}
-                            }
-                            if (typeof this.signup_layer === 'function') {
-                                this.signup_layer();
-                                if (typeof this.applyResponsiveLoginLayout === 'function') {
-                                    this.applyResponsiveLoginLayout();
-                                }
-                                return;
-                            }
-                        } else if (ty === "btn_back") {
-                            if (typeof AudioEngine !== 'undefined' && AudioEngine.getInstance) {
-                                try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) {}
-                            }
-                            if (this.currentLayer === this.ServerListLayer) {
-                                if (typeof this.showEntranceLayer === 'function') {
-                                    return this.showEntranceLayer();
-                                }
-                            } else if (this.currentLayer === this.ChannelLayer_signup) {
-                                if (typeof this.switloginchLayer === 'function') {
-                                    return this.switloginchLayer();
-                                } else if (typeof this.switchLayer === 'function') {
-                                    this.switchLayer(this.ChannelLayer || null);
-                                    return;
-                                }
-                            } else if (typeof this.switchLayer === 'function') {
-                                this.switchLayer(this.RegButtonLayer || null);
-                                return;
-                            }
-                        }
-
-                        return _origTouchEnded.apply(this, arguments);
-                    } catch (eTouchEnd) {
-                        say('LoginScene onTouchesEnded intercepted error: ' + eTouchEnd);
-                    }
-                };
-            }
-        }
-    } catch (eLoginGuards) {
-        say('Error installing LoginScene guards: ' + eLoginGuards);
-    }
-
-    // 8. Guard accountUtil.checkAccount
-    try {
-        if (typeof accountUtil !== 'undefined' && accountUtil) {
-            var _origCheckAcc = accountUtil.checkAccount;
-            accountUtil.checkAccount = function () {
-                say('Safe checkAccount invoked.');
-                try {
-                    var acc = accountUtil.getAccount ? accountUtil.getAccount() : null;
-                    var loginScene = (typeof httpUtil !== 'undefined' && httpUtil.getLoginScene) ? httpUtil.getLoginScene() : null;
-                    if (loginScene) {
-                        if (acc) {
-                            if (typeof loginScene.showEntranceLayer === 'function') loginScene.showEntranceLayer();
-                        } else {
-                            if (typeof loginScene.switchLayer === 'function') {
-                                loginScene.switchLayer(loginScene.RegButtonLayer || loginScene.ChannelLayer || null);
-                            }
-                        }
-                    } else if (_origCheckAcc) {
-                        return _origCheckAcc.apply(this, arguments);
-                    }
-                } catch (eChkAcc) {
-                    say('checkAccount error caught: ' + eChkAcc);
-                }
-            };
-        }
-    } catch (eAcc) {}
-
-    // 9. PromptView Loading Watchdog: prevent stuck loading screen
-    try {
-        if (typeof PromptView !== 'undefined' && PromptView && PromptView.setPageView && !PromptView.setPageView.__nhWatch) {
-            var _origSetPageView = PromptView.setPageView;
-            var _loadingTimer = null;
-            PromptView.setPageView = function (viewName) {
-                try {
-                    if (_loadingTimer) {
-                        clearTimeout(_loadingTimer);
-                        _loadingTimer = null;
-                    }
-                    if (viewName === 'loading') {
-                        _loadingTimer = setTimeout(function () {
-                            try {
-                                say('[PromptView Watchdog] Auto-dismissing stuck loading screen after timeout');
-                                _origSetPageView.call(PromptView, null);
-                            } catch (eDismiss) {}
-                        }, 3500);
-                    }
-                } catch (eWatch) {}
-                return _origSetPageView.apply(this, arguments);
-            };
-            PromptView.setPageView.__nhWatch = true;
-            say('PromptView Loading Watchdog installed.');
-        }
-    } catch (ePvWatch) {}
-
-    // 10. Guard ZhuangBeiScene: Fix Ninja vs Costume tab visibility, close button ('X'), and sync Ninja stats
-    try {
-        if (typeof ZhuangBeiScene !== 'undefined' && ZhuangBeiScene.prototype && !ZhuangBeiScene.prototype.__nhInitGuard) {
-            ZhuangBeiScene.prototype.__nhInitGuard = true;
-
-            // Enforce clean container visibility between tabs
-            ZhuangBeiScene.prototype.applyTabVisibility = function (tab) {
-                try {
-                    var offX = 30000;
-                    var onX = 184;
-                    var y = 0;
-
-                    if (tab === 4) {
-                        // Far right Tab 4: Costume ONLY
-                        if (this.costumeContainer) {
-                            this.costumeContainer.setVisible(true);
-                            this.costumeContainer.setPosition(cc.p(onX, (this.costumeContainer.getPositionY() || y)));
-                        }
-                        if (this.inforContainer) {
-                            this.inforContainer.setVisible(false);
-                            this.inforContainer.setPosition(cc.p(offX, y));
-                        }
-                        if (this.roleProps) this.roleProps.setVisible(false);
-                        if (this.accContainer) {
-                            this.accContainer.setVisible(false);
-                            this.accContainer.setPosition(cc.p(offX, y));
-                        }
-                        if (this.mergeContainer) {
-                            this.mergeContainer.setVisible(false);
-                            this.mergeContainer.setPosition(cc.p(offX, y));
-                        }
-                        if (typeof this.updateCostumeInfo === 'function') {
-                            try { this.updateCostumeInfo(); } catch (eCost) {}
-                        }
-                    } else {
-                        // Any other tab: Hide costumeContainer completely
-                        if (this.costumeContainer) {
-                            this.costumeContainer.setVisible(false);
-                            this.costumeContainer.setPosition(cc.p(offX, y));
-                        }
-                        if (tab === 0) {
-                            // Tab 0: Ninja info & stats
-                            if (this.inforContainer) {
-                                this.inforContainer.setVisible(true);
-                                this.inforContainer.setPosition(cc.p(onX, (this.inforContainer.getPositionY() || y)));
-                            }
-                            if (this.roleContainer) this.roleContainer.setVisible(true);
-                            if (this.roleProps) this.roleProps.setVisible(true);
-                            if (this.roleStopBox) this.roleStopBox.setVisible(true);
-                            if (this.accContainer) {
-                                this.accContainer.setVisible(false);
-                                this.accContainer.setPosition(cc.p(offX, y));
-                            }
-                            if (this.mergeContainer) {
-                                this.mergeContainer.setVisible(false);
-                                this.mergeContainer.setPosition(cc.p(offX, y));
-                            }
-                        } else if (tab === 1) {
-                            // Tab 1: Equipment
-                            if (this.accContainer) {
-                                this.accContainer.setVisible(true);
-                                this.accContainer.setPosition(cc.p(278, (this.accContainer.getPositionY() || y)));
-                            }
-                        } else if (tab === 3) {
-                            // Tab 3: Merge
-                            if (this.mergeContainer) {
-                                this.mergeContainer.setVisible(true);
-                                this.mergeContainer.setPosition(cc.p(onX, (this.mergeContainer.getPositionY() || y)));
-                            }
-                        }
-                    }
-                } catch (eVis) {
-                    say('applyTabVisibility error: ' + eVis);
-                }
-            };
-
-            // Hook showBtn to apply clean tab separation
-            if (typeof ZhuangBeiScene.prototype.showBtn === 'function') {
-                var _origShowBtn = ZhuangBeiScene.prototype.showBtn;
-                ZhuangBeiScene.prototype.showBtn = function (idx) {
-                    var res = _origShowBtn.apply(this, arguments);
-                    try {
-                        var tab = (typeof idx === 'number') ? idx : (typeof this.showIdx === 'number' ? this.showIdx : 0);
-                        this.applyTabVisibility(tab);
-                    } catch (eSB) {}
-                    return res;
-                };
-            }
-
-            // Hook initUI to set default Ninja tab, sync stats, and initialize close button
-            if (typeof ZhuangBeiScene.prototype.initUI === 'function') {
-                var _origZBInitUI = ZhuangBeiScene.prototype.initUI;
-                ZhuangBeiScene.prototype.initUI = function () {
-                    var res = _origZBInitUI.apply(this, arguments);
-                    try {
-                        if (this.closeBtn) {
-                            this.closeBtn._ty = 'close';
-                        }
-                        // Default to Ninja tab (0) and ensure Costume panel is hidden
-                        if (typeof this.showBtn === 'function') {
-                            this.showBtn(0);
-                        } else if (typeof this.applyTabVisibility === 'function') {
-                            this.applyTabVisibility(0);
-                        }
-                        var curK = this.currentKey || (typeof RoleData !== 'undefined' && RoleData.getInstance ? RoleData.getInstance().currentKey : null);
-                        if (curK && typeof this.refreshNija === 'function') {
-                            this.refreshNija(curK, null, false);
-                        }
-                    } catch (eZBFix) {
-                        say('ZhuangBeiScene initUI hook error: ' + eZBFix);
-                    }
-                    return res;
-                };
-            }
-
-            // Hook onTouchesEnded to reliably close ZhuangBeiScene when 'X' button is clicked
-            if (typeof ZhuangBeiScene.prototype.onTouchesEnded === 'function') {
-                var _origOnTouchesEnded = ZhuangBeiScene.prototype.onTouchesEnded;
-                ZhuangBeiScene.prototype.onTouchesEnded = function (touches, event) {
-                    try {
-                        if (touches && touches.length > 0 && this.closeBtn && this.closeBtn.isVisible()) {
-                            var pt = touches[0].getLocation();
-                            var localPt = this.closeBtn.convertToNodeSpace(pt);
-                            var btnSz = this.closeBtn.getContentSize();
-                            var w = btnSz ? btnSz.width : 50;
-                            var h = btnSz ? btnSz.height : 50;
-                            // Generous hit area: +35px padding around close button
-                            var isHitClose = (localPt.x >= -35 && localPt.x <= (w + 35) && localPt.y >= -35 && localPt.y <= (h + 35));
-                            if (!isHitClose && this.lastTouchTarget && (this.lastTouchTarget === this.closeBtn || this.lastTouchTarget._ty === 'close')) {
-                                isHitClose = true;
-                            }
-
-                            if (isHitClose) {
-                                say('ZhuangBeiScene closeBtn clicked, closing scene...');
-                                try {
-                                    if (typeof AudioEngine !== 'undefined' && AudioEngine.getInstance) {
-                                        AudioEngine.getInstance().playerEffectSound('click');
-                                    }
-                                } catch (eAudio) {}
-                                if (typeof ContentView !== 'undefined' && ContentView.setPageView) {
-                                    ContentView.setPageView(null);
-                                }
-                                if (typeof this.onRemoveMe === 'function') {
-                                    this.onRemoveMe();
-                                }
-                                return;
-                            }
-                        }
-                    } catch (eClose) {
-                        say('ZhuangBeiScene close hook error: ' + eClose);
-                    }
-                    return _origOnTouchesEnded.apply(this, arguments);
-                };
-            }
-
-            say('ZhuangBeiScene guards (closeBtn + Ninja/Costume tabs) installed.');
-        }
-    } catch (eZBGuard) {
-        say('ZhuangBeiScene guard error: ' + eZBGuard);
-    }
-
-
-    // 11. NH_AUDIO_GUARD: Pastikan AudioEngine Cocos2d-x unmuted, volume aktif, dan BGM/SFX berbunyi
-    try {
-        var fixAudioEngine = function () {
-            try {
-                if (typeof AudioEngine === 'undefined' || !AudioEngine.getInstance) return;
-                var ae = AudioEngine.getInstance();
-                if (!ae) return;
-
-                // Pastikan native audioEngine volume aktif
-                if (ae.audioEngine) {
-                    if (typeof ae.audioEngine.setMusicVolume === 'function') {
-                        var mv = typeof ae.audioEngine.getMusicVolume === 'function' ? ae.audioEngine.getMusicVolume() : 1.0;
-                        if (mv <= 0) ae.audioEngine.setMusicVolume(0.8);
-                    }
-                    if (typeof ae.audioEngine.setEffectsVolume === 'function') {
-                        var ev = typeof ae.audioEngine.getEffectsVolume === 'function' ? ae.audioEngine.getEffectsVolume() : 1.0;
-                        if (ev <= 0) ae.audioEngine.setEffectsVolume(0.8);
-                    }
-                }
-
-                // Jika storeData tersimpan muted (noBgSound: true), reset ke unmuted
-                if (ae.storeData) {
-                    if (ae.storeData.noBgSound || ae.storeData.noEffectSound) {
-                        say('AudioEngine tersimpan dalam kondisi muted, mereset status audio...');
-                        ae.sendBgSound(false);
-                    }
-                }
-
-                // Jika BGM belum berbunyi di scene aktif, panggil maiSound
-                if (ae.audioEngine && typeof ae.audioEngine.isMusicPlaying === 'function') {
-                    if (!ae.audioEngine.isMusicPlaying() && !ae.getBgSound()) {
-                        var curPage = ae.currentPage || 'homeSound0';
-                        if (typeof ae.maiSound === 'function') {
-                            ae.maiSound(curPage);
-                        } else if (typeof ae.playerBgSound === 'function') {
-                            ae.playerBgSound(curPage);
-                        }
-                    }
-                }
-            } catch (eFix) {
-                say('fixAudioEngine error: ' + eFix);
-            }
-        };
-
-        // Hook AudioEngine.prototype.playerBgSound agar tidak terhalang duplicate cache jika belum playing
-        if (typeof AudioEngine !== 'undefined' && AudioEngine.prototype) {
-            var _origPlayerBg = AudioEngine.prototype.playerBgSound;
-            if (_origPlayerBg && !_origPlayerBg.__nhWrapped) {
-                AudioEngine.prototype.playerBgSound = function (name) {
-                    try {
-                        if (this.audioEngine && typeof this.audioEngine.isMusicPlaying === 'function') {
-                            if (!this.audioEngine.isMusicPlaying()) {
-                                this.bgSound_name = null;
-                            }
-                        }
-                    } catch (e) {}
-                    return _origPlayerBg.apply(this, arguments);
-                };
-                AudioEngine.prototype.playerBgSound.__nhWrapped = true;
-            }
-        }
-
-        // Jalankan fix audio segera dan berkala saat inisialisasi awal
-        fixAudioEngine();
-        if (typeof setInterval === 'function') {
-            var audioAttempts = 0;
-            var audioTimer = setInterval(function () {
-                audioAttempts++;
-                fixAudioEngine();
-                if (audioAttempts > 15) {
-                    clearInterval(audioTimer);
-                }
-            }, 1000);
-        }
-        say('NH_AUDIO_GUARD installed successfully.');
-    } catch (eAudioGuard) {
-        say('NH_AUDIO_GUARD error: ' + eAudioGuard);
-    }
-
-    // === NH_NODE_ADDCHILD_GUARD ===
-    try {
-        if (typeof cc !== 'undefined' && cc.Node && cc.Node.prototype && !cc.Node.prototype.__nhSafeChild) {
-            var _origNodeAddChild = cc.Node.prototype.addChild;
-            cc.Node.prototype.addChild = function (child) {
-                if (!child) {
-                    return;
-                }
-                return _origNodeAddChild.apply(this, arguments);
-            };
-            cc.Node.prototype.addChild.__nhSafeChild = true;
-            say('NH_NODE_ADDCHILD_GUARD installed.');
-        }
-    } catch (eAddChildGuard) {
-        say('NH_NODE_ADDCHILD_GUARD error: ' + eAddChildGuard);
-    }
-
-    // === NH_BUZHEN_GUARD (Combat Formation Lineup & Combat Power Display) ===
-    try {
-        // 1. Guard BuZhenRole
-        if (typeof BuZhenRole !== 'undefined' && BuZhenRole.prototype && !BuZhenRole.prototype.__nhGuarded) {
-            var _origBuZhenRoleBuildUI = BuZhenRole.prototype.buildUI;
-            BuZhenRole.prototype.buildUI = function (idx, b) {
-                try {
-                    this.idx = idx;
-                    // Transparent base stone
-                    try {
-                        var bgTouming = GameTools.getInstance().getSpritePlist("image/ibg/touming.png");
-                        if (bgTouming) {
-                            this.addChild(bgTouming);
-                            bgTouming.setAnchorPoint(cc.p(0.5, 0));
-                            bgTouming.setPositionY(-6);
-                        }
-                    } catch (eBg) {}
-
-                    // Role box container
-                    if (!this.roleBox && typeof RoleStopBox !== 'undefined') {
-                        this.roleBox = new RoleStopBox();
-                        this.addChild(this.roleBox);
-                        if (typeof this.roleBox.buildUI === 'function') {
-                            this.roleBox.buildUI(-1, 0.68);
-                        } else {
-                            this.roleBox.fx = -1;
-                            this.roleBox.scl = 0.68;
-                        }
-                        this.roleBox.setScaleX(-0.68);
-                        this.roleBox.setScaleY(0.68);
-                        this.roleBox.setPositionY(28);
-                    }
-
-                    // Order badge (1haowei, 2haowei, 3haowei)
-                    try {
-                        var badgePath = "image/ichuzhan/" + (idx + 1) + "haowei.png";
-                        var badge = GameTools.getInstance().getSpritePlist(badgePath);
-                        if (badge) {
-                            this.addChild(badge);
-                            badge.setPositionY(22);
-                        } else {
-                            var numLabel = cc.LabelTTF.create(String(idx + 1), "Helvetica", 16);
-                            if (numLabel) {
-                                numLabel.setColor(cc.c3b(255, 215, 0));
-                                numLabel.setPosition(cc.p(0, 22));
-                                this.addChild(numLabel);
-                            }
-                        }
-                    } catch (eBadge) {}
-                } catch (eBuildUI) {
-                    say('BuZhenRole.buildUI error: ' + eBuildUI);
-                }
-            };
-
-            var _origBuZhenRoleUpdata = BuZhenRole.prototype.updata;
-            BuZhenRole.prototype.updata = function (heroKey, roleDataInst) {
-                try {
-                    this.key = heroKey;
-                    var rd = roleDataInst || (typeof RoleData !== 'undefined' && RoleData.getInstance ? RoleData.getInstance() : null);
-                    if (!rd) return;
-
-                    var rid = (heroKey && rd.getRoleID) ? rd.getRoleID(heroKey) : null;
-                    var cid = (heroKey && rd.getCostumeID) ? rd.getCostumeID(heroKey) : null;
-                    var qlv = (heroKey && rd.getQlv) ? rd.getQlv(heroKey) : 0;
-
-                    say('BuZhenRole updata idx=' + this.idx + ' heroKey=' + heroKey + ' rid=' + rid + ' cid=' + cid + ' qlv=' + qlv);
-                    if (this.roleBox) {
-                        if (rid && Number(rid) > 0) {
-                            this.roleBox.setVisible(true);
-                            this.roleBox.fx = -1;
-                            this.roleBox.scl = 0.68;
-                            this.roleBox.setScaleX(-0.68);
-                            this.roleBox.setScaleY(0.68);
-                            this.roleBox.setPositionY(28);
-                            if (typeof this.roleBox.updata === 'function') {
-                                this.roleBox.updata(rid, null, cid, qlv);
-                            }
-                            if (this.roleBox.img) {
-                                this.roleBox.img.setScaleX(-Math.abs(this.roleBox.img.getScaleX() || 0.68));
-                            }
-                            if (this.roleBox.roleArmature) {
-                                this.roleBox.roleArmature.setScaleX(-Math.abs(this.roleBox.roleArmature.getScaleX() || 0.68));
-                            }
-                        } else {
-                            this.roleBox.setVisible(false);
-                            try { this.roleBox.removeAllChildren(true); } catch (eRemAll) {}
-                        }
-                    }
-
-                    // Keep "Choose Ninja" button always visible so user can change/swap ninja
-                    try {
-                        var scene = (typeof MainView !== 'undefined' && MainView.currentPage) ? MainView.currentPage : null;
-                        if (scene && scene["xuanzheBtn" + this.idx]) {
-                            var btn = scene["xuanzheBtn" + this.idx];
-                            if (btn && typeof btn.setVisible === 'function') {
-                                btn.setVisible(true);
-                            }
-                        }
-                    } catch (eBtn) {}
-                } catch (eUp) {
-                    say('BuZhenRole.updata error: ' + eUp);
-                }
-            };
-
-            BuZhenRole.prototype.__nhGuarded = true;
-            say('BuZhenRole guards installed.');
-        }
-
-        // 2. Enforce Unique Ninja in Lineup (mars) and Deploy Board (aids)
-        if (typeof RoleData !== 'undefined' && RoleData.prototype && !RoleData.prototype.__nhUniqueHeroGuarded) {
-            var _origSetMars = RoleData.prototype.set_Mars;
-            RoleData.prototype.set_Mars = function (heroKey, targetIdx) {
-                try {
-                    if (heroKey && Number(heroKey) > 0 && typeof this.getRoleID === 'function') {
-                        var targetRoleId = this.getRoleID(heroKey);
-                        if (targetRoleId) {
-                            // 1. Prevent duplicate role in mars (combat slots)
-                            if (this.mars && this.mars.length) {
-                                for (var i = 0; i < this.mars.length; i++) {
-                                    if (i !== targetIdx && this.mars[i] && this.getRoleID(this.mars[i]) === targetRoleId) {
-                                        say('set_Mars: removing duplicate role ' + targetRoleId + ' from mars slot ' + i);
-                                        this.mars[i] = 0;
-                                    }
-                                }
-                            }
-                            // 2. Prevent duplicate role between mars and aids
-                            if (this.aids && this.aids.length) {
-                                for (var j = 0; j < this.aids.length; j++) {
-                                    if (this.aids[j] && this.getRoleID(this.aids[j]) === targetRoleId) {
-                                        say('set_Mars: removing duplicate role ' + targetRoleId + ' from aids slot ' + j);
-                                        this.aids[j] = 0;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } catch (eSetMars) {
-                    say('set_Mars guard error: ' + eSetMars);
-                }
-                return _origSetMars.apply(this, arguments);
-            };
-
-            var _origSetAids = RoleData.prototype.set_Aids;
-            RoleData.prototype.set_Aids = function (heroKey, targetIdx) {
-                try {
-                    if (heroKey && Number(heroKey) > 0 && typeof this.getRoleID === 'function') {
-                        var targetRoleId = this.getRoleID(heroKey);
-                        if (targetRoleId) {
-                            // 1. Prevent duplicate role in aids (deploy slots)
-                            if (this.aids && this.aids.length) {
-                                for (var j = 0; j < this.aids.length; j++) {
-                                    if (j !== targetIdx && this.aids[j] && this.getRoleID(this.aids[j]) === targetRoleId) {
-                                        say('set_Aids: removing duplicate role ' + targetRoleId + ' from aids slot ' + j);
-                                        this.aids[j] = 0;
-                                    }
-                                }
-                            }
-                            // 2. Prevent duplicate role between aids and mars
-                            if (this.mars && this.mars.length) {
-                                for (var i = 0; i < this.mars.length; i++) {
-                                    if (this.mars[i] && this.getRoleID(this.mars[i]) === targetRoleId) {
-                                        say('set_Aids: removing duplicate role ' + targetRoleId + ' from mars slot ' + i);
-                                        this.mars[i] = 0;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } catch (eSetAids) {
-                    say('set_Aids guard error: ' + eSetAids);
-                }
-                return _origSetAids.apply(this, arguments);
-            };
-
-            RoleData.prototype.__nhUniqueHeroGuarded = true;
-            say('RoleData unique hero guards (set_Mars & set_Aids) installed.');
-        }
-
-        // 3. Guard BuZhenScene (Lineup synchronization and Combat Power rendering)
-        if (typeof BuZhenScene !== 'undefined' && BuZhenScene.prototype && !BuZhenScene.prototype.__nhGuarded) {
-            BuZhenScene.prototype.updatePower = function () {
-                try {
-                    var totalPower = 0;
-                    var rd = typeof RoleData !== 'undefined' && RoleData.getInstance ? RoleData.getInstance() : null;
-                    if (rd) {
-                        if (typeof rd.getAllPower === 'function') {
-                            try { totalPower = Number(rd.getAllPower() || 0); } catch (eAllP) {}
-                        }
-                        // Fallback calculate if 0
-                        if (!totalPower && rd.mars && rd.heros) {
-                            for (var i = 0; i < rd.mars.length; i++) {
-                                var k = rd.mars[i];
-                                if (k && rd.heros[k]) {
-                                    var h = rd.heros[k];
-                                    var p = Number(h.power || 0);
-                                    if (!p) {
-                                        var hp = Number(h.hp || 0);
-                                        var att = Number(h.att || 0);
-                                        var def = Number(h.def || 0);
-                                        var agi = Number(h.agi || 0);
-                                        p = Math.floor(att * 2.5 + def * 2.0 + hp * 0.6 + agi * 1.5);
-                                    }
-                                    totalPower += p;
-                                }
-                            }
-                        }
-                    }
-                    say('BuZhenScene.updatePower calculated: ' + totalPower);
-
-                    // Remove previous power visual
-                    if (this.powerImg) {
-                        try { this.powerImg.removeFromParent(); } catch (eRem) {}
-                        this.powerImg = null;
-                    }
-                    if (this.__nhPowerLabel) {
-                        try { this.__nhPowerLabel.removeFromParent(); } catch (eRemLbl) {}
-                        this.__nhPowerLabel = null;
-                    }
-
-                    var renderedWithNumberBox = false;
-                    try {
-                        if (typeof NumberBox !== 'undefined' && this.powerBg) {
-                            this.powerImg = new NumberBox();
-                            this.powerImg.updata(totalPower, "v", true);
-                            this.powerBg.addChild(this.powerImg);
-                            var bgSize = this.powerBg.getContentSize();
-                            this.powerImg.setPosition(cc.p(bgSize.width / 2 + 35, bgSize.height / 2));
-                            if (this.powerImg.getChildrenCount && this.powerImg.getChildrenCount() > 0) {
-                                renderedWithNumberBox = true;
-                            }
-                        }
-                    } catch (eNb) {
-                        say('NumberBox updatePower error: ' + eNb);
-                    }
-
-                    // High-res styled label fallback if NumberBox has no sprite frames
-                    if (!renderedWithNumberBox && this.powerBg) {
-                        var fmtPower = (typeof totalPower.toLocaleString === 'function') ? totalPower.toLocaleString() : String(totalPower);
-                        var pLbl = cc.LabelTTF.create(fmtPower, "Helvetica", 22);
-                        if (pLbl) {
-                            pLbl.setColor(cc.c3b(255, 220, 60));
-                            var bgSize = this.powerBg.getContentSize();
-                            pLbl.setPosition(cc.p(bgSize.width / 2 + 25, bgSize.height / 2));
-                            this.powerBg.addChild(pLbl);
-                            this.__nhPowerLabel = pLbl;
-                        }
-                    }
-                } catch (ePowerTotal) {
-                    say('BuZhenScene.updatePower error: ' + ePowerTotal);
-                }
-            };
-
-            var _origBuZhenSceneInitUI = BuZhenScene.prototype.initUI;
-            BuZhenScene.prototype.initUI = function (data) {
-                try {
-                    _origBuZhenSceneInitUI.apply(this, arguments);
-                } catch (eInit) {
-                    say('BuZhenScene.initUI internal handled: ' + eInit);
-                    try {
-                        if (typeof this.createMenu === 'function') this.createMenu();
-                        if (typeof this.createSelectRole === 'function') this.createSelectRole();
-                        if (typeof this.onChangeRoleData === 'function') this.onChangeRoleData(null);
-                        this.updatePower();
-                    } catch (eFallback) {}
-                }
-            };
-
-            BuZhenScene.prototype.__nhGuarded = true;
-            say('BuZhenScene guards installed.');
-        }
-    } catch (eBuZhenGuard) {
-        say('NH_BUZHEN_GUARD error: ' + eBuZhenGuard);
-    }
-
-        say('Safety Guards installed successfully.');
-})();
-// ==================================================================================
 "use strict";
+// ── NH: baris daftar combo (dipakai Deploy & Combo Skill) — kalau badge "Owned" tampil, nama digeser ke kanan badge ──
+function __NH_INSTALL_COMBO_ROW() {
+    if (typeof ZuhejiBox === 'undefined' || !ZuhejiBox.prototype || ZuhejiBox.prototype.__nhComboRow)
+        return;
+    var proto = ZuhejiBox.prototype, updata = proto.updata, mode = 'combo';
+    // Baris yang sama dipakai di dua layar; mode diset saat layar dibuka (lebar sel: Deploy 204, Combo Skill 250).
+    [['HouYuanTuanScene', 'deploy'], ['ZuhejiScene', 'combo']].forEach(function (pair) {
+        var klass = typeof window !== 'undefined' ? window[pair[0]] : null;
+        try { klass = klass || eval(pair[0]); } catch (e) { klass = null; }
+        if (!klass || !klass.prototype || typeof klass.prototype.initUI !== 'function') return;
+        var original = klass.prototype.initUI;
+        klass.prototype.initUI = function () { mode = pair[1]; return original.apply(this, arguments); };
+    });
+    proto.updata = function () {
+        var result = updata.apply(this, arguments);
+        try {
+            if (this.altTF && typeof cc !== 'undefined') {
+                var deploy = mode === 'deploy', w = deploy ? 204 : 250, h = 36;
+                this.altTF.setDimensions(cc.size(deploy ? w : 150, h));
+                this.altTF.setPositionX(deploy ? 14 : 16);
+                try { this.altTF.setHorizontalAlignment(cc.TEXT_ALIGNMENT_LEFT); } catch (e2) { }
+                try { this.altTF.setVerticalAlignment(cc.VERTICAL_TEXT_ALIGNMENT_CENTER); } catch (e4) { }
+                this.altTF.setColor(cc.c3b(30, 58, 102));
+                try { this.altTF.setFontSize(deploy ? 17 : 16); } catch (e3) { }
+                if (this.c_hua && !deploy) {                              // centang biru di kanan baris (nh_owned.png); tampil/tidaknya diatur game
+                    this.c_hua.setAnchorPoint(cc.p(0.5, 0.5));
+                    this.c_hua.setScale(0.85);
+                    this.c_hua.setPosition(cc.p(180, h / 2));
+                }
+            }
+        } catch (e) {
+            if (typeof log === 'function') log('NH_COMBO_ROW_FAILED ' + e);
+        }
+        return result;
+    };
+    proto.__nhComboRow = true;
+}
+// ── NH: gambar kartu persegi (image/ibg/nh_*.png) dimuat langsung dari file lewat getSpritePlist ──
+var __NH_NODE_TINT = { done: [111, 224, 106], cur: [255, 178, 74], lock: [107, 108, 168], boss: [255, 106, 106] }, __NH_LAST_RING = null;
+function __NH_INSTALL_CARD_ART() {
+    if (typeof GameTools === 'undefined' || !GameTools.prototype || GameTools.prototype.__nhCardArt || typeof GameTools.prototype.getSpritePlist !== 'function')
+        return;
+    var orig = GameTools.prototype.getSpritePlist;
+    GameTools.prototype.getSpritePlist = function (name) {
+        if (typeof name === 'string' && name.indexOf('image/iadventure/guanka') === 0) {
+            // desain B: cincin diwarnai menurut status stage (hijau = selesai, emas = berikutnya, abu = terkunci, merah = boss)
+            var key = name.replace('image/iadventure/', '').replace('.png', ''), nm = null, tint = null, T = __NH_NODE_TINT, isRing = true;
+            if (key === 'guankaBg01') { nm = 'nh_node_ring.png'; tint = T.done; }
+            else if (key === 'guankaBg03') { nm = 'nh_node_boss.png'; tint = T.boss; }
+            else if (key === 'guankaBg05') { nm = 'nh_node_branch.png'; tint = T.done; }
+            else if (key === 'guankaBg02') { nm = 'nh_node_ring_lock.png'; tint = T.lock; }
+            else if (key === 'guankaBg04') { nm = 'nh_node_boss_lock.png'; tint = T.lock; }
+            else if (key === 'guankaBg06') { nm = 'nh_node_branch_lock.png'; tint = T.lock; }
+            else if (key === 'guankaBg_kai') { nm = 'nh_node_fill_on.png'; isRing = false; }
+            else if (key === 'guankaBg_guan') { nm = 'nh_node_fill_off.png'; isRing = false; }
+            else { nm = 'nh_node_' + key + '.png'; isRing = false; }
+            var sp = null;
+            try { sp = cc.Sprite.create('image/hl/' + nm); } catch (e) { }
+            if (sp) {
+                if (tint) { try { sp.setColor(cc.c3b(tint[0], tint[1], tint[2])); } catch (e) { } }
+                if (isRing && tint) __NH_LAST_RING = sp;
+                // ikon gulungan = stage terbuka tapi belum diselesaikan -> cincin emas
+                if (key === 'guanka_kai' && __NH_LAST_RING) { try { __NH_LAST_RING.setColor(cc.c3b(T.cur[0], T.cur[1], T.cur[2])); } catch (e) { } }
+                return sp;
+            }
+        }
+        if (typeof name === 'string' && name.indexOf('image/ibg/nh_') === 0) {
+            var sprite = null;
+            try { sprite = cc.Sprite.create(name); } catch (e) { }
+            if (sprite) return sprite;
+        }
+        return orig.apply(this, arguments);
+    };
+    GameTools.prototype.__nhCardArt = true;
+}
+// ── NH: tile statistik Deploy ala desain — label bawaan (putih) disembunyikan, nama kecil + angka besar digambar sendiri ──
+function __NH_INSTALL_STAT_TILES() {
+    if (typeof HouYuanTuanScene === 'undefined' || !HouYuanTuanScene.prototype || HouYuanTuanScene.prototype.__nhStatTiles)
+        return;
+    var proto = HouYuanTuanScene.prototype, initUI = proto.initUI, DARK = [[179, 38, 43], [23, 89, 192], [23, 115, 43], [138, 106, 0]];
+    function build(scene) {
+        var ctl = scene.scene && scene.scene.controller, font = typeof pFont0 !== 'undefined' ? pFont0 : 'Helvetica', tiles = [], i;
+        if (!ctl || typeof cc === 'undefined') return;
+        for (i = 0; i < 4; i++) {
+            var src = ctl['TF' + i], tile = ctl['tfBg' + i] || (src && src.getParent && src.getParent()), kids = src ? [src] : null;
+            if (!tile || !kids || !kids[0].getString) continue;
+            var size = tile.getContentSize(), name = cc.LabelTTF.create('', font, 11), val = cc.LabelTTF.create('', font, 15);
+            kids[0].setVisible(false);
+            name.setColor(cc.c3b(77, 106, 148)); name.setAnchorPoint(cc.p(0, 0.5)); name.setPosition(cc.p(16, size.height * 0.68));
+            val.setColor(cc.c3b(DARK[i][0], DARK[i][1], DARK[i][2])); val.setAnchorPoint(cc.p(0, 0.5)); val.setPosition(cc.p(16, size.height * 0.31));
+            tile.addChild(name, 5); tile.addChild(val, 5);
+            tiles.push({ tile: tile, src: kids[0], name: name, val: val, last: null });
+        }
+        function refresh() {
+            for (var k = 0; k < tiles.length; k++) {
+                var t = tiles[k], s = String(t.src.getString() || '');
+                t.src.setVisible(false); t.src.setScale(0);              // game bisa menampilkan ulang label bawaan; paksa tetap tersembunyi
+                var extra = t.tile.getChildren();                        // game juga menambah salinan label (garis tepi hitam) di tile; sembunyikan semua selain milik kita
+                for (var e = 0; e < extra.length; e++)
+                    if (extra[e] !== t.name && extra[e] !== t.val && extra[e].isVisible()) { extra[e].setVisible(false); extra[e].setScale(0); }
+                if (s === t.last) continue;
+                t.last = s;
+                var m = /^(.*?)\s*([+\-]?\d+%?)\s*$/.exec(s);
+                t.name.setString(m ? m[1] : s); t.val.setString(m ? m[2] : '');
+            }
+        }
+        refresh();
+        try { scene.schedule(refresh, 0.1); } catch (e) { }
+    }
+    proto.initUI = function () {
+        var result = initUI.apply(this, arguments);
+        try { build(this); } catch (e) { if (typeof log === 'function') log('NH_STAT_TILES_FAILED ' + e); }
+        return result;
+    };
+    proto.__nhStatTiles = true;
+}
+// ── NH: layar Combo Skill — nama ninja di bawah kartu dan garis penghubung antar ninja (ala desain) ──
+// ── NH: daftar combo (Deploy & Combo Skills) diambil dari server — tambah/edit/hapus combo lewat Web Admin tanpa build ulang APK ──
+// Klien membaca combo dari JsonData.RoleGroup (bawaan APK: tables/RoleGroup.js). Di sini isinya diganti dengan hasil
+// GET /game/rolegroup. Pengambilan berjalan di latar belakang: saat game dibuka dan tiap layar Combo/Deploy dibuka
+// (layar memakai data terbaru yang sudah ada; yang baru dari server dipakai pada pembukaan berikutnya).
+// Jika server tidak terjangkau atau datanya tidak valid, data bawaan APK tetap dipakai.
+function __NH_INSTALL_COMBO_SYNC() {
+    if (__NH_INSTALL_COMBO_SYNC.done)
+        return;
+    __NH_INSTALL_COMBO_SYNC.done = true;
+    var base = '';
+    try { base = String(__NH_BACKEND_CONFIG.http || '').replace(/\/$/, ''); } catch (e) { }
+    if (!base || typeof XMLHttpRequest === 'undefined')
+        return;
+    var latest = null, lastTry = 0, busy = false;
+    function store() {
+        try { if (typeof JsonData !== 'undefined' && JsonData) return JsonData; } catch (e) { }
+        try { if (typeof __NH_GAME_DATA !== 'undefined' && __NH_GAME_DATA) return __NH_GAME_DATA; } catch (e2) { }
+        return null;
+    }
+    function valid(rows) {
+        if (Object.prototype.toString.call(rows) !== '[object Array]' || !rows.length)
+            return false;
+        for (var i = 0; i < rows.length; i++) {
+            var r = rows[i];
+            if (!r || !(Number(r.id) > 0) || typeof r.name !== 'string' || typeof r.roles !== 'string' || !r.roles.length)
+                return false;
+        }
+        return true;
+    }
+    var dirty = false;
+    // Game membangun daftar combo SEKALI saat Config dibuat (Config.roleGroupList, lewat processRoleGroup) dan layar
+    // combo membaca daftar itu. Jadi mengganti JsonData.RoleGroup saja tidak cukup: daftar di Config dibangun ulang.
+    // processRoleGroup mengubah isi baris (roles -> array), maka tiap kali dipakai data disalin baru.
+    function apply() {
+        var d = store();
+        if (!d || !latest) return;
+        d.RoleGroup = JSON.parse(JSON.stringify(latest));
+        if (!dirty) return;
+        try {
+            var cfg = Config.getInstance(), before = cfg.roleGroupList;
+            cfg.roleGroupList = [];
+            try { cfg.processRoleGroup(); dirty = false; if (typeof log === 'function') log('NH_COMBO_SYNC rebuilt n=' + cfg.roleGroupList.length); }
+            catch (e1) { cfg.roleGroupList = before; throw e1; }
+        }
+        catch (e) { if (typeof log === 'function') log('NH_COMBO_SYNC_REBUILD_FAILED ' + e); }
+    }
+    function refresh() {
+        var now = Date.now();
+        if (busy || now - lastTry < 3000)
+            return;
+        busy = true; lastTry = now;
+        try {
+            var xhr = new XMLHttpRequest();
+            xhr.open('GET', base + '/game/rolegroup?t=' + now, true);
+            xhr.onreadystatechange = function () {
+                if (xhr.readyState !== 4)
+                    return;
+                busy = false;
+                try {
+                    var r = xhr.status === 200 ? JSON.parse(xhr.responseText) : null;
+                    if (r && r.code === 0 && valid(r.rows)) {
+                        latest = r.rows; dirty = true;
+                        apply();
+                        if (typeof log === 'function') log('NH_COMBO_SYNC ok n=' + r.rows.length + ' rev=' + r.rev);
+                    }
+                    else if (typeof log === 'function') log('NH_COMBO_SYNC skip status=' + xhr.status);
+                }
+                catch (e) { if (typeof log === 'function') log('NH_COMBO_SYNC_FAILED ' + e); }
+            };
+            xhr.send(null);
+        }
+        catch (e) { busy = false; }
+    }
+    [['HouYuanTuanScene'], ['ZuhejiScene']].forEach(function (pair) {
+        var klass = typeof window !== 'undefined' ? window[pair[0]] : null;
+        try { klass = klass || eval(pair[0]); } catch (e) { klass = null; }
+        if (!klass || !klass.prototype || typeof klass.prototype.initUI !== 'function' || klass.prototype.__nhComboSync)
+            return;
+        var original = klass.prototype.initUI;
+        klass.prototype.initUI = function () {
+            try { apply(); refresh(); } catch (e) { }
+            return original.apply(this, arguments);
+        };
+        klass.prototype.__nhComboSync = true;
+    });
+    refresh();
+}
+function __NH_INSTALL_COMBO_MEMBERS() {
+    if (typeof ZuhejiScene === 'undefined' || !ZuhejiScene.prototype || ZuhejiScene.prototype.__nhComboMembers)
+        return;
+    var proto = ZuhejiScene.prototype, create = proto.createRoleBox;
+    proto.createRoleBox = function (ids) {
+        var result = create.apply(this, arguments);
+        try {
+            var box = this.roleBoxContainer;
+            var kids = box && box.getChildren ? box.getChildren().slice(0) : [], roles = null;
+            try { roles = Config.getInstance().roleObject; } catch (e0) { }
+            var font = typeof pFont0 !== 'undefined' ? pFont0 : 'Helvetica', cols = Number(this.wnum) || 4;
+            for (var i = 0; i < kids.length; i++) {
+                var k = kids[i], S = 0.8, cs = k.getContentSize();                // kartu diperkecil 80% supaya 5 kolom muat di panel (posisi kartu = titik tengah)
+                k.setScale(S); k.setPosition(cc.p(k.getPositionX() * S, k.getPositionY() * S));
+                var size = cc.size(cs.width * S, cs.height * S), x = k.getPositionX(), y = k.getPositionY();
+                var rec = roles && ids && roles[ids[i]], name = rec && rec.alt ? String(rec.alt) : '';
+                if (name) {
+                    var tx = cc.LabelTTF.create(name, font, 13, cc.size(90, 0), cc.TEXT_ALIGNMENT_CENTER);
+                    tx.setColor(cc.c3b(16, 48, 92));
+                    tx.setAnchorPoint(cc.p(0.5, 1));
+                    tx.setPosition(cc.p(x, y - size.height / 2 - 4));       // posisi kartu = titik tengah
+                    box.addChild(tx, 5);
+                }
+                if (i < kids.length - 1 && (i + 1) % cols !== 0) {
+                    var bar = cc.LayerColor.create(cc.c4b(183, 211, 245, 255), 14, 5);
+                    bar.ignoreAnchorPointForPosition(true);
+                    bar.setPosition(cc.p(x + size.width / 2 - 1, y - 2));
+                    box.addChild(bar, 0);
+                }
+            }
+        } catch (e) {
+            if (typeof log === 'function') log('NH_COMBO_MEMBERS_FAILED ' + e);
+        }
+        return result;
+    };
+    proto.__nhComboMembers = true;
+}
 function __NH_INSTALL_COMBAT_FIXES() {
     var trialSendingScene = null, trialPending = null;
     var tutorialResult = null;
@@ -2993,7 +1337,7 @@ function __NH_INSTALL_INVENTORY_BATCH_FIXES() {
             if (!item || Number(selected.c) !== 2 || Number(item.id) !== Number(selected.id) ||
                 !isFinite(count) || count < 1 || count > 999 || Math.floor(count) !== count)
                 return;
-            queue = { id: Number(item.id), c: 2, idx: Number(selected.idx), remaining: count };
+            queue = { id: Number(item.id), c: 2, idx: Number(selected.idx), remaining: (Number(item.id) >= 5089 && Number(item.id) <= 5097) ? 1 : count };   // Ninja Box: hanya 1x per Use (tanpa buka otomatis)
         }
         try {
             return press.apply(this, arguments);
@@ -5203,7 +3547,29 @@ function __NH_INSTALL_RAFFLE_PERFORMANCE() {
     // perangkat — tidak boleh dipakai untuk ban). Maka dibuat ID acak sendiri yang disimpan permanen
     // di localStorage dan ditempel ke request login/register/createRole sebagai ?deviceId=.
     var NH_DEVICE_KEY = 'nh_device_id_v1';
+    // ID ASLI: Java (com.nh.data.NhDid, dipanggil dari MyGame.onCreate) menulis Android ID ke <filesDir>/nh_did.txt tiap game dibuka.
+    // Engine ini tidak punya jsb.reflection, jadi JS membaca file itu lewat cc.FileUtils. Tidak ada file / kosong -> pakai ID acak di bawah.
+    var nhNativeLogged = false;
+    function nhNativeId() {
+        try {
+            var fu = cc.FileUtils.getInstance(), root = String(fu.getWritablePath());
+            if (root.charAt(root.length - 1) !== '/') root += '/';
+            var path = root + 'nh_did.txt';
+            if (fu.isFileExist(path)) {
+                var r = String(fu.getStringFromFile(path) || '').replace(/[^0-9a-fA-F]/g, '').toLowerCase();
+                if (/^[0-9a-f]{16}$/.test(r) && r !== '9774d56d682e549c' && r !== '0000000000000000')
+                    return 'a' + r;                            // awalan "a" = Android ID asli
+                if (!nhNativeLogged) { nhNativeLogged = true; nhLog('Android ID: isi nh_did.txt tidak valid "' + r + '" -> pakai ID acak'); }
+            }
+            else if (!nhNativeLogged) { nhNativeLogged = true; nhLog('Android ID: ' + path + ' belum ada (APK belum memuat NhDid) -> pakai ID acak'); }
+        }
+        catch (e) { if (!nhNativeLogged) { nhNativeLogged = true; nhLog('Android ID: gagal baca file (' + e + ') -> pakai ID acak'); } }
+        return '';
+    }
     function nhDeviceId() {
+        var real = nhNativeId();
+        if (real)
+            return real;
         try {
             var st = sys.localStorage, id = st && st.getItem(NH_DEVICE_KEY);
             if (id && /^[0-9a-f]{32}$/.test(String(id)))
@@ -5447,26 +3813,22 @@ function __NH_INSTALL_RAFFLE_PERFORMANCE() {
         accountUtil.getRealServerIp = function () { return config.gameHost; };
         accountUtil.getLastServerIp = function () { return config.gameHost; };
     }
-    if (typeof httpUtil !== 'undefined') {
-        httpUtil.checkClientVersion = function () {
-            if (typeof log === 'function') log('NH_CONN Bypassing checkClientVersion -> direct startInitUI');
-            try {
-                var ls = httpUtil.getLoginScene ? httpUtil.getLoginScene() : null;
-                if (ls && typeof ls.startInitUI === 'function') {
-                    ls.startInitUI(typeof _startInitUI !== 'undefined' ? _startInitUI : null);
-                }
-            } catch (eBypass) {
-                if (typeof log === 'function') log('NH_CONN checkClientVersion bypass error: ' + eBypass);
-            }
-        };
-    }
-    if (typeof LoginScene !== 'undefined' && LoginScene.prototype) {
-        LoginScene.prototype.toUpdateClient = function () {
-            if (typeof log === 'function') log('NH_CONN toUpdateClient suppressed');
-        };
-    }
     if (typeof serverUtil !== 'undefined') {
         serverUtil.getVersion = function () { return config.version; };
+        if (serverUtil.getServerStatus && !serverUtil.__nhStatusSkin) {
+            var origStatus = serverUtil.getServerStatus;
+            serverUtil.getServerStatus = function () {
+                var r = origStatus.apply(serverUtil, arguments);
+                try {
+                    var map = { New: 'BARU', Hot: 'RAMAI', Full: 'PENUH', Maintenance: 'PERAWATAN' };
+                    var isNew = r.status === 'New';
+                    if (map[r.status]) r.status = map[r.status];
+                    r.color = isNew ? cc.color(255, 207, 74) : cc.color(255, 255, 255);
+                } catch (e) {}
+                return r;
+            };
+            serverUtil.__nhStatusSkin = true;
+        }
         // ServerUtil loads its own persisted list before the HTTP response arrives.
         // Old installs retain "Local 1" and its append-only save can duplicate id 1.
         var originalServerList = serverUtil.getServerList;
@@ -5484,8 +3846,8 @@ function __NH_INSTALL_RAFFLE_PERFORMANCE() {
                     continue;
                 }
                 beta = row;
-                if (row[1] !== 'Server 1') {
-                    row[1] = 'Server 1';
+                if (row[1] !== 'Server Beta') {
+                    row[1] = 'Server Beta';
                     changed = true;
                 }
             }
@@ -5921,8 +4283,22 @@ function __NH_INSTALL_RAFFLE_PERFORMANCE() {
         var makeGradeBar = ShiYanShiScene.prototype.createProgressBar;
         ShiYanShiScene.prototype.createProgressBar = function (quality, hid) {
             var result = makeGradeBar.apply(this, arguments);
-            if (gradeLimitReached(RoleData.getInstance(), hid) && this.loadingBarTF)
+            var maxed = gradeLimitReached(RoleData.getInstance(), hid);
+            if (maxed && this.loadingBarTF)
                 this.loadingBarTF.setString('Maximum grade');
+            // Lab bertema biru muda: teks bar & petunjuk grade harus gelap (bawaan putih -> tak terbaca di kartu terang)
+            try {
+                var navy = cc.c3b(16, 58, 99);
+                if (this.loadingBarTF) this.loadingBarTF.setColor(cc.c3b(255, 255, 255));
+                if (this.upTxtContainer) this.upTxtContainer.setVisible(!maxed);   // grade maks: jangan tampil dua kali "Maximum grade"
+                for (var ui = 0; ui < 3; ui++) {
+                    var ut = this['upTxtTF' + ui];
+                    if (!ut) continue;
+                    var uc = ut.getColor ? ut.getColor() : null;
+                    var isRed = uc && uc.r > 180 && uc.g < 110 && uc.b < 110;   // potongan "Grade SS" berwarna merah: biarkan
+                    if (!isRed) ut.setColor(navy);
+                }
+            } catch (e) { }
             return result;
         };
         ShiYanShiScene.prototype.__nhGradeProgress = true;
@@ -6703,6 +5079,7 @@ function __NH_INSTALL_RAFFLE_PERFORMANCE() {
             }
             if (message && message.laboratoryRules) {
                 laboratoryRules = message.laboratoryRules;
+                try { GameConnection.__nhLabRules = message.laboratoryRules; } catch (eLR) { }
                 Config.getInstance().textObject[3113] = 'Absorb reserve ninjas to gain EXP and grade points. Qualities 1-6 can advance one color and then four stars. SSS and UR can gain four stars. At maximum grade only EXP is gained.';
                 Config.getInstance().textObject[3115] = 'Soul Fusion consumes an identical ninja. Fusion limits by base quality: 20 for qualities 1-3, 25 for qualities 4-5, and 30 for qualities 6-8.';
             }
@@ -6899,6 +5276,7 @@ function __NH_INSTALL_RAFFLE_PERFORMANCE() {
     }
     if (typeof log === 'function')
         log('NH_LOCAL_BACKEND_ADAPTER_READY');
+        log('NH_ADAPTER_BUILD srframe-v8-weekly5-qmail9');
 }());
 
 "use strict";
@@ -6919,7 +5297,7 @@ function __NH_INSTALL_DEPLOY_PAGES() {
     // tombol berada di dalam kotak kosong di bawah daftar combo skill (kiri bawah). Posisi tombol dihitung relatif
     // terhadap closeBtn & helpBtn (jarak keduanya = skala), jadi tidak bergantung ukuran layar.
     // Ubah angka di sini kalau posisi/ukuran tombol mau digeser.
-    var REF = { closeX: 1591, closeY: 54, closeHelpDx: 129, y: 934, xs: [358, 498], w: 123, h: 44 };
+    var REF = { closeX: 1591, closeY: 54, closeHelpDx: 129, y: 934, xs: [1300, 1440], w: 123, h: 44 };
     var activePage = 0, pending = null, current = null, pages = null;   // pages = salinan kedua halaman dari server (untuk pindah instan)
 
     function pendingActive() {
@@ -7133,14 +5511,1142 @@ function __NH_INSTALL_DEPLOY_PAGES() {
     proto.__nhDeployPages = true;
 }
 
+"use strict";
+// ── NH: Tidy Pipes (tombol "Tidy Pipes" di papan Deploy) ─────────────────────────────────────
+// Menyusun ulang ninja yang SUDAH ada di papan (slot 6-8 = tim tempur tidak disentuh, ninja tidak
+// ditambah/dikurangi) supaya total bonus sambungan warna (pipa) maksimal. Aturan sama dengan check_Property:
+// sisi kanan A == sisi kiri B (satu baris, 5 kolom) dan sisi bawah A == sisi atas B (baris di bawahnya);
+// bonus per sambungan = Const.AID_INC[warna-1] (default 10|10|50|10). Hasil dipakai lewat jalur yang sama
+// dengan memilih ninja manual (RoleData.aids + updata + check_Show + isUpdate), jadi disimpan server saat papan ditutup.
+function __NH_INSTALL_TIDY_PIPES() {
+    if (typeof HouYuanTuanScene === 'undefined' || !HouYuanTuanScene.prototype || HouYuanTuanScene.prototype.__nhTidyPipes)
+        return;
+    var proto = HouYuanTuanScene.prototype;
+    // Posisi tombol: koordinat acuan screenshot Deploy 1771x992 (sama seperti tombol Page 1/2), relatif ke closeBtn & helpBtn.
+    var REF = { closeX: 1591, closeY: 54, closeHelpDx: 129, x: 1055, y: 934, legendX: 412, w: 200, h: 44 };
+    var SLOTS = 15, COLS = 5, ROWS = 3, BATTLE_FROM = 6, BATTLE_TO = 9, DEFAULT_W = [10, 10, 50, 10];
+
+    function toast(t) { try { PromptBox.getInstance().updataTxt(t); } catch (e) { } }
+    function edge(v) { v = Number(v); return v >= 1 && v <= 4 ? v : 0; }
+    function colorsOf(box) { return box ? [edge(box.top), edge(box.right), edge(box.bottom), edge(box.left)] : null; }
+    function weights() {
+        var out = DEFAULT_W.slice(0);
+        try {
+            var raw = Const.getInstance().AID_INC;
+            if (typeof raw === 'string') raw = raw.split('|');
+            for (var i = 0; i < 4; i++) {
+                var v = parseInt(raw[i], 10);
+                if (isFinite(v) && v >= 0) out[i] = v;
+            }
+        } catch (e) { }
+        return out;
+    }
+    // board[i] = [atas, kanan, bawah, kiri] (0 = kosong) atau null. Mengembalikan { bonus, links }.
+    function evaluate(board, W) {
+        var bonus = 0, links = 0, r, c, i, a, b;
+        for (r = 0; r < ROWS; r++) {
+            for (c = 0; c < COLS; c++) {
+                i = r * COLS + c; a = board[i];
+                if (!a) continue;
+                if (c < COLS - 1 && (b = board[i + 1]) && a[1] && a[1] === b[3]) { bonus += W[a[1] - 1]; links++; }
+                if (r < ROWS - 1 && (b = board[i + COLS]) && a[2] && a[2] === b[0]) { bonus += W[a[2] - 1]; links++; }
+            }
+        }
+        return { bonus: bonus, links: links, value: bonus + links * 0.001 };
+    }
+    function lcg(seed) {
+        var s = (seed >>> 0) || 1;
+        return function () { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+    }
+    // base = papan saat ini (warna), free = indeks slot yang boleh ditukar. Mengembalikan urutan baru: result[p] = indeks item di slot free[p].
+    function optimize(base, free, W, seed) {
+        var n = free.length, items = [], p, k;
+        for (p = 0; p < n; p++) items.push(base[free[p]]);
+        function value(order) {
+            var b = base.slice(0);
+            for (var q = 0; q < n; q++) b[free[q]] = items[order[q]];
+            return evaluate(b, W).value;
+        }
+        var start = []; for (p = 0; p < n; p++) start.push(p);
+        var best = start.slice(0), bestV = value(best);
+        if (n < 2) return best;
+        var rnd = lcg(seed), maxW = Math.max.apply(null, W) || 10;
+        for (var restart = 0; restart < 8; restart++) {
+            var cur = restart === 0 ? start.slice(0) : start.slice(0).sort(function () { return rnd() - 0.5; });
+            var curV = value(cur), steps = 6000;
+            for (k = 0; k < steps; k++) {
+                var t = maxW * (1 - k / steps) + 0.01;
+                var i = Math.floor(rnd() * n), j = Math.floor(rnd() * n);
+                if (i === j) continue;
+                var tmp = cur[i]; cur[i] = cur[j]; cur[j] = tmp;
+                var v = value(cur);
+                if (v >= curV || rnd() < Math.exp((v - curV) / t)) {
+                    curV = v;
+                    if (v > bestV) { bestV = v; best = cur.slice(0); }
+                } else { tmp = cur[i]; cur[i] = cur[j]; cur[j] = tmp; }
+            }
+        }
+        return best;
+    }
+    function usable(scene) {
+        return !!scene && !scene.__nhSupportDisposed && scene.__nhSupportReady && scene.boxList && scene.boxList.length >= SLOTS;
+    }
+    function tidy(scene) {
+        if (!usable(scene)) { toast('Board is still loading.'); return; }
+        var roles = RoleData.getInstance(), aids = roles.aids, boxes = scene.boxList, W = weights();
+        var base = [], free = [], ids = [], i;
+        for (i = 0; i < SLOTS; i++) {
+            var id = aids[i], has = id != null && id !== '' && id !== false;
+            base.push(has ? colorsOf(boxes[i]) : null);
+            if (has && base[i] && !(i >= BATTLE_FROM && i < BATTLE_TO)) { free.push(i); ids.push(id); }
+        }
+        if (free.length < 2) { toast('Put at least 2 ninjas on the board first.'); return; }
+        var before = evaluate(base, W), seed = 7;
+        for (i = 0; i < free.length; i++) seed = (seed * 31 + Number(String(ids[i]).replace(/\D/g, '').slice(-6) || 0)) >>> 0;
+        var order = optimize(base, free, W, seed), next = base.slice(0), assign = [];
+        for (i = 0; i < free.length; i++) { next[free[i]] = base[free[order[i]]]; assign.push(ids[order[i]]); }
+        var after = evaluate(next, W);
+        if (after.value <= before.value + 1e-9) { toast('Pipes are already as good as they can be (' + before.links + ' links).'); return; }
+        var backup = aids.slice(0);
+        try {
+            for (i = 0; i < free.length; i++) aids[free[i]] = assign[i];
+            for (i = 0; i < free.length; i++) boxes[free[i]].updata(aids[free[i]], free[i]);
+            if (scene.pageView && typeof scene.pageView.refreshShow === 'function') scene.pageView.refreshShow();
+            scene.check_Show();
+            scene.isUpdate = true;                              // disimpan saat papan ditutup, sama seperti pemasangan manual
+            toast('Pipes tidied: ' + before.links + ' → ' + after.links + ' links, bonus ' + before.bonus + ' → ' + after.bonus + '.');
+            try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) { }
+        } catch (e) {
+            roles.aids = backup;
+            try {
+                for (i = 0; i < SLOTS; i++) boxes[i].updata(roles.aids[i], i);
+                scene.check_Show();
+            } catch (e2) { }
+            if (typeof log === 'function') log('NH_TIDY_PIPES_FAILED ' + e);
+            toast('Tidy Pipes failed.');
+        }
+    }
+    function build(scene) {
+        scene.__nhTidyBtn = null;
+        var ctl = scene.scene && scene.scene.controller, close = ctl && ctl.closeBtn, help = ctl && ctl.helpBtn;
+        if (!close || !help || !close.getParent() || !help.getParent() || typeof cc === 'undefined')
+            return;
+        var wc = close.getParent().convertToWorldSpace(close.getPosition()), wh = help.getParent().convertToWorldSpace(help.getPosition());
+        var unit = Math.abs(wc.x - wh.x) / REF.closeHelpDx;
+        if (!(unit > 0) || !isFinite(unit))
+            return;
+        var world = cc.p(wc.x + (REF.x - REF.closeX) * unit, wc.y - (REF.y - REF.closeY) * unit);
+        var p0 = scene.convertToNodeSpace(world), p1 = scene.convertToNodeSpace(cc.p(world.x + unit, world.y));
+        var local = Math.abs(p1.x - p0.x) || 1, node = cc.Sprite.create('image/ibg/nh_tidy.png'), size, label;
+        if (node) {
+            size = node.getContentSize();
+            node.setScaleX(REF.w * local / size.width);
+            node.setScaleY(REF.h * local / size.height);
+        } else {
+            node = cc.LayerColor.create(cc.c4b(31, 111, 216, 255), REF.w * local, REF.h * local);   // cadangan kalau gambar tidak ada
+            node.ignoreAnchorPointForPosition(false);
+            size = node.getContentSize();
+            label = cc.LabelTTF.create('Tidy Pipes', 'Helvetica', 22);
+            label.setPosition(cc.p(size.width / 2, size.height / 2));
+            node.addChild(label, 1);
+        }
+        node.setAnchorPoint(cc.p(0.5, 0.5));
+        node.setPosition(p0);
+        scene.addChild(node, 50);
+        // Legenda warna sisi di bawah papan (ala desain): "Edge colors: ■ Red ■ Yellow ■ Blue ■ Green"
+        try {
+            var toLocal = function (px, py) { return scene.convertToNodeSpace(cc.p(wc.x + (px - REF.closeX) * unit, wc.y - (py - REF.closeY) * unit)); };
+            var font = typeof pFont0 !== 'undefined' ? pFont0 : 'Helvetica', cursor = REF.legendX, fs = 21 * local;
+            var items = [['Edge colors:', null], ['Red', [224, 40, 62]], ['Yellow', [240, 200, 30]], ['Blue', [28, 140, 235]], ['Green', [40, 170, 52]]];
+            for (var li = 0; li < items.length; li++) {
+                if (items[li][1]) {
+                    var sq = cc.LayerColor.create(cc.c4b(items[li][1][0], items[li][1][1], items[li][1][2], 255), 20 * local, 20 * local), sp = toLocal(cursor, REF.y + 10);
+                    sq.ignoreAnchorPointForPosition(true);
+                    sq.setPosition(sp);
+                    scene.addChild(sq, 50);
+                    cursor += 30;
+                }
+                var tx = cc.LabelTTF.create(items[li][0], font, fs);
+                tx.setColor(cc.c3b(77, 106, 148));
+                tx.setAnchorPoint(cc.p(0, 0.5));
+                tx.setPosition(toLocal(cursor, REF.y));
+                scene.addChild(tx, 50);
+                cursor += (tx.getContentSize().width / local) + (li === 0 ? 14 : 22);
+            }
+        } catch (e) {
+            if (typeof log === 'function') log('NH_LEGEND_FAILED ' + e);
+        }
+        scene.__nhTidyBtn = { node: node, size: size };
+    }
+    function hit(scene, touch) {
+        var b = scene.__nhTidyBtn;
+        if (!b || !touch || !touch.getLocation) return false;
+        var local = b.node.convertToNodeSpace(touch.getLocation());
+        return local.x >= 0 && local.y >= 0 && local.x <= b.size.width && local.y <= b.size.height;
+    }
+
+    var initUI = proto.initUI, removeMe = proto.onRemoveMe, touchEnded = proto.onTouchesEnded;
+    proto.initUI = function () {
+        var result = initUI.apply(this, arguments);
+        try { build(this); }
+        catch (e) {
+            this.__nhTidyBtn = null;
+            if (typeof log === 'function') log('NH_TIDY_PIPES_BUILD_FAILED ' + e);
+        }
+        return result;
+    };
+    proto.onTouchesEnded = function (touches) {
+        if (this.__nhTidyBtn && !this.__nhSupportDisposed && hit(this, touches && touches[0])) {
+            tidy(this);
+            return;
+        }
+        return touchEnded.apply(this, arguments);
+    };
+    proto.onRemoveMe = function () {
+        this.__nhTidyBtn = null;
+        return removeMe.apply(this, arguments);
+    };
+    __NH_TIDY_API = { evaluate: evaluate, optimize: optimize, weights: weights };
+    proto.__nhTidyPipes = true;
+}
+var __NH_TIDY_API = null;
+
+// ── Multi-bahasa (English / Indonesia / Japanese): terjemahan tabel Text + pilihan di Settings ──
+var __NH_LANG_DATA = {"id":{"-1":"Kesalahan tidak diketahui","1":"Siapa yang akan kutangkap hari ini???","2":"Apa aku akan tertangkap di antara ratusan ninja...","3":"Lapor! Hokage Keempat ada di belakangku!","4":"Peluangnya cuma 1%, tidak mungkin aku!","5":"Sembunyi~ sembunyi~ sembunyi lagi ^O^","6":"Siapa yang tertangkap harus mentraktir makan malam!","7":"Choji tertangkap karena badannya terlalu bulat :)","8":"Tolong! Jangan tangkap aku!","9":"Si penangkap ninja itu menakutkan…","10":"Tangkap saja Madara... kami akan menyelinap pergi.","11":"Sepi sekali... hei, lihat ke sini!","12":"Tidak adil! Ninja Kelas-A bisa memakai skill kabur!","13":"Naik ke punggung Lee saat si penangkap turun ^O^","14":"Gawat… si penangkap masih punya kesempatan…","15":"Entah Bunshin bisa tertangkap atau tidak?","16":"Sst... pelankan suaramu, nanti kita ketahuan!","17":"Siapa yang bicara? Berisik sekali!","18":"Makin banyak ninja Kelas-S yang tertangkap...","19":"Kamu tidak bisa kabur, walau sembunyi di belakangku...","20":"Bosan sekali... ayo tangkap aku!","21":"Aku mau keluar~ udara di sini pengap sekali!","100":"Inventaris penuh, bersihkan inventaris untuk menerima hadiah","101":"Inventaris penuh, bersihkan inventaris untuk menerima hadiah","102":"Inventaris penuh, bersihkan inventaris untuk menerima hadiah","103":"Inventaris penuh, bersihkan inventaris untuk menerima hadiah","104":"Inventaris penuh, bersihkan inventaris untuk menerima hadiah","994":"Perlengkapan tidak cukup","995":"Item tidak cukup","996":"Material tidak cukup","997":"Perlengkapan penuh, bersihkan gudang","998":"Item penuh, bersihkan gudang","999":"Material penuh, bersihkan gudang","1000":"Tas penuh, bersihkan inventaris terlebih dahulu","1001":"Server sedang dalam perawatan","1002":"Server penuh, silakan masuk nanti","1004":"Teman ditambahkan","1005":"Pemain tujuan tidak ada","1006":"Teman dihapus","1007":"Mendapat {0}{1}","1008":"Mendapat {0} Emas","1009":"Mendapat {0} Perak","1010":"Mendapat {0} EXP ","1011":"Biaya {0} {1}","1012":"Biaya {0} Emas","1013":"Biaya {0} Perak","1014":"Panjang nama tidak sesuai","1015":"Nama mengandung karakter terlarang","1016":"Nama sudah dipakai","1017":"Tas penuh, tidak bisa dilepas","1018":"Jumlah maksimum misi selesai telah tercapai","1019":"Level tidak cukup","1020":"Emas tidak cukup","1021":"Chakra tidak cukup","1022":"Undian gratis habis","1023":"Gali harta gratis habis","1024":"Kesempatan tantangan habis","1025":"Level maksimum tercapai, silakan tingkatkan bangunan","1026":"Gali harta gratis habis","1027":"Jumlah maksimum ninja telah tercapai","1028":"Slot ninja penuh, ninja akan dikirim ke kotak surat","1029":"Level kombinasi ninja tidak boleh melebihi level {0}","1030":"Surat berhasil dikirim","1031":"Perlengkapan berhasil dibongkar","1032":"Perlengkapan berhasil digabung","1033":"Stamina kamu tidak cukup","1034":"Jumlah maksimum teman telah tercapai","1035":"Daftar blokir penuh","1036":"Teman ini sudah ada","1037":"Surat berhasil dihapus","1038":"Level peningkatan tidak boleh melebihi level desa","1039":"Kosongkan slot perlengkapan untuk menyimpan perlengkapan {0}","1040":"Tas penuh, hadiah akan dikirim ke kotak surat","1041":"{0} sedang di pemandian air panas. . . , jangan diganggu","1042":"Item lampiran di surat belum diambil. Yakin ingin menghapusnya?","1043":"Jaringan tidak stabil, coba sambungkan lagi","1044":"Tidak bisa terhubung ke jaringan, periksa pengaturan internet","1045":"{0} selesai","1046":"Server sedang dalam perawatan. Silakan masuk setelah perawatan selesai untuk mengambil hadiah.","1047":"Yakin ingin keluar dari akun?","1048":"Versi baru tersedia. Perbarui game lalu masuk untuk mengambil hadiah.","1049":"Selamat datang, Kepala Desa!","1050":"Kepala Desa, kami sudah lama menunggu Anda memimpin desa\\^o^/ Setelah Hokage terakhir wafat, tak ada yang sanggup menjadi kepala desa. Ujian Chunin yang baru hampir tiba. Semua Jonin akan membantu Anda memulihkan wibawa desa. Anda akan menjadi Hokage terhebat sepanjang sejarah!","1051":"Hadiah Event","1052":"Hadiah event sudah dikirim ke kotak surat. Ayo cek~","1053":"Hadiah Kekuatan Bijuu","1054":"Kepala Desa, Anda berhasil menahan serangan bijuu, memberi {0} damage dan berada di peringkat {1}. Kelima negara menganugerahkan hadiah pertempuran ini. Anda mendapat {2} \"Chakra {3} Ekor\". Semoga Anda bisa menjaga perdamaian dunia ninja selamanya!\n  \nBerikut laporan hadiah ninja lain: \nPeringkat 1 {4} menerima {6} \"Chakra Sepuluh Ekor\"\nPeringkat 2 sampai 5 {7} menerima {9} \"Chakra Sepuluh Ekor\"\n  \nAda 10 ninja lain yang mengambil {11} \"Berlian\" yang dijatuhkan bijuu, yaitu: {12}\n  \nSemoga beruntung ke depannya!","1055":"Hadiah Utama Kekuatan Bijuu","1056":"Kepala Desa, Anda bertarung sangat baik melawan bijuu! Kelima negara memberi hormat tertinggi dan menganugerahkan {1} \"Chakra Sepuluh Ekor\" atas jasa Anda. Semoga Anda selamanya menjadi dewa pelindung kami!\n  \nKekuatan Rikudo menyertai Anda!","1057":"Kejutan Kekuatan Bijuu","1058":"Kepala Desa, Anda dewa keberuntungan kami! Sungguh beruntung mendapat {1} \"Berlian\" dari bijuu dalam pertempuran sesulit itu. Jangan lupa tempa perlengkapan epik!\n  \nSemoga dewi keberuntungan menyertai Anda!","1059":"Laporan Perampokan Perang Ninja Besar","1060":"Guru! Pasukan perampok kita mengalahkan \"{0}\" dalam Perang Ninja Besar dan merebut {1} Koin. Nama Anda kini dikenal seluruh dunia!","1061":"Guru! Pasukan perampok kita dikepung oleh \"{0}\". Meski pertarungan sengit, kita tetap merebut {1} Koin. Lain kali kami akan lebih berusaha!","1062":"Pemurnian berhasil","1063":"Batu Pemurni tidak cukup. Dapatkan dari Perang Ninja Besar","1064":"Level pemurnian maksimum telah tercapai","1065":"Kartu Bulanan 100 Emas","1066":"Kepala Desa! Ini hadiah Kartu Bulanan {0} Emas! Anda masih bisa menerimanya selama {1} hari.","1067":"Berhasil membeli emas","1068":"Gagal membeli emas","1069":"Sembilan ninja harus dikerahkan untuk memulai tantangan","1070":"Pemain dengan level serupa terlalu sedikit. Coba tantangan nanti","1071":"hari sebelum musim berakhir","1072":"1. Setiap tantangan butuh 5 stamina dan 9 ninja","1073":"2. Hanya pemain dengan level serupa yang bisa saling menantang","1074":"3. Semakin tinggi level dan peringkat, semakin besar hadiahnya","1075":"4. Setelah menang, kamu mendapat poin pertempuran. Semakin tinggi poinnya, semakin tinggi peringkatnya","1076":"5. Musim baru dimulai setiap tanggal 1, dan hadiah musim lama bisa diambil saat musim baru dimulai","1077":"Pertempuran ke-1","1078":"Pertempuran ke-2","1079":"Pertempuran ke-3","1080":"Lebih dari 100","1081":"Syodaime","1082":"Nidaime","1083":"Sandaime","1084":"Yondaime","1085":"BP antara 1 dan 200","1086":"BP antara 201 dan 400","1087":"BP antara 401 dan 600","1088":"Di bawah 50% pada rentang BP >600","1089":"Antara 50% dan 10% pada rentang BP >600","1090":"10% teratas pada rentang BP >600","1091":"Peringkat 4 pada rentang BP >600","1092":"Peringkat 3 pada rentang BP >600","1093":"Peringkat 2 pada rentang BP >600","1094":"Peringkat 1 pada rentang BP >600","1095":"Selamat! Kamu tampil sangat baik di Medan Tempur musim lalu. Ini hadiahmu!","1096":"Penggabungan","1097":"Masukkan Ninja","1098":"Tiga ninja dengan kualitas sama berpeluang bergabung menjadi ninja berkualitas lebih tinggi","1099":"Ninja yang sedang bertarung tidak bisa dipilih","1100":"Level ninja baru akan menjadi 1","1101":"Hasil Penggabungan","1102":"Gabungkan","1103":"Ninja UR tidak bisa ikut Penggabungan","1104":"Kamu harus memilih 3 ninja untuk digabung","1105":"Tempa Ulang","1106":"Masukkan Perlengkapan","1107":"Tiga perlengkapan dengan kualitas sama berpeluang ditempa ulang menjadi perlengkapan berkualitas lebih tinggi","1108":"Perlengkapan yang dipakai ninja tidak bisa dipilih","1109":"Level perlengkapan baru akan menjadi 1","1110":"Hasil Tempa Ulang","1111":"Tempa Ulang","1112":"Perlengkapan yang dipakai ninja tidak bisa ditempa ulang","1113":"Perlengkapan UR tidak bisa ikut Tempa Ulang","1114":"Kamu harus memilih 3 perlengkapan untuk Tempa Ulang","1115":"Lepas perlengkapan dari ninja sebelum menggabungkan","1116":"Tidak ada perlengkapan yang sesuai syarat!","1117":"Ninja yang dipakai tidak boleh yang sudah Soul-Fusion","1118":"Perlengkapan yang dipakai tidak boleh yang sudah Ditingkatkan","1119":"Nama klan hanya boleh memakai huruf Inggris dan angka","1120":"Kamu belum bergabung dengan klan mana pun","1121":"Dibutuhkan {0} Tangkapan Lanjutan untuk mendapatkan Jaminan Ninja UR","1999":"Semua kesempatan memanjat menara hari ini sudah habis.","2000":"Kamu menantang sampai tahap {0}, total mendapat {1} EXP. Yakin ingin mengakhiri Ujian Genin?","2001":"Semua kesempatan memanjat menara hari ini sudah habis. VIP{0} bisa ikut ujian {1} kali sehari.","2002":"Mau menghabiskan {0} Emas untuk pertarungan cepat?","2003":"Tak ada yang bisa menghentikanmu sekarang! Level tertinggi Ujian Genin adalah 150. Nantikan level baru!","2004":"Mau menghabiskan {0} Emas untuk menghapus waktu tunggu?","2005":"Waktu tunggu masih {0} jam. Mau menghabiskan {1} Emas untuk menghapusnya?","2006":"Mau langsung membongkar {0}?","2007":"Tingkatkan bangunan untuk membuka level baru","2008":"Masuk","2009":"EXP monster lantai berikutnya:","2010":"Total EXP:","2011":"Lantai Berikutnya","2012":"Pertarungan Cepat","2013":"Keluar","2014":"OK","2015":"Sisa ujian hari ini:","2016":"Pergi \nSementara","2017":"Kepada:","2018":"Isi: ","2019":"Tulis Surat","2020":"Sebelum peningkatan","2021":"Setelah peningkatan","2022":"Sebelum pemurnian","2023":"Setelah pemurnian","2024":"Level maksimum telah tercapai","2025":"Lv","2026":"Bisa menyegarkan semua misi secara gratis","2027":"Sesudah","2028":"Percobaan gratis","2029":"Selesai hari ini","2030":"Emas","2031":"Waktu Tunggu","2032":"Biaya","2033":"Bisa dibongkar menjadi: ","2034":"Lantai","2035":"Diperlukan VIP 5 untuk membeli di toko ini","2101":"Klik pilihan","2102":"Format email salah atau sudah dipakai, silakan masukkan lagi","2103":"Kata sandi salah, silakan masukkan lagi","2104":"Pendaftaran berhasil","2105":"Gagal terhubung ke server, silakan coba lagi.","2106":"Coba lagi","2107":"Area Baru","2108":"Penuh","2109":"Beli {0} emas lagi untuk menjadi VIP{1}","2110":"Hak Istimewa","2111":"Hadiah","2112":"Peringkat Arena","2113":"Klan {0}","2114":"Kekuatan Tempur","2115":"Akun tidak ada atau kata sandi salah","2116":"Akun tidak valid","2117":"Akun sudah terhubung","2118":"Akun sudah ada","2119":"Karakter sudah dibuat di server ini","2120":"Yakin ingin menghubungkan akun ke {0}","2121":"Akun berhasil dihubungkan","2122":"Gagal menghubungkan, akun {0} sudah dipakai. Jika masuk dengan akun ini, data akan hilang. Konfirmasi?","2123":"Sisa hari ini","2124":"Sudah mencapai batas harian","2125":"Mau menghabiskan {0} emas untuk mereset? (hari ini sudah reset {1} kali)","2126":"Hari ini sudah direset {0} kali, tingkatkan level VIP untuk menambah jumlah reset","2127":"Gagal masuk, silakan coba lagi.","3001":"Perakmu tidak cukup. Mau menghabiskan {0} Emas untuk menukar {1} Perak?","3002":"Staminamu tidak cukup. Mau menghabiskan {0} Emas untuk membeli {1} Stamina?","3003":"Jumlah maksimum pembelian Perak telah tercapai","3004":"Jumlah maksimum pembelian Stamina telah tercapai","3005":"Mau menghabiskan {0} Emas untuk menukar {1} Perak?","3006":"Mau menghabiskan {0} Emas untuk membeli {1} Stamina?","3007":"Infus butuh {0} chakra lagi","3008":"Desa harus mencapai level {0} sebelum meningkatkan bangunan","3009":"Pilih ninja di sebelah kiri","3010":"Level ninja tidak boleh melebihi level desa","3011":"EXP tidak bisa dipindahkan ke ninja yang sama","3012":"Kualitas ninja tujuan terlalu rendah","3013":"Skill bijuu belum dibuka","3014":"Jumlah maksimum ninja telah tercapai","3015":"Bangunan sudah mencapai level tertinggi","3016":"Material peningkatan tidak cukup","3017":"Mau menghabiskan {0} Emas untuk membuka slot {1}?","3018":"Mau menghabiskan {0} Perak untuk mendapat {1} EXP dalam {2} jam?","3019":"Yakin ingin mengakhiri perjalanan pemandian air panas? Tidak akan ada hasil jika diakhiri sekarang","3020":"Perlu menyesuaikan ketiga posisi ini?","3021":"Mau menghabiskan {0} Emas untuk mendapat {1} EXP dalam {2} jam?","3022":"Selamat! {0} mendapat {1} EXP! ","3023":"Serangan: Damage yang diberikan","3024":"Pertahanan: Damage yang diterima","3025":"HP: Ninja mati saat HP menjadi 0","3026":"Kelincahan: Menyerang lebih dulu, menghindar","3027":"Memindahkan {0} EXP","3028":"Level yang dibutuhkan belum tercapai","3029":"Ninja belum mencapai level untuk memakai perlengkapan","3030":"Misi hadiah diperbarui!","3031":"Tingkatkan {0} ke level {1}","3032":"VIP3 bisa melewati adegan pertarungan","3033":"Mendapat {0} Stamina","3034":"Selesaikan {0}-{1} untuk membuka skill ini","3035":"Mendapat {0} {1}","3036":"{0} terbuka di Lv {1}","3037":"Mau berlatih ninjutsu baru untuk menggantikan {0}?","3038":"Mau menyalurkan Kekuatan Bijuu baru untuk menggantikan {0}?","3039":"Mau berlatih skill summon baru untuk menggantikan {0}?","3040":"Mau mengganti {1} dengan {0}?","3041":"Kamu belum bisa mengambil Stamina sekarang","3042":"TIDAK ADA garis darah yang bisa dipindahkan","3043":" Skill {0} di sisi kiri akan hilang setelah Penggabungan. Yakin ingin menggabungkan tanpa memindahkan skill terlebih dahulu?","3044":"Semua kesempatan merampok hari ini sudah habis. Tingkatkan level VIP untuk terus merampok.","3045":"Mau menghabiskan {0} Emas untuk sapu bersih {1} kali?","3046":"Memiliki {0}||, kamu bisa melakukan Soul Fusion","3047":"Tingkatkan ke level {0}","3048":"Batas Soul Fusion +{0}","3049":"Tidak bisa memindahkan beberapa ninja tempur sekaligus","3050":"Bisa memindahkan hingga 5 ninja sekaligus","3051":"Kamu bisa mengerahkan 15 ninja, sekarang kerahkan Penjaga Konoha","3052":"Jika warna yang bersebelahan sama, atribut akan naik. Sekarang kerahkan Penjaga Konoha ","3053":"Sepasang warna merah menambah serangan 10 poin! Ninja tertentu bisa mendapat skill Kombo.","3054":"Tahap {0}-{1} terkunci","3055":"Event Amarah Bijuu belum dimulai","3056":"Bijuu melarikan diri. Silakan kembali lain kali","3057":"Mau menghabiskan {0} Emas untuk langsung menantang?","3058":"Selamat! Kamu memenangkan hadiah utama!\n \nSerius lho!\n \nCoba tebak apa itu?","3059":"Sisa percobaan hari ini:  ","3060":"Perang Ninja Besar telah berakhir. Klik Mulai Ulang untuk memulai perang lagi.","3061":"Mau menghabiskan {0} Koin untuk membeli {1}?","3062":"Koin tidak cukup","3063":"Mau menghabiskan {0} Koin untuk langsung menyegarkan Toko Misterius?","3064":"Mau menghabiskan {0} Koin untuk menyegarkan Toko Misterius?","3065":"Tidak bisa memilih 3 ninja yang mati untuk bertarung","3066":"Pasukan perampok telah dikirim. Mereka akan kembali otomatis setelah selesai merampok.","3067":"Sisa perampokan hari ini: ","3068":"Perang Ninja Besar telah berakhir. Silakan mulai lagi.","3069":"Percobaan Perang Ninja Besar hari ini habis. Upgrade ke VIP{0} untuk mendapat {1} kesempatan tempur setiap hari.","3070":"Semua ninja mati. Silakan mulai ulang.","3071":"Selamat! Kamu menyelesaikan 5 Tangkapan Dasar di Perburuan Ninja. Ini hadiahmu!","3072":"Selamat! Kamu menyelesaikan 3 Tangkapan Lanjutan di Perburuan Ninja. Ini hadiahmu!","3073":"Selamat! Kamu menyelesaikan 3 Tangkapan 10-Kombo di Perburuan Ninja. Ini hadiahmu!","3074":"Selamat! Kamu menyelesaikan 5 Latihan Dasar di Latihan Ninja. Ini hadiahmu!","3075":"Selamat! Kamu menyelesaikan 2 Latihan Lanjutan di Latihan Ninja. Ini hadiahmu!","3076":"Selamat! Kamu menyelesaikan 20 perampokan di Perampokan Tanpa Henti. Ini hadiahmu!","3077":"Selamat! Kamu menyelesaikan 5 perebutan harta di Rezeki Nomplok. Ini hadiahmu!","3078":"Selamat! Kamu menyelesaikan 3 Latihan Skill Summon di Sekolah Summon. Ini hadiahmu!","3079":"Kamu tampil bagus di Arena minggu lalu. Ini hadiah kartu ninjamu!","3080":"Selamat! Kamu menyelesaikan 5 pertarungan Arena di Pertempuran Keberanian. Ini hadiahmu!","3081":"Selamat! Kamu menyelesaikan puluhan tahap di event Lapor! Musim Ujian. Ini hadiahmu!","3082":"Selamat! Kamu menyelesaikan 3 penyaluran bijuu di Hadiah Chakra Sembilan Ekor Gratis. Ini hadiahmu!","3083":"Selamat! Kamu menyelesaikan 35 misi hadiah di Panggilan Misi Hadiah. Ini hadiahmu!","3084":"Selamat! Kamu melakukan top-up besar di event Top-up untuk Menangkan Ninja Kelas-S. Ini hadiah spesialmu!","3085":"Selamat! Kamu masuk 10 besar di event Top-up untuk Menangkan Ninja Kelas-S. Ini hadiah ninja Kelas-S untukmu!","3086":"Terima kasih telah ikut Giveaway Emas Peluncuran Server. Ini hadiah 100 Emas!","3087":"Kamu butuh {0} Koin untuk menyegarkan","3088":"Capai 5 bintang untuk naik ke ninja |","3089":"Tingkat ninja telah mencapai level ekstrem","3090":"Mencapai level ekstrem setelah 4 bintang","3091":"Poin Tingkat Bertambah {0}","3092":"Sekolah Ninjutsu Level {0}\nBisa mempelajari ninjutsu level {0}","3093":"Sekolah Summon Level {0} bisa mempelajari skill summon level |{1}|","3094":"Yakin ingin menjual {0} {1} dan mendapat {2} Perak?","3095":"●  Ninja akan muncul 20 kali di setiap Pukul Ninja.\n  Ingat pukul 6 kali sebelum ninja pergi!","3096":"●  Saat Pukul Ninja dimulai, berbagai item  \n akan muncul di atas kepala ninja. Klik ninja\n  untuk merebutnya jika kamu mau item itu!  \n       \n●  Material tingkat tinggi kadang muncul,\n  jangan lewatkan. Kamu berpeluang mendapat\n  Berlian, Kantong Chakra Bijuu, Gulungan Kelas-UR dan \nChakra Sepuluh Ekor!","3097":"● Setiap kali Ujian Ninja Senior dimulai, kamu bisa memilih \n  untuk mulai dari lantai terendah atau dari tengah.\n  Kamu akan menerima hadiah semua lantai apa pun  \n  cara yang kamu pilih.","3098":"● Damage setiap pemain terhadap bijuu \n      akan ditumpuk. 1 jam setelah event, 5 \n      pemain dengan damage tertinggi akan mendapat Chakra Sepuluh Ekor,\n       Kantong Chakra Bijuu dan Kotak Gulungan Kelas-UR","3099":"● Saat event dimulai, pemain bisa\n     ikut pertarungan server untuk \n     menantang bijuu.\n     Jika mati, kamu harus menunggu \n     waktu tunggu selesai sebelum \n     menantang lagi.","3100":"● Di antara 15 ninja yang dikerahkan, beberapa\n  bisa membentuk kombinasi skill khusus. Semua\n  kombinasi yang terbentuk akan ditampilkan di sini.         \n● Semua kombinasi skill yang tercapai akan \n  berlaku dalam pertempuran, menaikkan atribut\n  terkait atau berpeluang memicu serangan bantuan.","3101":"● Setiap ninja bisa punya 4 jenis chakra.\n  Saat chakra berwarna sama terhubung, bonus atribut \n  didapat dalam pertempuran. Semakin banyak warna\n  terhubung, semakin kuat.       \n● 3 ninja di tengah hanya bisa diatur\n  di layar Deploy. 12 ninja lainnya bisa\n  diatur bebas.","3102":"● Klik ninja untuk memulai tantangan. Ada 10\n  kesempatan tantangan setiap hari. Peringkat naik jika menang,\n  dan tidak berubah jika kalah.  \n       \n●  Hadiah dikirim sesuai peringkat setiap hari.\n  Hadiah berupa uang, material, dan peti ninja.\n  Jangan lupa ambil hadiah setiap hari jika ingin\n  menukar ninja tingkat tinggi.","3103":"Rumah Ramen membagikan 50 Stamina \nsetiap hari pada 12:00-14:00 dan \n18:00-20:00. Jangan sampai terlewat!","3104":"Kuberitahu rahasia. Banyak ninja \nmembawa Perak saat makan ramen. Jadi kamu bisa \nmemanfaatkan kesempatan merampok mereka saat \nmembayar tagihan. Jangan tanya caranya…","3105":"●  3 ninja bisa dikirim di setiap pertempuran.\n  Ninja di Posisi No.1 bertarung lebih dulu, dan Posisi No.3 paling akhir.\n       \n●  Disarankan menaruh ninja terkuat di Posisi No.1.  \n Beberapa pertarungan hanya mengizinkan ninja di Posisi No.1.","3106":"●  5 Misi Hadiah baru diperbarui setiap 30 menit.\n  Menyelesaikan misi dengan tingkat berbeda mendapat\n  jumlah Perak yang berbeda.","3107":"●  Setiap hari saat menyelesaikan Misi Hadiah ke-5, 10, 15,\n kamu bisa mengambil 20, 40, dan 60 Emas. Total 120 Emas!\n  ","3108":"●  Klik Mulai dan kamu akan bertemu musuh kuat dalam pertempuran. \nKamu bisa mendapat Koin jika menang. HP ninja tidak pulih selama \nPerang Ninja. Jika semua ninja mati, Perang Ninja Besar berakhir\n otomatis. ","3109":"●  Hanya ninja di atas lv.10 yang bisa ikut Perang Ninja Besar.\nRegu 3 ninja bisa dikirim untuk merampok. Koin dikirim ke kotak\n surat pemain dan bisa ditukar dengan berbagai hadiah epik.","3110":"● Kamu harus mencapai level yang dibutuhkan untuk menantang ninja di\n  Aula Ninja Bayangan. Saat bar tantangan mencapai 100,\n  kamu bisa merekrut mereka.\n       \n● Sistem mencocokkan pemain sesuai kekuatan.\n  Segarkan tim terus-menerus untuk mencari ninja yang lebih kuat!","3111":"● Ninja kelas B, C, dan D mudah didapat dengan Tangkapan Dasar.\n   Ninja kelas A dan S bisa lolos dari tangkapanmu!\n       \n● Tangkapan Lanjutan memakai penangkap yang lebih baik dari yang dasar.\n  Kamu berpeluang menangkap Ninja Kelas B A S SS SSS dan UR.  \n       \n● Tangkapan Khusus memberimu 10 Ninja dari Kelas B A S SS dan SSS. \n  Jika cukup beruntung, kamu bisa mendapat ninja legendaris Kelas UR!\n\n● Kumpulkan 50 Tangkapan Lanjutan atau 5 Tangkapan Khusus untuk mengambil\n  satu Ninja UR Jaminan acak!","3112":"● Pilih ninja di sebelah kiri. EXP ninja ini bisa \ndipindahkan ke ninja di sebelah kanan. Ninja \nkiri akan hilang setelah EXP dipindahkan","3113":"● Tingkat ninja di kanan akan naik setelah menyerap EXP  \n    dari ninja di kiri. Semakin banyak bintang, semakin tinggi atributnya.  \n    Warna ninja berubah setelah mencapai 5 bintang. Setiap ninja bisa\n    berganti warna satu kali.","3114":"● Di sisi kiri, kamu hanya bisa memilih ninja yang sama dengan di sisi kanan.\n  Ninja di kiri akan hilang setelah fusi.","3115":"● Hanya ninja yang identik yang bisa menjalani Soul Fusion.\n  Atribut ninja naik setelah fusi. \n  Ninja level D yang sama bisa menyatu 10 kali.\n  Ninja level UR yang sama bisa menyatu 20 kali.\n  ","3116":"● Sisi kiri hanya menampilkan ninja yang memiliki skill.\n  Kamu bisa memindahkan satu skill setiap kali.\n  ","3117":"● Klik kotak skill di kanan untuk memilih\n  tempat setelah skill dipindahkan. Jika tempat\n  itu sudah punya skill, skill lama akan\n  diganti.","3118":"  ●  Mempelajari skill summon tergantung suasana hati Orochimaru.\n  Jika kamu mendapat dua binatang summon yang sama, kamu bisa mempelajari\n  skill summon lanjutan. Jika mendapat 3 binatang summon, kamu bisa\n  mempelajari skill Summon Kelas-S!\n  ●  Peluang mendapat skill Summon Kelas-S lebih tinggi jika memakai \n  Latihan Lanjutan!  \n ","3119":"●  Menyalurkan skill bijuu membutuhkan chakra bijuu yang sesuai.\n  Jika ingin mengumpulkan chakra, tantang Jinchuriki di seluruh dunia!\n  ","3120":"● Setiap Bijuu punya 4 skill Bijuu unik.\n  Menyelesaikan level membuka skill Bijuu terkait. \n       \n ● Setiap kali kamu klik Salurkan skill Bijuu, sistem akan\n  memilih skill aktif secara acak dan menyalurkannya ke ninja.\n  ","3121":"● Berendam 8 jam di pemandian air panas membuat ninja cepat mendapat EXP!\n  \n       \n● Pemandian premium memberi lebih banyak EXP, juga bisa mengaktifkan \n  efek tambahan dan memberi bonus EXP 20% kepada semua orang yang\n  berendam!","3122":"●  Setiap ninja punya 5 slot ninjutsu, klik  \n sebuah slot lalu klik Latih untuk mempelajari\n  ninjutsu baru di slot itu.\n       \n● Ninjutsu kelas B, C, dan D bisa didapat dengan Latihan Dasar.\n  Kelas S, A, bahkan Kelas-S legendaris bisa didapat\n  lewat Latihan Lanjutan.","3123":"Latihan Dasar gratis tersedia lima kali setiap hari.\nLatihan Lanjutan punya peluang lebih tinggi mendapat skill tingkat tinggi!\n  ","3124":"● Cinta dan benci antar ninja cukup rumit.\n  Menyusun ninja yang punya skill kombo sama dalam formasi\n  adalah pilihan terbaik.\n        \n● Beberapa skill kombo menaikkan atribut semua ninja\n  dalam pertempuran. Beberapa skill kombo bisa memicu serangan bantuan!\n  ","3125":"● Semua skill kombo ditampilkan di sini. Tanda tanya berarti\n  kamu tidak punya satu pun ninja dalam skill kombo ini.\n  \n       \n  ● Setiap kali kamu mendapat ninja baru, skill kombo terkait\n  ninja itu akan terlihat.","3126":"Memiliki ninja yang ditentukan akan membuka skill kombo secara otomatis","3127":"Atribut","3128":"Ninjutsu","3129":"Garis Darah","3130":"Summon","3131":"Bijuu","3132":"Kualitas:","3133":"Chakra","3134":"\"Pemandian premium diaktifkan. Perolehan EXP naik 20%","3135":"Pemandian Airku:","3136":"Percobaan gratis","3137":"Percobaan gratis hari ini ","3138":"Level desa ninja:","3139":"Stamina saat ini:","3140":"Level ninja maks:","3141":"Buka bangunan: ","3142":"Level","3143":"EXP","3144":"Rating:","3145":"Biaya:","3146":"Segarkan gratis:","3147":"Damage:","3148":"Ninjutsu:","3149":"Efek:","3150":"Pemberitahuan Amarah Bijuu","3151":"Pemberitahuan Stamina pulih penuh","3152":"Ambil Stamina pukul 12:00 dan 18:00","3153":"Pemberitahuan penempaan selesai","3154":"Waktu penyegaran harian 21:00","3155":"Peringkatmu:","3156":"Tangkapan dasar","3157":"Tangkapan lanjutan","3158":"Tangkapan khusus","3159":"Gratis menangkap {0} lagi","3160":"Peringkatku:","3161":" ","3162":" telah kamu kalahkan.","3163":" telah kamu kalahkan. Peringkatmu naik ke ","3164":" telah kamu kalahkan.","3165":" telah kamu kalahkan. Peringkatmu naik ke ","3166":" mengalahkanmu.","3167":" mengalahkanmu. Peringkatmu turun ke","3168":"Percobaan tantangan hari ini:","3169":"Jika warna ninja yang bersebelahan sama, atribut semua ninja akan naik dalam pertempuran","3170":"Jika ninja dalam formasi tempur punya hubungan khusus, skill kombo akan aktif","3171":"Skill kombo tercapai","3172":"Serangan","3173":"Pertahanan","3174":"HP","3175":"Kelincahan","3176":"Hingga tantangan berikutnya","3177":"Chakra Bijuu: Tergantung damage","3178":"Chakra Sepuluh Ekor: Untuk 5 pemberi damage teratas","3179":"Berlian: Untuk 10 pemain beruntung acak","3180":"Peringkat","3181":"Nama","3182":"Damage diberikan","3183":"Selesai otomatis","3184":"Didapat","3185":"Biaya stamina","3186":"Formasi musuh","3187":"Hadiah tahap","3188":"Hadiah yang mungkin","3189":"Pindahkan EXP     ","3190":"Fusi berlaku untuk ninja yang identik","3191":"Perak","3192":"Mata uang umum di dunia ninja","3193":"Emas","3194":"Mata uang paling berharga. Orang menyukai warnanya yang berkilau.","3195":"Stamina","3196":"EXP Ninja","3197":"EXP Desa Ninja","3198":"EXP desa ninja, memengaruhi pembukaan bangunan dan batas peningkatan perlengkapan","3199":"Koin","3200":"Bisa menukar item di Toko Misterius Perang Ninja Besar ","3201":"Tingkat:","3202":"Poin Tingkat: ","3203":"Level Pakai: ","3204":"Bagian:","3205":"Senjata","3206":"Kepala","3207":"Badan","3208":"Kaki","3209":"Damage {0}:","3210":"Efek skill: ","3211":"Durasi (ronde): ","3212":"Waktu aktif: ","3213":"Peluang aktif: ","3214":"Batasan: ","3215":"Aktif {0} kali per pertempuran","3216":"Sebelum pertempuran dimulai","3217":"Saat menerima serangan aktif lawan","3218":"Saat pemain menyerang","3219":"Saat pemain mati","3220":"[Isi]","3221":"12 tahun kemudian. . .","3222":"Desa ninja punya nama baru","3223":"Orang menyebut tempat ini","3224":"Masukkan nama desa","3225":"Hokage baru akan lahir dalam {0}! ","3226":"● Hadiah Peringkat Harian:\nNo.1-3: banyak Kotak Kartu Kelas-UR, Batang Emas, Batang Besi, Perak, Gulungan Latihan Ninja Rahasia\nNo.4-10: banyak Kotak Kartu Kelas-UR, Batang Emas, Batang Besi, Perak, Gulungan Latihan Ninja Rahasia\nNo.11-20: banyak Kotak Kartu Kelas-SSS, Batang Emas, Batang Besi, Perak, Gulungan Latihan Ninja Rahasia\nNo.21-100: banyak Kotak Kartu Kelas-SSS, Batang Perak, Batang Besi, Perak, Gulungan Latihan Ninja Rahasia\nNo.101-1000: beberapa Kotak Kartu Kelas-SS, Batang Perak, Batang Besi, Perak, Gulungan Latihan Ninja Rahasia\nNo.1001-5000: sedikit Kotak Kartu Kelas-S, Batang Perak, Batang Besi, Perak, Gulungan Latihan Ninja Rahasia\nDi bawah No.5001: sedikit Kotak Kartu Kelas-A, Batang Besi, Batu dan kayu","3227":"● Peluang menangkap ninja UR tertentu dengan Tangkapan Lanjutan\n dan Tangkapan Khusus naik 1%.\n\n● Tangkapan Lanjutan menangkap Ninja Kelas B A S SS SSS dan UR.  \n       \n● Tangkapan Khusus otomatis melakukan 10 Tangkapan Lanjutan.\n\n● Kumpulkan 50 Tangkapan Lanjutan atau 5 Tangkapan Khusus untuk mengambil\n  satu ninja UR tertentu yang dijamin!","3300":"Selamat! Kamu melakukan top-up besar di event top-up. Ini hadiah spesialmu!","3301":"Selamat! Kamu menyelesaikan event Festival Super Oktober. Ini hadiah spesialmu!","3302":"● Setiap kali Menara Shinobi Dewa dimulai, kamu bisa \n  memilih untuk mulai dari lantai terendah atau dari tengah.\n  Kamu akan menerima hadiah semua lantai apa pun cara\n  yang kamu pilih.","4000":"Wah! Turunkan aku, aku bukan hadiah!","4001":"Hati-hati dengan capitnya, ikat kepalaku baru dipoles!","4002":"Hei, jangan diguncang terus, aku jadi pusing!","4003":"Aku takut ketinggian... jangan angkat setinggi itu!","4004":"Lepaskan aku! Hari ini aku masih harus latihan!","4005":"Apa ini ujian Hokage yang baru? Tak ada yang memberitahuku!","4006":"Kali ini kamu menangkapku, tapi lain kali aku akan lebih kuat!","4007":"Hehe, geli! Hentikan!","4008":"Tolong pelan-pelan, aku ninja langka!","4009":"Siapa yang beruntung hari ini? Semoga bukan aku!","4010":"Makan siangku bakal dingin... cepatlah!","4011":"Hei, aku lagi tidur siang! Kenapa memilihku?","4012":"Aku akan melayanimu dengan baik, asal kamu memperlakukanku dengan baik.","4013":"Jangan jatuhkan aku! Tulangku bukan terbuat dari baja!","4014":"Ninja sejati tidak panik... aaah, aku panik!","4015":"Pemandangan dari atas sini ternyata lumayan juga.","4016":"Matamu bagus juga, bisa memilihku dari kerumunan!","4017":"Semoga kamu punya formasi tim yang bagus untukku.","4018":"Tunggu, aku belum pamit pada teman-temanku!","4019":"Itu desa baru? Kelihatannya bagus!","4020":"Hmm, aku mencium aroma ramen. Boleh ke sana dulu?","4021":"Aku lebih ringan dari kelihatannya, sumpah!","4022":"Pegang erat-erat, capitnya licin!","4023":"Aku latihan semalaman untuk hari ini!","4024":"Kita mau menjalankan misi? Aku siap!","4025":"Jangan remehkan aku hanya karena aku kecil!","4026":"Hari lain, mesin capit lain...","4027":"Tolong jaga sandalku baik-baik.","4028":"Wah, wah, wah, kita bergerak!","4029":"Akhirnya! Aku sudah menunggu di sini seharian!","4030":"Jangan pilih ninja lain, pilih aku!","4031":"Aku tidak takut. Oke, mungkin sedikit.","4032":"Percayalah! Aku akan jadi yang terkuat!","4033":"Capit ini bidikannya parah, kan?","4034":"Aku akan membawa keberuntungan untukmu, tunggu saja!","4035":"Semua orang melihat... memalukan sekali!","4036":"Kamu bawa camilan? Aku lapar.","4037":"Ini bukan cara yang kurencanakan untuk menghabiskan hari.","4038":"Lihat aku, aku terbang!","4039":"Sst... jangan beri tahu yang lain aku mau ke mana.","4040":"Aku akan berusaha sebaik mungkin untukmu, bos!","4041":"Hei, awas langit-langitnya rendah!","4042":"Apakah tertangkap itu keberuntungan? Kurasa iya!","4043":"Apakah kamu akan mengingatku saat kamu sudah kuat?","4044":"Tenang, aku tidak akan kabur... mungkin.","4045":"Capitnya dingin! Bisa dihangatkan dulu?","4046":"Tolong pilihkan posisi yang bagus untukku di tim.","4047":"Katanya Hokage sedang menonton...","4048":"Ayo pergi! Petualangan sudah menunggu!","4049":"Aku janji akan berguna, beri aku kesempatan!","4050":"Aduh, gulunganku jatuh!","4051":"Terima kasih tumpangannya, seru sekali!","4052":"Hati-hati, aku agak geli di bagian ini...","4053":"Kalau kamu memilihku, aku akan berlatih dua kali lebih keras!","4054":"Kamu dengar itu? Kurasa mesinnya juga lapar.","4055":"Bunshin-ku lebih jago dalam hal ini daripada aku.","4056":"Sekali lagi saja! Tolong tangkap aku lagi!","4057":"Pelan-pelan, itu pakaian favoritku!","4058":"Wah, banyak sekali ninja di desa hari ini!","4059":"Aku bisa bertarung, berlari, dan memasak ramen!","4060":"Jangan lupa beri aku makan setelah misi!","4061":"Anginnya enak di atas sini...","4062":"Aku tidak akan mengecewakanmu, aku janji!","4063":"Hei, itu tempatku! Biarkan aku di sini sedikit lebih lama!","4064":"Hari yang sempurna untuk direkrut!","4065":"Sudah sampai belum? Perjalanan ini panjang.","4066":"Akan kutunjukkan pada semua orang kemampuanku!","4067":"Tolong jangan bilang pada sensei-ku kalau aku tertangkap.","4068":"Kurasa aku baru saja melihat ninja langka di sana!","4069":"Ninja sejati tahan segalanya... bahkan capit ini!","4070":"Lain kali akulah yang akan menangkapmu!","4071":"Semoga berhasil di luar sana, kawan!","4072":"Hei, apakah itu emas yang berkilau di sana?","4073":"Tenang, desa ini aman selama ada aku!","4074":"Semoga ada tempat tidur empuk yang menungguku.","4075":"Sampaikan salamku pada yang lain!","4076":"Kamu pintar sekali memainkan capit itu!","4077":"Saatnya petualangan baru!","4078":"Sampai jumpa di medan pertempuran!","4079":"Sudah giliranku? Biar aku peregangan dulu!","4100":"Ahh, pemandian air panas ini nyaman sekali.","4101":"Suhu airnya pas sekali.","4102":"Aku bisa di sini seharian...","4103":"Otot-ototku yang lelah akhirnya rileks.","4104":"Tak ada yang mengalahkan berendam air hangat setelah latihan.","4105":"Uapnya membuat semuanya begitu tenang.","4106":"Lihat bintang-bintangnya, indah sekali malam ini.","4107":"Aku dapat banyak EXP hanya dengan bersantai!","4108":"Tolong jaga kebersihan airnya, semuanya.","4109":"Di sini tenang sekali, aku bisa ketiduran.","4110":"Ahh, kekhawatiranku mencair begitu saja.","4111":"Berendam air hangat sambil ngemil, hidup yang indah!","4112":"Aku sudah merasa lebih kuat!","4113":"Hati-hati, lantainya licin!","4114":"Hokage yang merekomendasikan tempat ini padaku.","4115":"Aku akan berlatih lebih keras lagi setelah istirahat ini.","4116":"Pemandangan gunung yang indah sekali!","4117":"Jangan lupa minum air, semuanya.","4118":"Ada yang mau main kartu setelah ini?","4119":"Ini tempat terbaik untuk memulihkan stamina.","4120":"Aku butuh satu jam lagi di sini.","4121":"Gelembung air panasnya menenangkan sekali.","4122":"Sepertinya hari yang bagus untuk berendam lama.","4123":"Semua orang di sini tampak bahagia.","4124":"Ahh, ini lebih baik dari misi apa pun.","4125":"Lain kali aku harus mengajak teman-temanku ke sini.","4126":"Berendam di air hangat itu yang terbaik.","4127":"Aku mau tidur sebentar di sini.","4128":"Secangkir teh akan membuat ini sempurna.","4129":"Ketinggian airnya pas hari ini.","4130":"Aku bisa merasakan chakra-ku pulih.","4131":"Tempat ini membuatku lupa soal pertempuran.","4132":"Jangan terburu-buru, bagian terbaiknya adalah bersantai.","4133":"Aku senang sekali desa ini punya pemandian air panas!","4134":"Berendam yang puas, lalu kembali berlatih!","4135":"Tenang sekali, aku hampir lupa misiku.","4136":"Air hangat ini sangat membantu punggungku yang pegal.","4137":"Ayo kita semua kembali lagi besok!","4138":"Ahh... aku merasa seperti baru lagi!","5001":"Grade perlengkapan | rendah| ","5002":"Grade perlengkapan normal","5003":"Grade perlengkapan | tinggi","5004":"Level penguatan | rendah| ","5005":"Level Penguatan normal","5006":"Level Penguatan| tinggi","5007":"Kualitas ninja | rendah| ","5008":"Bakat ninja normal","5009":"Bakat ninja | tinggi","5010":"Progres| lambat","5011":"Progres normal","5012":"Progres| cepat","5014":"Level ninja | rendah| ","5015":"Level ninja normal","5016":"Level ninja | tinggi","5017":"Grade ninjutsu |  rendah","5018":"Grade ninjutsu | normal","5019":"Grade ninjutsu | tinggi","5020":"Grade Skill Summon|relatif rendah","5021":"Grade Skill Summon normal","5022":"Grade Skill Summon|relatif tinggi","5023":"Grade Bijuu | rendah","5024":"Grade Bijuu normal","5025":"Grade Bijuu | tinggi","5026":"Atribut Deploy | rendah","5027":"Atribut Deploy | normal","5028":"Atribut Deploy | tinggi","5029":"Kombo tercapai | rendah","5030":"Kombo tercapai normal","5031":"Kombo tercapai | tinggi","5032":"Fusi tercapai | rendah","5033":"Fusi tercapai normal","5034":"Fusi tercapai| tinggi","6000":"Mau menghabiskan {0} Perak untuk meningkatkan perlengkapanmu ke level {1}?","6001":"Pakai gulungan Kelas B, A, S, dan SS\nuntuk mendapat 1 skill Ninjutsu. Latihan\nDasar mendapat 1 skill Ninjutsu secara\nacak; Latihan Gulungan\npasti mendapat skill\nsesuai grade gulungan","6002":"Misi hari ini sudah selesai","6003":"Dapat skill 100% dengan memakai gulungan","6004":"Exp","6005":"Poin Bintang","6006":"Kartu sudah dipakai","6007":"Kartu error","6008":"Kamu sudah menerimanya dan tidak bisa menerimanya lagi","6009":"Panjang kode tukar harus {0}","6010":"Silakan masukkan Ninja ke dalam formasi.","6011":"Mengganti Ninjutsu akan otomatis diubah menjadi SP","6012":"Dapat {0} poin spesialisasi","6013":"Butuh {0} Bintang untuk Upgrade ke Grade{1}","6014":"Upgrade bintang","6015":"Serangan dasar","6016":"Poin spesialisasi tidak cukup","6017":"Kesempatan ujian hari ini sudah habis","6018":"Jumlah merampok hari ini sudah mencapai batas","6019":"Poin spesialisasi","6020":"Poin spesialisasi bisa dipakai untuk meningkatkan Ninjutsu ke level lebih tinggi dan damage lebih besar","6021":"Setelah memilih ninja dan klik\nLatih untuk belajar Ninjutsu baru, melepas\nyang baru atau mengganti Ninjutsu\nlama akan memberimu satu\npoin spesialisasi","6022":"Poin spesialisasi bisa dipakai untuk\nmenaikkan bintang Ninja. Jika sudah mencapai\n4 bintang, bisa meningkatkan damage ninja\ndan juga meningkatkan Ninjutsu","6023":"Mau menghabiskan {0} emas sekarang?","6024":"Kumpulkan semua 10 gulungan lalu pergi ke Sekolah Ninjutsu","6025":"Selamat {0}. Kamu mendapat skill {1}","6026":"Kamu tidak bisa memakai kode atau kode tukar ini","6027":"Exp:","6028":"Exp dibutuhkan:","6029":"Silakan pilih Ninja","6030":"Mau menghabiskan {0} emas untuk investasi pembelian langsung?","6031":"HADIAH Upgrade VIP","6032":"Kartumu berhasil diperpanjang menjadi {0} hari. Selamat menikmati komunitas!","6033":"Sisa waktu kartu {0}. Silakan perpanjang kartumu","6034":"Perpanjangan Kartu Bulanan","6035":"Sudah top-up","6036":"Dolar,","6037":"Top-up","6038":"dolar lagi，bisa menerima hadiah berikutnya!","6039":"Sudah top-up berturut-turut","6040":" hari","6041":"Emas lagi untuk mendapat hadiah berikutnya!","6042":"Sudah menghabiskan ","6043":" emas,","6044":"habiskan","6045":" emas lagi untuk mendapat hadiah!","6046":"Pertempuran ke-{0} mendapat","6047":"Gagal di pertempuran ke-{0}","6048":"Pertempuran ke-{0} di Perang Ninja Besar","6049":"Tidak ada ninja yang memenuhi syarat!","6050":"Ada yang merampok!","6051":"tidak ada","6052":"Mau menghabiskan {0} koin untuk membeli {1}?","6053":"VIP3 membuka Ninjutsu No.5. Mau upgrade peringkat VIP sekarang？","6054":"{0} detik lagi kamu bisa bicara","6055":"Jam","6056":"Sudah mencapai batas maksimum pembelian, naikkan level VIP untuk menambah batas pembelian.","6057":"Sudah mencapai batas maksimum pembelian","6064":"Mau menghabiskan {0} kontribusi untuk membeli {1}?","6065":"Kontribusi tidak cukup","6066":"Grade","6067":"Deploy","6068":"Perang Ninja Besar","6069":"Peringkat {0}","6070":"Kekuatan","6071":"Login Gagal, Silakan Coba Lagi.","6072":"Otorisasi gagal, Silakan Coba Lagi.","6073":"dtk lalu","6074":"mnt lalu","6075":"jam lalu","6076":"hari lalu","6077":"minggu lalu","6078":"bulan lalu","6079":"Aktif","6080":"Skill","6081":"sudah terbuka di Altar Bijuu","6082":"Ada versi lebih baru, silakan perbarui","6083":"Saat ini tidak ada event hari ini, silakan cek lagi nanti.","6084":"Mengonfirmasi ulang, mohon tunggu sebentar.","6085":"Pembelian terakhir masih diproses, coba login lagi untuk menerima emas.","6086":"Silakan upgrade versi Google Play","6087":"Tuan! Pasukan perampok kita sudah selesai menjelajah, tapi tidak mendapat apa-apa. Lain kali kami akan lebih berusaha!","6088":"Akan terbuka saat Level 6","6089":"Kamu bisa chat lagi setelah {0} detik","6091":"Waktu Mulai","6092":"Waktu Selesai","6093":"Chat terbuka di level 40","6094":"Sudah ditantang","6095":"Peringkat akan diperbarui pukul 5:00","6096":"5000+","6097":"Barang misterius","6098":"Dengan biaya tetap untuk barang tak dikenal, imbalannya bisa jauh lebih besar dari investasinya","6099":"Chakra","6100":"Api","6101":"Angin","6102":"Petir","6103":"Tanah","6104":"Air","6105":"Chakra:{0}. Kuat melawan {1}, lemah melawan {2}","6106":"Fungsi belum terbuka, tidak bisa mempelajari chakra kedua.","6107":"Ninja minimal A bisa mendapat chakra kedua.","6108":"Minimal level 10 untuk mendapat chakra kedua.","6109":"Pakai {0} untuk mendapat chakra?","6110":"Kamu sudah memiliki chakra ini!","6111":"Mau mendapat chakra {0}, menggantikan chakra yang sudah kamu miliki?","6112":"Kamu bisa memilih maksimal {0} ninja.","6063":"Capai VIP2 Untuk Membuka Pasar Gelap","6058":"Yakin mau menghabiskan {0} emas untuk membeli {1}？","6059":"Yakin mau menghabiskan {0} perak untuk membeli {1}？","6060":"Mau menghabiskan {0} perak untuk menyegarkan toko?","6061":"Mau menghabiskan {0} emas untuk menyegarkan pasar gelap?","6062":"Perak tidak cukup","6113":"Video tidak tersedia","6114":"Terima kasih sudah menonton video, kamu mendapat {0} emas. Kamu masih bisa menonton video {1} kali lagi hari ini.","6115":"Terima kasih sudah menonton video, kamu mendapat {0} emas. Kamu sudah mencapai batas harian. ","6116":"Kamu melewati video, jadi tidak mendapat emas. Kamu masih bisa menonton video {0} kali lagi hari ini.","6117":"Klan akan tersedia di level {0}!","6118":"Minimal level {0} untuk membuat Klan.","6119":"Selamat datang di Klan. Kita akan bertarung bersama di Klan ini selamanya.","6120":"Minimal {0} perak untuk membuat Klan.","6121":"Minimal {0} emas untuk membuat Klan.","6122":"Nama klan sudah dipakai","6123":"{0} membuat klan baru \"{1}\" Semua orang dipersilakan bergabung","6124":"Klan tidak ditemukan!","6125":"Minimal level {0} untuk bergabung dengan Klan.","6126":"Klan sudah penuh.","6127":"Permintaan bergabung Klan sudah mencapai jumlah maksimum {0}","6128":"● Peringkat klan diurutkan berdasarkan total kekuatan tempur semua anggota dan diperbarui setiap 30 menit.\n● Hanya Klan dengan lebih dari 5 orang yang bisa ikut Perang Klan;\n● Menaikkan peringkat klan akan menambah Anggota Maks, Ninja Maks yang ikut perang dan Markas Maks.\n● Kapten berwenang menerima permintaan bergabung serta mempromosikan atau menurunkan anggota klan di posisi di bawah Kapten.\n● Perwira berwenang menerima permintaan bergabung.","6129":"Jika kamu keluar dari Klan, kontribusimu akan di-reset. Yakin mau keluar dari klan?","6130":"Jika kamu membubarkan klan, kontribusi semua anggota akan di-reset dan tidak bisa dipulihkan. Yakin mau membubarkan klan?","6131":"Pemimpin klan membubarkan","6132":"Klan dibubarkan","6133":"Pemimpin Klan “{0}” telah membubarkan klan, sekarang kamu tidak punya klan lagi!","6134":"Yakin mau mempromosikan anggota ini?","6135":"{0} telah memilih {1} menjadi Pemimpin Klan，{1} sekarang Pemimpin Klan yang baru!","6136":"Yakin mau mengeluarkan anggota ini dari klan?","6137":"Kamu dikeluarkan dari Klan","6138":"Dikeluarkan ","6139":"Kamu dikeluarkan dari Klan {0}, sekarang kamu tidak punya klan lagi!","6140":"Klan sudah mencapai jumlah anggota maksimum!","6141":"Sudah bergabung dengan Klan lain!","6142":"Selamat datang","6143":"Permintaanmu bergabung dengan Klan “{0}” telah diterima. Kini kamu menjadi anggota Klan “{0}”. Mari bertarung bersama klanmu!","6144":"●Untuk Wewenang Klan, hanya 2 orang yang bisa menjabat Kapten, 4 orang Letnan, 8 orang Sersan dan 16 orang Kopral.\n●Pemimpin Klan berwenang mengatur pengumuman klan, menetapkan syarat level minimum bergabung, menerima permintaan bergabung, mengeluarkan anggota, mempromosikan atau menurunkan anggota dan membubarkan klan.\n●Kapten berwenang menerima permintaan bergabung dan mempromosikan atau menurunkan anggota klan di posisi di bawah Kapten.\n●Perwira berwenang menerima permintaan bergabung.","6145":"Wewenangmu tidak cukup","6146":"Saat ini belum ada Klan","6147":"“{0}” sudah penuh, kamu tidak bisa mengubah posisi anggota","6148":"Anggota ini tidak ada di Klan","6149":"PEMIMPIN \"{1}\" telah mengeluarkan {2} dari Klan!","6150":"Permintaan tidak ada","6151":"Permintaan sudah diproses","6152":"{0} meninggalkan Klan.","6153":"Peringkat: {0}","6154":"[Pemimpin] {0}:","6155":"[Kapten] {0}:","6156":"[Perwira] {0}:","6157":"[Anggota] {0}:","6158":"[Kopral] {0}:","6159":"[Anggota] {0}:","6160":"[Trainee] {0}:","6161":"biaya: {0} Perak {1} Emas","6162":"Level yang dibutuhkan untuk bergabung","6163":"Nama klan tidak boleh kosong","6164":"Masukkan Nama Klan untuk dicari","6165":"Kamu membubarkan Klan","6166":"Posisi: {0}","6167":"Tingkatkan efek skill {0} sebesar {1}%","6168":"Tingkatkan efek skillmu secara acak sebesar {0} level","6169":"Butuh 10 Gulungan Ninja untuk Penguatan","6170":"Skill ini tidak bisa diperkuat","6171":"Penguatan Berhasil","6172":"Item latihan tidak cukup, minimal butuh {0} {1} sebelum berlatih!","6173":"Hasil latihan ini belum diproses, silakan lanjutkan latihan untuk melihat hasilnya.","6174":"Item","6175":"Tidak bisa Memperkuat, silakan pilih Gulungan Ninja","6176":"Tidak bisa Berlatih, silakan pilih Item Latihan","6177":"Tidak bisa mengurangi atribut!","6178":"Kamu tidak bisa memakai item untuk Latihan sekarang!","6179":"Nama klan mengandung kata terlarang","6180":"Pengantar klan mengandung kata terlarang.","6181":"Buletin klan mengandung kata terlarang","6182":"Peringkat Arena {0}","6183":"Tidak bisa menambah Harta Klan lagi","6184":"Kontribusi selesai","6185":"{0} berkontribusi untuk Klan, harta klan bertambah {1}.","6186":"Menaikkan peringkat Klan akan menghabiskan harta {0}. Mau lanjut?","6187":"Peringkat klan naik ke {0}, selalu berjuang keras untuk Klan ya!","6188":"Tidak bisa menaikkan peringkat Klan sekarang!","6189":"Markas 1","6190":"Markas 2","6191":"Markas 3","6192":"Markas 4","6193":"Markas 5","6194":"Markas 6","6195":"Markas 7","6196":"Markas 8","6197":"Markas 9","6198":"Markas 10","6199":"Markas 11","6200":"Markas 12","6201":"Markas 13","6202":"Markas 14","6203":"Markas 15","6204":"Markas 16","6205":"Markas 17","6206":"Markas 18","6207":"Markas 19","6208":"Markas 20","6209":"Markas Komando","6210":"Belum Dimainkan","6211":"Kamu mengirim Ninja ke Klan","6212":"Bisa mengirim maksimal 5 Ninja","6213":"Pasukan Klan penuh","6214":"Tarik Ninja yang sudah dikirim ke Pasukan Klan","6215":"Skor Musuh Saat Ini","6216":"Skor Saat Ini","6217":"Kamu memutuskan menarik semua Ninja di desa","6218":"Ninjamu telah ditarik","6219":"Klan {0} telah menarik semua Ninja yang dikirim ke Pasukan Ninja","6220":"Kamu belum memilih Ninja untuk Pasukan Klan!","6221":"Kamu memilih Ninja yang sudah tidak ada di Pasukan Klan, hanya bisa menarik Ninja yang masih di Pasukan","6222":"● Anggota klan bisa mengirim ninja mereka ke Pasukan Klan dengan maksimal 5 ninja. Ninja yang dikirim ke Pasukan Klan akan hilang dari daftar Ninja selama Perang Klan\n● Pemimpin dan Kapten bisa menarik semua Ninja dari Pasukan Klan. Selama Perang Klan, semua Ninja tidak bisa ditarik\n● Anggota klan hanya bisa melihat posisi ninja yang dikerahkan secara individu\n● Pemimpin dan Kapten bisa mengerahkan Pasukan Klan ke berbagai lokasi. Setiap markas bisa dijaga hingga 3 Ninja","6223":"Pemberitahuan Perang Klan","6224":"Lawanmu di Perang Klan hari ini adalah \"{0}\"","6225":"Klanmu tidak memulai Perang Klan","6226":"Markas ini telah diduduki Klan kita!","6227":"Medan perang! Desa '{0}' telah menduduki markas musuh \"{1}\"!","6228":"Medan perang! Markas \"{0}\" telah diduduki oleh \"{1}\"!","6229":"Pasukan Klan sudah dikerahkan di markas ini dan tidak bisa bertahan!","6230":"Medan perang! Markas kita \"{0}\" telah diduduki oleh \"{1}\"!","6231":"Medan perang! \"{0}\" mengirim Ninja untuk bertahan di Klan \"{1}\"!","6232":"Medan perang! Markas yang diduduki Klan \"{0}\" telah direbut kembali oleh \"{1}\"!","6233":"● Hanya Klan dengan lebih dari 5 orang yang bisa ikut Perang Klan;\n● Lawan Perang Klan dicocokkan berdasarkan Kekuatan Tempur Klan\n● Di Perang Klan, anggota klan bisa mengirim ninja untuk menyerang markas musuh atau bertahan di markas kita. Maksimal hanya 3 Ninja. Ninja di formasi depan tidak bisa dikirim ke Perang Klan kecuali kamu menggantinya dengan Ninja lain\n● Pasukan Klan yang ada tidak bisa bertahan di markas kita sendiri. Pasukan Klan yang sudah dikalahkan akan bertahan di posisi sebelumnya\n● Untuk menaklukkan markas musuh, harus mengalahkan ninja musuh. Jika tidak ada Ninja musuh di markas, markas langsung diduduki\n● Ninja yang sudah terlibat dalam serangan atau pertahanan tidak bisa bermain lagi di Perang Klan sampai perang berakhir\n● Di Perang Klan, setiap pertempuran menyerang dan bertahan mendapat skor; Kemenangan menyerang mendapat skor lebih tinggi dari kemenangan bertahan\n● Di akhir Perang Klan, pemenang ditentukan dari skor tertinggi. Jika skor seri, dihitung dari pendudukan markas. Jika masih sama, ditentukan dari Markas Komando. Jika masih sama, hasil Perang Klan adalah seri\n● Setiap kemenangan di Perang Klan, klan mendapat pengalaman yang menjadi Kontribusi Klan\n● Jika kita menang Perang Klan, semua anggota yang berpartisipasi mendapat tambahan kontribusi klan dan hadiah Harta Klan","6234":"Dari Desa Ninja: {0}","6235":"Total Kekuatan Tempur: {0}","6236":"Tidak bisa mengirim Ninja saat Perang Klan","6237":"Tidak bisa menarik Ninja saat Perang Klan","6238":"Tidak bisa mengerahkan Regu Ninja saat Perang Klan","6239":"Tidak bisa mengeluarkan Anggota Klan saat Perang Klan","6240":"Anggota Klan tidak bisa keluar klan saat Perang Klan","6241":"Tidak bisa membubarkan Klan saat Perang Klan","6242":"Kemenangan Perang Klan","6243":"Selamat atas kemenanganmu di Perang Klan melawan {0}, semua anggota yang ikut Perang Klan mendapat Kontribusi Klan {1}, Exp Klan {2} dan Harta Klan {3} ","6244":"Kekalahan Perang Klan","6245":"Semua anggota sudah berjuang keras di Perang Klan ini tapi kita tetap kalah dari rival {0}. Kita akan berusaha lebih baik di Perang Klan berikutnya","6246":"Perang Klan Seri","6247":"Semua anggota sudah berjuang keras di Perang Klan ini tapi sayangnya rival {0} juga berjuang keras sehingga kita seri. Kita akan berusaha lebih baik di Perang Klan berikutnya","6450":"Dahulu kala, terjadi perang Ninja besar ","6451":"yang berkecamuk di antara semua desa.","6452":"Ketika perang pecah, banyak desa hancur ","6453":"perlahan selama bertahun-tahun hingga seorang ninja pahlawan muncul","6454":"untuk mengakhiri perang ini dan membawa kedamaian ke dunia ninja.","7000":"Mau menghabiskan {0} Perak untuk membeli {1}?","7001":"Mau menghabiskan {0} Emas untuk membeli {1}?","7002":"Waktu penyegaran harian 21:00","7003":"Fitur belum terbuka","7004":"Penyegaran harian sudah mencapai jumlah maksimum","7005":"Mau menghabiskan {0} Emas untuk menyegarkan toko?","7006":"Saat ini belum ada Klan","7007":"Klan tidak ditemukan!","7008":"Kamu mengirim Ninja ke Klan","7009":"Tarik Ninja yang sudah dikirim ke Pasukan Klan","7010":"Tidak bisa menaikkan peringkat Klan sekarang!","7011":"Kontribusi selesai","7012":"Kamu membubarkan Klan","7013":"Klan dibubarkan","7014":"Jika kamu membubarkan klan, kontribusi semua anggota akan di-reset dan tidak bisa dipulihkan. Yakin mau membubarkan klan?","7015":"Keluar dari Klan akan mengosongkan Kontribusi Klanmu, yakin? Ninja yang kamu kirim ke Pasukan Klan akan ditarik otomatis.","7016":"Menaikkan peringkat Klan akan menghabiskan harta {0}. Mau lanjut?","7017":"\"{0}\" sudah penuh, kamu tidak bisa mengubah posisi anggota","7018":"Peringkat klan naik ke {0}, selalu berjuang keras untuk Klan ya!","7019":"Peringkat: {0}","7020":"Posisi: {0}","7021":"Yakin mau mempromosikan anggota ini?","7022":"Mengeluarkannya dari Klan akan mengosongkan Kontribusi Klannya dan tidak bisa dipulihkan, yakin?","7023":"Belum Dimainkan","7024":"Markas 1","7025":"Markas 2","7026":"Markas 3","7027":"Markas 4","7028":"Markas 5","7029":"Markas 6","7030":"Markas 7","7031":"Markas 8","7032":"Markas 9","7033":"Markas 10","7034":"Markas 11","7035":"Markas 12","7036":"Markas 13","7037":"Markas 14","7038":"Markas 15","7039":"Markas 16","7040":"Markas 17","7041":"Markas 18","7042":"Markas 19","7043":"Markas 20","7044":"Markas Utama","7045":"Ninja tidak memenuhi syarat","7046":"Permintaan bergabung Klan sudah mencapai jumlah maksimum {0}","7047":"[Kopral] {0}:","7048":"Pemimpin Klan \"{0}\" telah membubarkan klan, sekarang kamu tidak punya klan lagi! Ninjamu akan ditarik otomatis dari Pasukan Klan.","7049":"Markas depan belum lengkap","7050":"Perang klan telah berakhir, semua ninja silakan datang lagi.","7051":"Waktu Mulai: Setiap hari 20:30 - 21:00 PST\nDeploy: Sebelum perang klan dimulai, anggota klan bisa ikut perang klan dengan menyumbangkan ninja ke pasukan ninja dan pemimpin klan akan menempatkan setiap ninja di \"Markas\". Setelah perang klan dimulai, semua pemain bisa mengendalikan Ninja mereka sendiri, Menyerang markas musuh atau merebut kembali markas yang sudah diduduki musuh. Dapatkan \"10 Poin\" dengan menduduki markas musuh untuk pertama kali, \"5 Poin\" dengan menyerang dan mengalahkan ninja di markas musuh, dan \"2 Poin\" jika berhasil mempertahankan markas dari serangan musuh. \nHadiah perang klan: Hadiah perang klan didapat sesuai Kekayaan dan Kontribusi mengalahkan musuh di perang klan.","7052":"Markas ini telah diduduki Klan kita!","7053":"Perang klan akan segera dimulai, semua ninja bersiaplah untuk bertempur.","7054":"Hadiah Perang Klan","7055":"Klanmu meraih kemenangan di perang klan ini, Selamat dengan {0} Poin kamu peringkat pertama di perang klan. Atas penampilan heroikmu, hadiah telah dikirim ke kotak suratmu, Silakan diterima. Kami berharap di perang klan berikutnya, di bawah komandomu Klanmu akan meraih kemenangan lagi.","7056":"Hadiah Perang Klan","7057":"Sayangnya klanmu kalah di perang klan ini. Meski begitu dengan {0} Poin kamu peringkat pertama di perang klan. Atas penampilan heroikmu, hadiah telah dikirim ke kotak suratmu, Silakan diterima. Kami berharap di perang klan berikutnya, di bawah komandomu klanmu akan meraih kemenangan.","7058":"Pertarungan ninja kosong","7059":"Poin Arena kamu tidak cukup","7060":"Ninja telah dikalahkan","7061":"Tidak bisa mengerahkan Regu Ninja saat Perang Klan","7062":"Tidak bisa membubarkan Klan saat Perang Klan","7063":"Anggota Klan tidak bisa keluar klan saat Perang Klan","7064":"Tidak bisa mengeluarkan Anggota Klan saat Perang Klan","7065":"Pemberitahuan Perang Klan","7066":"Lawanmu di Perang Klan hari ini adalah \"{0}\"","7067":"Kemenangan Perang Klan","7068":"Selamat atas perang klanmu, di perang ini kamu menang melawan klan《{0}》. Kontribusi semua anggota yang ikut perang klan {1}, klan mendapat kas {2}.","7069":"Kekalahan Perang Klan","7070":"Meski semua anggota klan bekerja sangat keras, di perang klan ini klanmu dikalahkan oleh Klan《{0}》, Kontribusi semua anggota klan {1}. Perang Klan Gagal, Berjuanglah untuk menang di perang klan berikutnya.","7071":"Perang Klan Seri","7072":"Klanmu di perang klan ini seri melawan Klan {0}, akhirnya kedua klan berjabat tangan. Berjuanglah untuk menang di perang klan berikutnya.","7073":"Batas pasukan ninja yang tersedia saat ini terlampaui, upgrade klan untuk menambah Pasukan Ninja","7074":"Tidak bisa menarik Ninja saat Perang Klan","7075":"Anggota ini tidak ada di Klan","7076":"Ninjamu telah ditarik","7077":"Klan {0} telah menarik semua Ninja yang dikirim ke Pasukan Ninja","7078":"Peringkat sudah penuh, kamu tidak bisa upgrade","7079":"Jumlah Pasukan Ninja: {0};","7080":"Ninja Peringkat {0}, ninja Level {1} ke atas","7081":"Total Kekuatan: {0}","7082":"Penyegaran harian sudah mencapai jumlah maksimum","7083":"Waktu penyegaran harian 21:00","7084":"Mau menghabiskan {0} Emas untuk menyegarkan toko?","7085":"Menang Tantangan Arena, dapat {0} poin Arena","7086":"Tantangan Arena gagal, dapat {0} poin Arena","7087":"Mau menghabiskan {0} poin Arena untuk membeli {1}?","7088":"Poin Arena kamu tidak cukup","7089":"Hadiah Harian:","7090":"Lantai 40/60/80/100/120","7091":"Lantai 20/50/70/90/110","7092":"Lantai 10/30","7093":"Poin Arena","7094":"Poin yang didapat dari arena bisa dipakai di Pasar Arena","7095":"Hadiah Perang Klan","7096":"Klanmu di perang klan ini seri melawan klan musuh, meski begitu dengan {0} Poin kamu peringkat pertama di perang klan. Atas penampilan heroikmu, hadiah telah dikirim ke kotak suratmu, Silakan diterima. Kami berharap di perang klan berikutnya, di bawah komandomu klanmu akan meraih kemenangan.","7097":"Klan ditingkatkan:","7098":"Anggota maks:","7099":"Ninja maks ikut perang:","7100":"Markas maks:","7101":"Mau menghabiskan {0} emas untuk membeli {1} percobaan Tantangan Arena?","7102":"Perujuk desa sudah penuh, silakan rujuk desa lain","7103":"Jumlah rujukanmu sudah penuh","7104":"Kamu berhasil merujuk temanmu, kami menantikan kamu bertarung bersama temanmu. Silakan terima hadiah rujukanmu.","7105":"Kamu sudah merujuk teman ini","7106":"Tidak bisa merujuk lagi","7107":"Rujukan berhasil","7108":"Rujukan berhasil","7109":"Temanmu berhasil merujukmu dan kamu mendapat Emas sebagai hadiah. Silakan periksa hadiahnya","7110":"Mau membagikannya di facebook dan mendapat tambahan hadiah 20 Emas?","7111":"Event Tangkap ninja di Gubuk Ninja dimulai sekarang, periode event {0}__{1}, kami mengajak pemain ikut dan bersenang-senang!","7112":"Event Tangkap ninja di Gubuk Ninja telah berakhir, terima kasih atas partisipasinya, hadiah untuk 10 pemain teratas sudah dikirim!","7113":"Ninja Kelas-S datang! {0} adalah putra ramalan, kamu telah menangkap ninja sangat kuat {1}!","7115":"Ninjutsu Kelas-S datang! {0} telah mempelajari ninjutsu sangat kuat {1}!","7114":"Ninja Kelas-SS datang! {0} adalah putra ramalan, kamu telah menangkap ninja sangat kuat {1}!","7116":"Ninjutsu Kelas-SS datang! {0} telah mempelajari ninjutsu sangat kuat {1}!","7117":"Silakan lepas perlengkapan dari ninja sebelum menggabungkan/fusi","7118":"Jangan pakai ninja yang ada di formasi Medan Perang","7119":"Jangan pakai ninja yang ada di formasi Arena","7120":"Jangan pakai ninja yang ada di formasi Perang Ninja Besar","7121":"Jangan pakai ninja yang ada di formasi Perang Klan","7122":"Capai VIP2 Untuk membelinya","7123":"Silakan lepas kostum dari ninja sebelum menggabungkan/fusi","7124":"Kamu mendapat kostum baru","7125":"Kostum sudah dipakai","7126":"Kostum sudah dilepas","7127":"Ganti nama","7128":"Ganti Nama Panggilan","7129":"Nama hanya bisa diganti sekali dalam 5 hari.","7130":"Masukkan namamu","7131":"Konfirmasi","7132":"Ganti Nama Klan","7133":"Nama klan hanya bisa diganti sekali dalam 5 hari.","7134":"Nama berhasil diganti！","7135":"Nama klan berhasil diganti！","7136":"Kontribusi","7137":"Mata uang yang didapat di perang guild bisa ditukar dengan item di toko guild.","7138":"Hadiah Harian Arena","7139":"Kamu bermain bagus di Arena kemarin. Ini hadiah arena harianmu!"},"ja":{"-1":"不明なエラー","1":"今日は誰を捕まえようかな???","2":"何百人もの忍者の中で、僕は捕まるのかな…","3":"報告します!四代目火影が僕の後ろにいます!","4":"確率はたったの1%、僕のはずがないよ!","5":"隠れて~隠れて~また隠れるよ ^O^","6":"捕まった人がみんなに夕食をおごること!","7":"チョウジは丸いから捕まっちゃった :)","8":"助けて!僕を捕まえないで!","9":"あの忍者キャッチャー、怖いな…","10":"マダラを捕まえて…その間に僕たちは逃げるよ。","11":"静かだな…ねえ、こっちを見て!","12":"ずるい!Aクラスの忍者は脱出スキルが使えるなんて!","13":"キャッチャーが来たらリーの背中に乗ろう ^O^","14":"まずい…キャッチャーはまだ挑戦できる…","15":"影分身も捕まるのかな?","16":"しーっ…声を小さく、見つかっちゃうよ!","17":"誰がしゃべってるの?うるさいよ!","18":"Sクラスの忍者がどんどん捕まっていく…","19":"僕の後ろに隠れても逃げられないよ…","20":"退屈だな…早く僕を捕まえてよ!","21":"外に出たいな~ここは空気がこもってるよ!","100":"持ち物がいっぱいです。報酬を受け取るには持ち物を整理してください","101":"持ち物がいっぱいです。報酬を受け取るには持ち物を整理してください","102":"持ち物がいっぱいです。報酬を受け取るには持ち物を整理してください","103":"持ち物がいっぱいです。報酬を受け取るには持ち物を整理してください","104":"持ち物がいっぱいです。報酬を受け取るには持ち物を整理してください","994":"装備が足りません","995":"アイテムが足りません","996":"素材が足りません","997":"装備がいっぱいです。倉庫を整理してください","998":"アイテムがいっぱいです。倉庫を整理してください","999":"素材がいっぱいです。倉庫を整理してください","1000":"バッグがいっぱいです。先に持ち物を整理してください","1001":"サーバーはメンテナンス中です","1002":"サーバーが満員です。後でログインしてください","1004":"フレンドを追加しました","1005":"対象のプレイヤーが存在しません","1006":"フレンドを削除しました","1007":"{0}{1}を獲得しました","1008":"{0}ゴールドを獲得","1009":"{0}シルバーを獲得","1010":"{0}EXPを獲得 ","1011":"消費 {0} {1}","1012":"消費 {0} ゴールド","1013":"消費 {0} シルバー","1014":"名前の長さが正しくありません","1015":"名前に使えない文字が含まれています","1016":"その名前はすでに使われています","1017":"バッグがいっぱいで外せません","1018":"完了できるクエストの上限に達しました","1019":"レベルが足りません","1020":"ゴールドが足りません","1021":"チャクラが足りません","1022":"無料ガチャを使い切りました","1023":"無料の宝探しを使い切りました","1024":"挑戦回数を使い切りました","1025":"最大レベルに達しました。建物をアップグレードしてください","1026":"無料の宝探しを使い切りました","1027":"所持できる忍者の上限に達しました","1028":"忍者の枠がいっぱいです。忍者はメールボックスに送られます","1029":"忍者の合成レベルはレベル{0}を超えられません","1030":"メールを送信しました","1031":"装備を分解しました","1032":"装備を合成しました","1033":"スタミナが足りません","1034":"フレンドの上限に達しました","1035":"ブラックリストがいっぱいです","1036":"このフレンドはすでに登録されています","1037":"メールを削除しました","1038":"強化レベルは村のレベルを超えられません","1039":"{0}の装備を保管するため、装備欄を空けてください","1040":"バッグがいっぱいです。報酬はメールボックスに送られます","1041":"{0}は温泉に入っています. . . 邪魔しないでください","1042":"添付アイテムが未受け取りです。本当に削除しますか?","1043":"ネットワークが不安定です。もう一度接続してください","1044":"ネットワークに接続できません。インターネット設定を確認してください","1045":"{0}が完了しました","1046":"サーバーはメンテナンス中です。メンテナンス終了後にログインして報酬を受け取ってください。","1047":"アカウントからログアウトしますか?","1048":"新しいバージョンがあります。ゲームを更新してログインし、報酬を受け取ってください。","1049":"ようこそ、村長!","1050":"村長、ずっとお待ちしておりました\\^o^/ 先代の火影が亡くなってから、村長を務められる者はいませんでした。新しい中忍試験ももうすぐです。上忍たちが村の威信を取り戻すお手伝いをします。あなたは歴代最高の火影になるでしょう!","1051":"イベント報酬","1052":"イベント報酬をメールボックスに送りました。確認してね~","1053":"尾獣戦の報酬","1054":"村長、あなたは尾獣の襲撃を見事に退け、{0}のダメージを与えて{1}位になりました。五大国はこの戦いの報酬を授与します。「{3}尾チャクラ」を{2}個獲得しました。これからも忍の世界の平和を守ってください!\n  \n他の忍者の報酬報告です: \n1位の{4}は「十尾チャクラ」を{6}個受け取りました\n2位~5位の{7}は「十尾チャクラ」を{9}個受け取りました\n  \n尾獣が落とした「ダイヤ」を{11}個拾った忍者が他に10人います: {12}\n  \n今後のご活躍をお祈りします!","1055":"尾獣戦の大賞","1056":"村長、尾獣との戦い、本当に見事でした!五大国は最大の敬意を表し、功績に対して「十尾チャクラ」を{1}個授与します。これからも私たちの守り神でいてください!\n  \n六道の力があなたとともにありますように!","1057":"尾獣戦のサプライズ","1058":"村長、あなたは私たちの幸運の神です!過酷な戦いで尾獣から「ダイヤ」を{1}個手に入れるとは本当に幸運でした。エピック装備の鍛造をお忘れなく!\n  \n幸運の女神があなたとともにありますように!","1059":"大忍界大戦 略奪報告","1060":"ご主人様!我が略奪部隊は大忍界大戦で「{0}」を倒し、{1}コインを奪いました。あなたの名は世界中に知れ渡りました!","1061":"ご主人様!我が略奪部隊は「{0}」に包囲されました。激戦でしたが、{1}コインを奪いました。次はもっと頑張ります!","1062":"精錬に成功しました","1063":"精錬石が足りません。大忍界大戦で入手してください","1064":"精錬の最大レベルに達しました","1065":"月額カード 100ゴールド","1066":"村長!月額カード{0}ゴールドの報酬です!あと{1}日間受け取れます。","1067":"ゴールドの購入に成功しました","1068":"ゴールドの購入に失敗しました","1069":"挑戦を始めるには忍者を9人配置する必要があります","1070":"近いレベルのプレイヤーが少なすぎます。後でもう一度挑戦してください","1071":"シーズン終了まであと日","1072":"1. 挑戦ごとにスタミナ5と忍者9人が必要です","1073":"2. レベルが近いプレイヤーとのみ対戦できます","1074":"3. レベルとランキングが高いほど報酬が増えます","1075":"4. 勝利するとバトルポイントを獲得します。バトルポイントが高いほどランキングが上がります","1076":"5. 新シーズンは毎月1日に始まり、新シーズン開始時に前シーズンの報酬を受け取れます","1077":"第1戦","1078":"第2戦","1079":"第3戦","1080":"100以上","1081":"初代","1082":"二代目","1083":"三代目","1084":"四代目","1085":"BP 1~200","1086":"BP 201~400","1087":"BP 401~600","1088":"BP 600超の範囲で下位50%未満","1089":"BP 600超の範囲で上位50%~10%","1090":"BP 600超の範囲で上位10%","1091":"BP 600超の範囲で4位","1092":"BP 600超の範囲で3位","1093":"BP 600超の範囲で2位","1094":"BP 600超の範囲で1位","1095":"おめでとうございます!前シーズンの戦場で素晴らしい成績を収めました。報酬をどうぞ!","1096":"合成","1097":"忍者を入れる","1098":"同じ品質の忍者3人を合成すると、より高品質の忍者になる可能性があります","1099":"戦闘中の忍者は選べません","1100":"新しい忍者のレベルは1になります","1101":"合成結果","1102":"合成する","1103":"URの忍者は合成できません","1104":"合成するには忍者を3人選ぶ必要があります","1105":"再鍛造","1106":"装備を入れる","1107":"同じ品質の装備3つを再鍛造すると、より高品質の装備になる可能性があります","1108":"忍者が装備中のものは選べません","1109":"新しい装備のレベルは1になります","1110":"再鍛造の結果","1111":"再鍛造","1112":"忍者が装備中のものは再鍛造できません","1113":"URの装備は再鍛造できません","1114":"再鍛造するには装備を3つ選ぶ必要があります","1115":"合成する前に忍者から装備を外してください","1116":"条件に合う装備がありません!","1117":"ソウルフュージョン済みの忍者は使えません","1118":"強化済みの装備は使えません","1119":"クラン名には英字と数字のみ使えます","1120":"まだクランに加入していません","1121":"UR忍者を確定入手するには上級捕獲が{0}回必要です","1999":"今日の塔挑戦回数をすべて使い切りました。","2000":"ステージ{0}まで挑戦し、合計{1}EXPを獲得しました。下忍試験を終了しますか?","2001":"今日の塔挑戦回数をすべて使い切りました。VIP{0}は1日{1}回挑戦できます。","2002":"{0}ゴールドを使って高速戦闘しますか?","2003":"もう誰もあなたを止められません!下忍試験の最高レベルは150です。新しいレベルをお楽しみに!","2004":"{0}ゴールドを使ってクールダウンを解除しますか?","2005":"クールダウンはあと{0}時間です。{1}ゴールドを使って解除しますか?","2006":"{0}をすぐに分解しますか?","2007":"建物をアップグレードして新しいレベルを解放しましょう","2008":"入る","2009":"次の階の敵のEXP:","2010":"合計EXP:","2011":"次の階へ","2012":"高速戦闘","2013":"終了","2014":"OK","2015":"今日の残り挑戦回数:","2016":"一時\n退出","2017":"宛先:","2018":"内容: ","2019":"手紙を書く","2020":"強化前","2021":"強化後","2022":"精錬前","2023":"精錬後","2024":"最大レベルに達しました","2025":"Lv","2026":"すべてのクエストを無料で更新できます","2027":"後","2028":"無料回数","2029":"本日完了","2030":"ゴールド","2031":"クールダウン","2032":"消費","2033":"分解すると: ","2034":"階","2035":"このショップで購入するにはVIP5が必要です","2101":"選択をタップ","2102":"メールアドレスの形式が正しくないか、すでに使われています。もう一度入力してください","2103":"パスワードが間違っています。もう一度入力してください","2104":"登録に成功しました","2105":"サーバーに接続できませんでした。もう一度お試しください。","2106":"再試行","2107":"新エリア","2108":"満員","2109":"あと{0}ゴールド購入するとVIP{1}になります","2110":"特典","2111":"報酬","2112":"アリーナランキング","2113":"クラン {0}","2114":"戦闘力","2115":"アカウントが存在しないか、パスワードが間違っています","2116":"アカウントが無効です","2117":"アカウントはすでに連携されています","2118":"アカウントはすでに存在します","2119":"このサーバーではすでにキャラクターが作成されています","2120":"アカウントを{0}に連携しますか?","2121":"アカウントの連携に成功しました","2122":"連携に失敗しました。アカウント{0}はすでに使用されています。このアカウントでログインするとデータが失われます。よろしいですか?","2123":"本日の残り","2124":"1日の上限に達しました","2125":"{0}ゴールドを使ってリセットしますか?(本日{1}回リセット済み)","2126":"本日は{0}回リセットしました。VIPレベルを上げるとリセット回数が増えます","2127":"ログインに失敗しました。もう一度お試しください。","3001":"シルバーが足りません。{0}ゴールドを使って{1}シルバーに交換しますか?","3002":"スタミナが足りません。{0}ゴールドを使って{1}スタミナを購入しますか?","3003":"シルバーの購入上限に達しました","3004":"スタミナの購入上限に達しました","3005":"{0}ゴールドを使って{1}シルバーに交換しますか?","3006":"{0}ゴールドを使って{1}スタミナを購入しますか?","3007":"注入にはあと{0}チャクラが必要です","3008":"建物をアップグレードするには村がレベル{0}に達する必要があります","3009":"左の忍者を選んでください","3010":"忍者のレベルは村のレベルを超えられません","3011":"同じ忍者にEXPを移すことはできません","3012":"対象の忍者の品質が低すぎます","3013":"尾獣スキルは未解放です","3014":"所持できる忍者の上限に達しました","3015":"建物は最高レベルに達しました","3016":"アップグレード素材が足りません","3017":"{0}ゴールドを使って{1}の枠を解放しますか?","3018":"{0}シルバーを使って{2}時間で{1}EXPを獲得しますか?","3019":"温泉の旅を終了しますか?今すぐ終了すると何も得られません","3020":"この3つのポジションを調整しますか?","3021":"{0}ゴールドを使って{2}時間で{1}EXPを獲得しますか?","3022":"おめでとうございます!{0}は{1}EXPを獲得しました! ","3023":"攻撃: 与えるダメージ","3024":"防御: 受けるダメージ","3025":"HP: HPが0になると忍者は倒れます","3026":"敏捷: 先に攻撃し、攻撃を回避します","3027":"{0}EXPを移しました","3028":"必要なレベルに達していません","3029":"忍者が装備に必要なレベルに達していません","3030":"報酬クエストを更新しました!","3031":"{0}をレベル{1}にアップグレード","3032":"VIP3は戦闘シーンをスキップできます","3033":"スタミナを{0}獲得","3034":"{0}-{1}をクリアするとこのスキルが解放されます","3035":"{1}を{0}獲得","3036":"{0}はLv{1}で解放","3037":"新しい忍術を修行して{0}と入れ替えますか?","3038":"新しい尾獣の力を注入して{0}と入れ替えますか?","3039":"新しい口寄せスキルを修行して{0}と入れ替えますか?","3040":"{1}を{0}に入れ替えますか?","3041":"今はスタミナを受け取れません","3042":"移せる血継限界がありません","3043":" 合成すると左側の{0}のスキルは消えます。先にスキルを移さずに合成しますか?","3044":"今日の略奪回数をすべて使い切りました。VIPレベルを上げるとさらに略奪できます。","3045":"{0}ゴールドを使って{1}回掃討しますか?","3046":"{0}||を所持しているのでソウルフュージョンできます","3047":"レベル{0}にアップグレード","3048":"ソウルフュージョン上限+{0}","3049":"複数の戦闘用忍者を同時に移すことはできません","3050":"一度に最大5人まで移せます","3051":"15人の忍者を配置できます。木ノ葉の守衛を配置しましょう","3052":"隣り合う色が同じだと能力が上がります。木ノ葉の見張りを配置しましょう ","3053":"赤が2つ並ぶと攻撃が10上がります!特定の忍者はコンボスキルを発動できます。","3054":"ステージ{0}-{1}はロックされています","3055":"尾獣の怒りイベントはまだ始まっていません","3056":"尾獣は逃げ去りました。また次回お越しください","3057":"{0}ゴールドを使ってすぐに挑戦しますか?","3058":"おめでとうございます!大賞が当たりました!\n \n冗談じゃありません!\n \n何だと思いますか?","3059":"今日の残り回数:  ","3060":"大忍界大戦は終了しました。リスタートを押すと再び戦争を始められます。","3061":"{0}コインを使って{1}を購入しますか?","3062":"コインが足りません","3063":"{0}コインを使ってミステリーショップをすぐに更新しますか?","3064":"{0}コインを使ってミステリーショップを更新しますか?","3065":"倒れた忍者3人で戦うことはできません","3066":"略奪部隊を派遣しました。略奪が終わると自動的に戻ります。","3067":"今日の残り略奪回数: ","3068":"大忍界大戦は終了しました。もう一度始めてください。","3069":"今日の大忍界大戦の回数を使い切りました。VIP{0}にアップグレードすると毎日{1}回戦えます。","3070":"すべての忍者が倒れました。リスタートしてください。","3071":"おめでとうございます!忍者ハントで通常捕獲を5回達成しました。報酬をどうぞ!","3072":"おめでとうございます!忍者ハントで上級捕獲を3回達成しました。報酬をどうぞ!","3073":"おめでとうございます!忍者ハントで10連捕獲を3回達成しました。報酬をどうぞ!","3074":"おめでとうございます!忍者修行で通常修行を5回達成しました。報酬をどうぞ!","3075":"おめでとうございます!忍者修行で上級修行を2回達成しました。報酬をどうぞ!","3076":"おめでとうございます!終わりなき略奪で略奪を20回達成しました。報酬をどうぞ!","3077":"おめでとうございます!思わぬ幸運で宝の奪取を5回達成しました。報酬をどうぞ!","3078":"おめでとうございます!口寄せ学校で口寄せスキルの修行を3回達成しました。報酬をどうぞ!","3079":"先週のアリーナでの活躍は見事でした。忍者カードの報酬をどうぞ!","3080":"おめでとうございます!勇気の戦いでアリーナ戦を5回達成しました。報酬をどうぞ!","3081":"おめでとうございます!「報告!試験シーズン」イベントで数十ステージをクリアしました。報酬をどうぞ!","3082":"おめでとうございます!九尾チャクラ無料プレゼントで尾獣の注入を3回達成しました。報酬をどうぞ!","3083":"おめでとうございます!報酬クエストの呼びかけで報酬クエストを35回達成しました。報酬をどうぞ!","3084":"おめでとうございます!「チャージでSランク忍者をゲット」イベントで高額チャージを達成しました。特別賞をどうぞ!","3085":"おめでとうございます!「チャージでSランク忍者をゲット」イベントでトップ10に入りました。Sランク忍者の賞品をどうぞ!","3086":"サーバーオープン記念ゴールドプレゼントへのご参加ありがとうございます。100ゴールドをどうぞ!","3087":"更新には{0}コインが必要です","3088":"★5になると|の忍者にアップグレードできます","3089":"忍者のグレードが限界に達しました","3090":"★4の後に限界に達します","3091":"グレードポイントが{0}増加","3092":"ニンジュツ学校 レベル{0}\nレベル{0}の忍術を習得できます","3093":"口寄せ学校 レベル{0}ではレベル|{1}|の口寄せスキルを習得できます","3094":"{0}の{1}を売って{2}シルバーを獲得しますか?","3095":"●  ニンジャたたきでは毎回忍者が20回現れます。\n  忍者が去る前に6回たたきましょう!","3096":"●  ニンジャたたきが始まると、忍者の頭上に\n さまざまなアイテムが現れます。欲しいアイテムは\n  忍者をタップして奪いましょう!  \n       \n●  上級素材がたまに現れるので、\n  見逃さないで。ダイヤ、尾獣チャクラ袋、\n  URスクロール、十尾チャクラが手に入るかも!","3097":"● 上級忍者試験が始まるたびに、最下層からか\n  中間層から始めるかを選べます。\n  どちらを選んでも、すべての階の報酬を\n  受け取れます。","3098":"● 各プレイヤーが尾獣に与えたダメージは\n      合計されます。イベント終了1時間後、\n      ダメージ上位5人に十尾チャクラ、\n       尾獣チャクラ袋、URスクロールボックスが贈られます","3099":"● イベントが始まると、プレイヤーは\n     サーバー戦に参加して\n     尾獣に挑戦できます。\n     倒れた場合は、クールダウンが\n     終わるまで再挑戦できません。","3100":"● 配置した15人の忍者の中には、特別な\n  スキルの組み合わせを作れるものがいます。\n  成立した組み合わせはすべてここに表示されます。         \n● 成立したスキルの組み合わせは戦闘で\n  効果を発揮し、対応する能力を上げたり、\n  援護攻撃を発動したりします。","3101":"● 各忍者は4種類のチャクラを持ちます。\n  同じ色のチャクラがつながると、戦闘で\n  能力ボーナスを得られます。つながる色が多いほど\n  強力になります。       \n● 中央の3人はデプロイ画面でのみ調整できます。\n  残りの12人は自由に調整できます。","3102":"● 忍者をタップして挑戦を始めます。毎日10回\n  挑戦できます。勝つとランクが上がり、\n  負けても変わりません。  \n       \n●  報酬はランキングに応じて毎日送られます。\n  報酬にはお金、素材、忍者の宝箱が含まれます。\n  上級忍者と交換したいなら、毎日報酬を\n  受け取るのを忘れずに。","3103":"ラーメン屋では毎日12:00~14:00と\n18:00~20:00にスタミナを50配ります。\nお見逃しなく!","3104":"秘密を教えてあげる。ラーメンを食べる忍者の多くは\nシルバーを持っているの。だから会計のときを\n狙って奪うチャンスよ。\nやり方は聞かないでね…","3105":"●  1回の戦闘に忍者を3人送れます。\n  1番目の忍者が先に戦い、3番目が最後に戦います。\n       \n●  最強の忍者を1番目に置くのがおすすめです。  \n 戦闘によっては1番目の忍者しか戦えません。","3106":"●  報酬クエストは30分ごとに5件更新されます。\n  ランクの異なるクエストを達成すると\n  もらえるシルバーの量が変わります。","3107":"●  毎日、報酬クエストを5・10・15回達成すると、\n 20・40・60ゴールドを受け取れます。合計120ゴールド!\n  ","3108":"●  スタートを押すと、戦闘で強敵と遭遇します。\n勝つとコインを獲得できます。忍界大戦中は忍者のHPが\n回復しません。すべての忍者が倒れると大忍界大戦は\n自動的に終了します。 ","3109":"●  Lv.10以上の忍者のみ大忍界大戦に参加できます。\n3人の部隊を略奪に送れます。コインはプレイヤーの\n メールボックスに送られ、さまざまなエピック報酬と交換できます。","3110":"● 影忍者の間で忍者に挑戦するには、必要なレベルに達している必要があります。\n  挑戦バーが100に達すると勧誘できます。\n       \n● システムは強さに応じてプレイヤーをマッチングします。\n  チームを更新し続けて、より強い忍者を探しましょう!","3111":"● B・C・Dランクの忍者は通常捕獲で簡単に手に入ります。\n   A・Sランクの忍者は捕獲から逃げるかもしれません!\n       \n● 上級捕獲は通常よりも優れた捕獲道具を使います。\n  B・A・S・SS・SSS・URランクの忍者を捕まえられます。  \n       \n● 特別捕獲ではB・A・S・SS・SSSランクの忍者を10人獲得できます。\n  運が良ければ伝説のURランク忍者が出るかも!\n\n● 上級捕獲50回または特別捕獲5回を積み重ねると、\n  ランダムなUR確定忍者を1人受け取れます!","3112":"● 左の忍者を選びます。この忍者のEXPを右の忍者に\n移せます。EXPを移すと左の忍者は\n消えてしまいます","3113":"● 左の忍者のEXPを吸収すると、右の忍者のグレードが  \n    上がります。星が多いほど能力が高くなります。  \n    ★5になると忍者の色が変わります。各忍者は\n    一度だけ色を変えられます。","3114":"● 左側には右側と同じ忍者のみ選べます。\n  左の忍者は融合後に消えます。","3115":"● 同じ忍者同士のみソウルフュージョンできます。\n  融合すると忍者の能力が上がります。 \n  同じDランクの忍者は10回融合できます。\n  同じURランクの忍者は20回融合できます。\n  ","3116":"● 左側にはスキルを持つ忍者のみ表示されます。\n  一度に1つのスキルを移せます。\n  ","3117":"● 右のスキル枠をタップして、スキルを移した後の\n  場所を選びます。その場所にすでにスキルがある場合、\n  元のスキルは入れ替わります。","3118":"  ●  口寄せスキルの習得は大蛇丸の気分次第です。\n  同じ口寄せ獣が2体そろうと、上級口寄せスキルを\n  習得できます。3体そろうと、Sランクの口寄せスキルを\n  習得できます!\n  ●  上級修行を使うと、Sランクの口寄せスキルが\n  出やすくなります!  \n ","3119":"●  尾獣スキルの注入には、対応する尾獣のチャクラが必要です。\n  チャクラを集めたいなら、世界中の人柱力に挑戦しましょう!\n  ","3120":"● 各尾獣には4つの固有の尾獣スキルがあります。\n  ステージをクリアすると対応する尾獣スキルが解放されます。 \n       \n ● 尾獣スキルの注入を押すたびに、システムが解放済みの\n  スキルをランダムに選んで忍者に注入します。\n  ","3121":"● 8時間の温泉で忍者のEXPが急速に増えます!\n  \n       \n● プレミアム温泉はEXPがさらに増え、追加効果も発動し、\n  温泉に入った全員にEXP20%ボーナスが付きます!","3122":"●  各忍者には5つの忍術枠があります。枠をタップして  \n 修行を押すと、その枠に新しい忍術を習得できます。\n       \n● B・C・Dランクの忍術は通常修行で入手できます。\n  S・Aランク、さらには伝説のSランクの忍術は\n  上級修行で入手できます。","3123":"無料の通常修行は毎日5回できます。\n上級修行は上級スキルが出やすくなります!\n  ","3124":"● 忍者同士の愛憎はとても複雑です。\n  同じコンボスキルを持つ忍者を編成に入れるのが最良の選択です。\n        \n● 戦闘中に全忍者の能力を上げるコンボスキルもあれば、\n  援護攻撃を発動するコンボスキルもあります!\n  ","3125":"● すべてのコンボスキルがここに表示されます。?マークは\n  そのコンボスキルの忍者を1人も持っていないという意味です。\n  \n       \n  ● 新しい忍者を入手するたびに、その忍者に関連する\n  コンボスキルが見えるようになります。","3126":"指定された忍者を所持するとコンボスキルが自動的に解放されます","3127":"能力","3128":"忍術","3129":"血継限界","3130":"口寄せ","3131":"尾獣","3132":"品質:","3133":"チャクラ","3134":"「プレミアム温泉が有効です。獲得EXP20%アップ","3135":"マイ温泉:","3136":"無料回数","3137":"今日の無料回数 ","3138":"忍者村レベル:","3139":"現在のスタミナ:","3140":"忍者の最大レベル:","3141":"解放する建物: ","3142":"レベル","3143":"EXP","3144":"評価:","3145":"消費:","3146":"無料更新:","3147":"ダメージ:","3148":"忍術:","3149":"効果:","3150":"尾獣の怒り通知","3151":"スタミナ全回復通知","3152":"12:00と18:00にスタミナを受け取れます","3153":"鍛造完了通知","3154":"毎日の更新時刻 21:00","3155":"あなたの順位:","3156":"通常捕獲","3157":"上級捕獲","3158":"特別捕獲","3159":"{0}後に無料で捕獲できます","3160":"自分の順位:","3161":" ","3162":"をあなたが倒しました。","3163":"をあなたが倒しました。順位が上がりました: ","3164":"をあなたが倒しました。","3165":"をあなたが倒しました。順位が上がりました: ","3166":"があなたを倒しました。","3167":"があなたを倒しました。順位が下がりました:","3168":"今日の挑戦回数:","3169":"隣り合う忍者の色が同じだと、戦闘で全忍者の能力が上がります","3170":"編成内の忍者が特別な関係を持つと、コンボスキルが発動します","3171":"達成したコンボスキル","3172":"攻撃","3173":"防御","3174":"HP","3175":"敏捷","3176":"次の挑戦まで","3177":"尾獣チャクラ: ダメージに応じて","3178":"十尾チャクラ: ダメージ上位5人","3179":"ダイヤ: ランダムな幸運の10人","3180":"ランキング","3181":"名前","3182":"与えたダメージ","3183":"自動完了","3184":"獲得","3185":"スタミナ消費","3186":"敵の編成","3187":"ステージ報酬","3188":"獲得できる報酬","3189":"EXPを移す     ","3190":"融合は同じ忍者同士に適用されます","3191":"シルバー","3192":"忍の世界で広く使われる通貨","3193":"ゴールド","3194":"最も価値のある通貨。その輝きは誰もを魅了します。","3195":"スタミナ","3196":"忍者EXP","3197":"忍者村EXP","3198":"忍者村のEXP。建物の解放と装備強化の上限に影響します","3199":"コイン","3200":"大忍界大戦のミステリーショップでアイテムと交換できます ","3201":"グレード:","3202":"グレードポイント: ","3203":"使用レベル: ","3204":"部位:","3205":"武器","3206":"頭","3207":"胴","3208":"足","3209":"{0}ダメージ:","3210":"スキル効果: ","3211":"持続ターン数: ","3212":"発動タイミング: ","3213":"発動率: ","3214":"制限: ","3215":"1戦闘につき{0}回発動します","3216":"戦闘開始前","3217":"相手の攻撃を受けたとき","3218":"プレイヤーが攻撃したとき","3219":"プレイヤーが倒れたとき","3220":"[内容]","3221":"12年後. . .","3222":"忍者の村に新しい名前がつきました","3223":"人々はこの地をこう呼びます","3224":"村の名前を入力してください","3225":"新しい火影が{0}後に誕生します! ","3226":"● デイリーランキング報酬:\n1~3位: URランクカードボックス多数、金の延べ棒、鉄の延べ棒、シルバー、秘伝の忍者修行スクロール\n4~10位: URランクカードボックス多数、金の延べ棒、鉄の延べ棒、シルバー、秘伝の忍者修行スクロール\n11~20位: SSSランクカードボックス多数、金の延べ棒、鉄の延べ棒、シルバー、秘伝の忍者修行スクロール\n21~100位: SSSランクカードボックス多数、銀の延べ棒、鉄の延べ棒、シルバー、秘伝の忍者修行スクロール\n101~1000位: SSランクカードボックス若干、銀の延べ棒、鉄の延べ棒、シルバー、秘伝の忍者修行スクロール\n1001~5000位: Sランクカードボックス少々、銀の延べ棒、鉄の延べ棒、シルバー、秘伝の忍者修行スクロール\n5001位以下: Aランクカードボックス少々、鉄の延べ棒、石と木材","3227":"● 上級捕獲と特別捕獲で特定のUR忍者を捕まえられる確率が\n 1%上がります。\n\n● 上級捕獲ではB・A・S・SS・SSS・URランクの忍者を捕まえられます。  \n       \n● 特別捕獲は上級捕獲を自動で10回行います。\n\n● 上級捕獲50回または特別捕獲5回を積み重ねると、\n  特定のUR忍者を1人確定で受け取れます!","3300":"おめでとうございます!チャージイベントで高額チャージを達成しました。特別賞をどうぞ!","3301":"おめでとうございます!10月スーパーフェスティバルイベントを達成しました。特別賞をどうぞ!","3302":"● 神忍者の塔が始まるたびに、最下層からか\n  中間層から始めるかを選べます。\n  どちらを選んでも、すべての階の報酬を\n  受け取れます。","4000":"わっ!降ろして、僕は景品じゃないよ!","4001":"アームに気をつけて、額当てを磨いたばかりなんだ!","4002":"ちょっと、そんなに揺らさないで、目が回る!","4003":"高いところは苦手なんだ…そんなに持ち上げないで!","4004":"離して!今日はまだ修行が残ってるんだ!","4005":"これって新しい火影の試験?誰も教えてくれなかったよ!","4006":"今回は捕まったけど、次はもっと強くなるからな!","4007":"あはは、くすぐったい!やめてよ!","4008":"優しくしてね、僕はレアな忍者なんだから!","4009":"今日の運の良い人は誰かな?僕じゃないといいな!","4010":"お昼ご飯が冷めちゃう…早くして!","4011":"ねえ、お昼寝中だったのに!どうして僕を選ぶの?","4012":"ちゃんと働くから、大事にしてね。","4013":"落とさないでね!僕の骨は鋼じゃないんだ!","4014":"一流の忍者は慌てない…うわー、慌ててる!","4015":"ここからの眺め、意外と悪くないね。","4016":"いい目をしてるね、みんなの中から僕を選ぶなんて!","4017":"僕に合ういい編成を用意してくれてるといいな。","4018":"待って、まだ友達にお別れを言ってないよ!","4019":"新しい村?いい感じだね!","4020":"ん、ラーメンの匂いがする。先にそこへ行かない?","4021":"見た目より軽いんだよ、本当に!","4022":"しっかり掴んでね、アームは滑りやすいから!","4023":"この日のために一晩中修行したんだ!","4024":"任務に行くの?準備はできてるよ!","4025":"小さいからって甘く見ないでよ!","4026":"今日もまたクレーンゲームか…","4027":"僕のサンダルを大切にしてね。","4028":"うわ、うわ、うわ、動いてる!","4029":"やっと!一日中ここで待ってたんだ!","4030":"他の忍者じゃなくて、僕を選んで!","4031":"怖くないよ。まあ、ちょっとだけ。","4032":"信じてよ!僕は最強になるんだ!","4033":"このアーム、狙いが下手じゃない?","4034":"君に幸運を運ぶよ、見ててね!","4035":"みんなが見てる…恥ずかしいな!","4036":"おやつ持ってる?お腹すいたよ。","4037":"こんな一日にするつもりじゃなかったのに。","4038":"見て、僕飛んでるよ!","4039":"しーっ…僕がどこへ行くか、他の人には内緒だよ。","4040":"ボスのために頑張るよ!","4041":"ねえ、天井が低いから気をつけて!","4042":"捕まるのって運がいいのかな?そう思う!","4043":"強くなっても僕のこと覚えててくれる?","4044":"大丈夫、逃げないよ…たぶんね。","4045":"アームが冷たいよ!温めてくれない?","4046":"チームでいい場所を選んでね。","4047":"火影様が見てるって聞いたよ…","4048":"行こう!冒険が待ってる!","4049":"役に立つって約束するから、チャンスをちょうだい!","4050":"しまった、巻物が落ちた!","4051":"乗せてくれてありがとう、楽しかった!","4052":"気をつけて、ここはちょっとくすぐったいんだ…","4053":"僕を選んでくれたら、二倍頑張って修行するよ!","4054":"今の聞いた?この機械もお腹すいてるみたい。","4055":"僕の分身の方がこういうの得意なんだ。","4056":"もう一回だけ!もう一度捕まえて!","4057":"そっとね、それはお気に入りの服なんだ!","4058":"わあ、今日は村に忍者がいっぱいだ!","4059":"戦えるし、走れるし、ラーメンも作れるよ!","4060":"任務のあとはご飯を忘れないでね!","4061":"ここは風が気持ちいいな…","4062":"がっかりさせないって約束するよ!","4063":"ねえ、そこは僕の場所だよ!もう少しいさせて!","4064":"スカウトされるには最高の日だね!","4065":"まだ着かない?この道のり長いね。","4066":"みんなに僕の実力を見せてやる!","4067":"先生には捕まったこと内緒にしてね。","4068":"今、あっちにレアな忍者がいた気がする!","4069":"本物の忍者は何にでも耐える…このアームにもね!","4070":"次は僕が君を捕まえてやる!","4071":"頑張ってね、相棒!","4072":"ねえ、あそこに光ってるのは金かな?","4073":"安心して、僕がいればこの村は安全だよ!","4074":"ふかふかのベッドが待ってるといいな。","4075":"みんなによろしく伝えてね!","4076":"アームの扱いが上手だね!","4077":"新しい冒険の時間だ!","4078":"戦場で会おう!","4079":"もう僕の番?先にストレッチさせて!","4100":"ああ、この温泉は最高だ。","4101":"お湯の温度がちょうどいいね。","4102":"一日中ここにいられるよ…","4103":"疲れた筋肉がやっとほぐれてきた。","4104":"修行のあとの温泉は格別だね。","4105":"湯気のおかげで全部が穏やかに感じる。","4106":"星を見て、今夜はきれいだよ。","4107":"のんびりするだけで経験値がたくさん入るよ!","4108":"みんな、お湯をきれいに使おうね。","4109":"ここは静かで、眠ってしまいそう。","4110":"ああ、悩みが溶けていくよ。","4111":"温かいお風呂とおやつ、最高の人生!","4112":"もう強くなった気がする!","4113":"気をつけて、床が滑りやすいよ!","4114":"火影様がここを勧めてくれたんだ。","4115":"この休憩のあと、もっと修行を頑張るよ。","4116":"山の景色がとてもきれいだね!","4117":"みんな、水分補給を忘れないでね。","4118":"このあとトランプでもどう?","4119":"スタミナを回復するならここが一番だね。","4120":"あと一時間はここにいたいな。","4121":"温泉の泡が心地いいね。","4122":"ゆっくり浸かるにはいい日だね。","4123":"ここのみんなは幸せそうだね。","4124":"ああ、どんな任務よりこっちの方がいいや。","4125":"今度は友達も連れてこよう。","4126":"温かいお湯に浸かるのが一番だね。","4127":"ここでちょっと昼寝しようかな。","4128":"お茶が一杯あれば完璧なのに。","4129":"今日はお湯の量がちょうどいいね。","4130":"チャクラが回復していくのを感じるよ。","4131":"ここにいると戦いを忘れられるよ。","4132":"急がなくていいよ、のんびりが一番だから。","4133":"この村に温泉があって本当によかった!","4134":"しっかり浸かったら修行に戻ろう!","4135":"穏やかすぎて任務を忘れそうだよ。","4136":"温かいお湯が腰の痛みに効くね。","4137":"みんな、また明日も来ようね!","4138":"ああ…生まれ変わったみたい!","5001":"装備グレード | 低| ","5002":"装備グレード 普通","5003":"装備グレード | 高","5004":"強化レベル | 低| ","5005":"強化レベル 普通","5006":"強化レベル| 高","5007":"忍者の質 | 低| ","5008":"忍者の素質 普通","5009":"忍者の素質 | 高","5010":"進行度| 遅い","5011":"進行度 普通","5012":"進行度| 速い","5014":"忍者レベル | 低| ","5015":"忍者レベル 普通","5016":"忍者レベル | 高","5017":"忍術グレード |  低","5018":"忍術グレード | 普通","5019":"忍術グレード | 高","5020":"口寄せスキルグレード|やや低い","5021":"口寄せスキルグレード 普通","5022":"口寄せスキルグレード|やや高い","5023":"尾獣グレード | 低","5024":"尾獣グレード 普通","5025":"尾獣グレード | 高","5026":"デプロイ能力 | 低","5027":"デプロイ能力 | 普通","5028":"デプロイ能力 | 高","5029":"達成コンボ | 少","5030":"達成コンボ 普通","5031":"達成コンボ | 多","5032":"達成融合 | 少","5033":"達成融合 普通","5034":"達成融合| 多","6000":"{0}シルバーを使って装備をレベル{1}に強化しますか?","6001":"B・A・S・SSランクのスクロールを使うと\n忍術スキルを1つ入手できます。通常修行では\n忍術スキルをランダムで1つ入手。スクロール修行では\nスクロールのグレードに応じたスキルを\n100%入手できます","6002":"今日のクエストは完了しました","6003":"スクロールを使うとスキルを100%入手","6004":"経験値","6005":"スターポイント","6006":"このカードは使用済みです","6007":"カードエラー","6008":"すでに受け取り済みです。再度受け取ることはできません","6009":"引換コードは{0}文字である必要があります","6010":"忍者を編成に入れてください。","6011":"忍術を入れ替えると自動的にSPに変換されます","6012":"特化ポイントを{0}獲得","6013":"グレード{1}へのアップグレードに星が{0}必要","6014":"星アップグレード","6015":"通常攻撃","6016":"特化ポイントが足りません","6017":"今日の試験回数を使い切りました","6018":"今日の略奪回数が上限に達しました","6019":"特化ポイント","6020":"特化ポイントを消費すると、忍術をより高いレベルにアップグレードしてダメージを増やせます","6021":"忍者を選んで修行を押し、新しい忍術を\n習得するとき、新しい忍術を諦めるか古い忍術を\n入れ替えると、特化ポイントを\n1つ獲得できます","6022":"特化ポイントは忍者の星を\n上げるのに使えます。★4に達していれば、\n忍者のダメージと\n忍術も強化できます","6023":"今すぐ{0}ゴールドを使いますか?","6024":"10個のスクロールをすべて集めて、ニンジュツ学校へ行こう","6025":"おめでとうございます、{0}。{1}のスキルを獲得しました","6026":"このコードまたは引換コードは使用できません","6027":"経験値:","6028":"必要経験値:","6029":"忍者を選んでください","6030":"{0}ゴールドを使ってすぐに投資購入しますか?","6031":"VIPアップグレード報酬","6032":"カードが{0}日に更新されました。コミュニティをお楽しみください!","6033":"カードの残り期間は{0}です。カードを更新してください","6034":"月間カードの更新","6035":"チャージ済み","6036":"ドル、","6037":"チャージ","6038":"ドル追加で、次の報酬を受け取れます!","6039":"連続チャージ済み","6040":" 日","6041":"ゴールド追加で次の報酬を獲得!","6042":"消費済み ","6043":" ゴールド、","6044":"あと","6045":" ゴールド使うと報酬をもらえます!","6046":"第{0}戦の獲得","6047":"第{0}戦で敗北","6048":"大忍界大戦 第{0}戦","6049":"条件を満たす忍者がいません!","6050":"誰かに奪われた!","6051":"なし","6052":"{0}コインを使って{1}を購入しますか?","6053":"VIP3で5番目の忍術が解放されます。今すぐVIPランクをアップグレードしますか?","6054":"{0}秒後に発言できます","6055":"時間","6056":"購入上限に達しました。VIPレベルを上げると購入上限が増えます。","6057":"購入上限に達しました","6064":"{0}貢献度を使って{1}を購入しますか?","6065":"貢献度が足りません","6066":"グレード","6067":"デプロイ","6068":"大忍界大戦","6069":"ランク{0}","6070":"戦闘力","6071":"ログインに失敗しました。もう一度お試しください。","6072":"認証に失敗しました。もう一度お試しください。","6073":"秒前","6074":"分前","6075":"時間前","6076":"日前","6077":"週間前","6078":"か月前","6079":"アクティブ","6080":"スキル","6081":"は尾獣の祭壇で解放されました","6082":"新しいバージョンがあります。アップデートしてください","6083":"現在、本日開催のイベントはありません。後ほどご確認ください。","6084":"再確認中です。しばらくお待ちください。","6085":"前回の購入はまだ処理中です。もう一度ログインしてゴールドを受け取ってください。","6086":"Google Playのバージョンをアップグレードしてください","6087":"ご主人様!略奪部隊が探索を終えましたが、何も得られませんでした。次はもっと頑張ります!","6088":"レベル6で解放されます","6089":"{0}秒後に再びチャットできます","6091":"開始時間","6092":"終了時間","6093":"チャットはレベル40で解放されます","6094":"挑戦済み","6095":"ランキングは5:00に更新されます","6096":"5000+","6097":"ミステリーグッズ","6098":"正体不明の品物に定額を支払えば、見返りは投資額をはるかに上回るかもしれません","6099":"チャクラ","6100":"火","6101":"風","6102":"雷","6103":"土","6104":"水","6105":"チャクラ:{0}。{1}に強く、{2}に弱い","6106":"機能が未解放のため、2つ目のチャクラは習得できません。","6107":"Aランク以上の忍者のみ2つ目のチャクラを獲得できます。","6108":"2つ目のチャクラの獲得にはレベル10以上が必要です。","6109":"{0}を使ってチャクラを獲得しますか?","6110":"このチャクラはすでに獲得済みです!","6111":"{0}のチャクラを獲得して、すでに持っているチャクラと入れ替えますか?","6112":"選べる忍者は最大{0}人です。","6063":"VIP2に到達するとブラックマーケットが解放されます","6058":"{0}ゴールドを使って{1}を購入しますか?","6059":"{0}シルバーを使って{1}を購入しますか?","6060":"{0}シルバーを使ってショップを更新しますか?","6061":"{0}ゴールドを使ってブラックマーケットを更新しますか?","6062":"シルバーが足りません","6113":"動画は利用できません","6114":"動画をご視聴ありがとうございます。{0}ゴールドを獲得しました。今日はあと{1}回視聴できます。","6115":"動画をご視聴ありがとうございます。{0}ゴールドを獲得しました。1日の上限に達しました。 ","6116":"動画をスキップしたため、ゴールドは獲得できません。今日はあと{0}回視聴できます。","6117":"クランはレベル{0}で解放されます!","6118":"クランを作るにはレベル{0}以上が必要です。","6119":"クランへようこそ。このクランで永遠に共に戦いましょう。","6120":"クランを作るには{0}シルバー以上が必要です。","6121":"クランを作るには{0}ゴールド以上が必要です。","6122":"このクラン名はすでに使われています","6123":"{0}が新しいクラン「{1}」を作りました。みなさんの参加をお待ちしています","6124":"クランが見つかりません!","6125":"クランに参加するにはレベル{0}以上が必要です。","6126":"クランは満員です。","6127":"クランへの参加申請が上限の{0}件に達しました","6128":"● クランランキングは全メンバーの総戦闘力順で、30分ごとに更新されます。\n● 5人を超えるクランのみクラン戦に参加できます;\n● クランランクを上げると、最大メンバー数、戦争に参加できる最大忍者数、最大拠点数が増えます。\n● キャプテンは参加申請の承認と、キャプテンより下の役職のメンバーの昇格・降格を行う権限を持ちます。\n● オフィサーは参加申請を承認する権限を持ちます。","6129":"クランを脱退すると貢献度がリセットされます。本当にクランを脱退しますか?","6130":"クランを解散すると全メンバーの貢献度がリセットされ、元に戻せません。本当にクランを解散しますか?","6131":"クランリーダーが解散","6132":"クラン解散","6133":"クランリーダー「{0}」がクランを解散しました。あなたはクランに所属していません!","6134":"このメンバーを昇格させますか?","6135":"{0}が{1}をクランリーダーに選びました。{1}が新しいクランリーダーです!","6136":"このメンバーをクランから追放しますか?","6137":"クランから追放されました","6138":"追放されました ","6139":"クラン{0}から追放されました。あなたはクランに所属していません!","6140":"クランのメンバー数が上限に達しました!","6141":"すでに別のクランに参加しています!","6142":"ようこそ","6143":"クラン「{0}」への参加申請が承認されました。あなたはクラン「{0}」のメンバーです。クランの仲間と共に戦いましょう!","6144":"●クランの権限について、キャプテンは2人、ルーテナントは4人、サージェントは8人、コーポラルは16人までです。\n●クランリーダーは、クランのお知らせの設定、参加の最低レベルの設定、参加申請の承認、メンバーの追放、メンバーの昇格・降格、クランの解散を行う権限を持ちます。\n●キャプテンは参加申請の承認と、キャプテンより下の役職のメンバーの昇格・降格を行う権限を持ちます。\n●オフィサーは参加申請を承認する権限を持ちます。","6145":"権限が足りません","6146":"現在クランはありません","6147":"「{0}」は満員のため、メンバーの役職を変更できません","6148":"そのメンバーはクランにいません","6149":"リーダー「{1}」が{2}をクランから追放しました!","6150":"申請が存在しません","6151":"申請はすでに処理されました","6152":"{0}がクランを脱退しました。","6153":"ランク: {0}","6154":"[リーダー] {0}:","6155":"[キャプテン] {0}:","6156":"[オフィサー] {0}:","6157":"[メンバー] {0}:","6158":"[コーポラル] {0}:","6159":"[メンバー] {0}:","6160":"[見習い] {0}:","6161":"消費: {0}シルバー {1}ゴールド","6162":"参加に必要なレベル","6163":"クラン名は空にできません","6164":"検索するクラン名を入力してください","6165":"クランを解散しました","6166":"役職: {0}","6167":"{0}のスキル効果を{1}%向上","6168":"スキル効果をランダムで{0}レベル向上","6169":"強化には忍者スクロールが10個必要です","6170":"このスキルは強化できません","6171":"強化成功","6172":"修行アイテムが足りません。修行の前に最低でも{1}が{0}個必要です!","6173":"この修行の結果はまだ処理されていません。修行を続けて結果を確認してください。","6174":"アイテム","6175":"強化できません。忍者スクロールを選んでください","6176":"修行できません。修行アイテムを選んでください","6177":"能力を下げることはできません!","6178":"今は修行にアイテムを使えません!","6179":"クラン名に禁止ワードが含まれています","6180":"クラン紹介に禁止ワードが含まれています。","6181":"クラン掲示板に禁止ワードが含まれています","6182":"アリーナランク{0}","6183":"これ以上クランの財宝を増やせません","6184":"貢献完了","6185":"{0}がクランに貢献し、クランの財宝が{1}増加しました。","6186":"クランランクを上げるには財宝を{0}消費します。続けますか?","6187":"クランランクが{0}に上がりました。これからもクランのために頑張りましょう!","6188":"今はクランランクをアップグレードできません!","6189":"拠点1","6190":"拠点2","6191":"拠点3","6192":"拠点4","6193":"拠点5","6194":"拠点6","6195":"拠点7","6196":"拠点8","6197":"拠点9","6198":"拠点10","6199":"拠点11","6200":"拠点12","6201":"拠点13","6202":"拠点14","6203":"拠点15","6204":"拠点16","6205":"拠点17","6206":"拠点18","6207":"拠点19","6208":"拠点20","6209":"司令拠点","6210":"未プレイ","6211":"忍者をクランに送りました","6212":"送れる忍者は最大5人です","6213":"クラン軍が満員です","6214":"クラン軍に送った忍者を引き戻す","6215":"敵の現在スコア","6216":"現在のスコア","6217":"村の忍者を全員引き戻すことにしました","6218":"忍者を引き戻しました","6219":"クラン{0}が忍者軍に送った忍者を全員引き戻しました","6220":"クラン軍に送る忍者をまだ選んでいません!","6221":"すでにクラン軍にいない忍者を選びました。軍にいる忍者のみ引き戻せます","6222":"● クランメンバーは自分の忍者をクラン軍に送れます(最大5人)。クラン軍に送った忍者は、クラン戦中は忍者リストから消えます\n● リーダーとキャプテンはクラン軍の全忍者を引き戻せます。クラン戦中は全忍者を引き戻せません\n● クランメンバーは個別に配置された忍者の位置のみ確認できます\n● リーダーとキャプテンはクラン軍をさまざまな場所に配置できます。各拠点には最大3人の忍者を配置できます","6223":"クラン戦のお知らせ","6224":"本日のクラン戦の相手は「{0}」です","6225":"あなたのクランはクラン戦を開始していません","6226":"この拠点は我がクランが占領しました!","6227":"戦場!村「{0}」が敵拠点「{1}」を占領しました!","6228":"戦場!拠点「{0}」は「{1}」に占領されました!","6229":"クラン軍はすでにこの拠点に配置されており、防衛できません!","6230":"戦場!我々の拠点「{0}」が「{1}」に占領されました!","6231":"戦場!「{0}」がクラン「{1}」の防衛に忍者を送りました!","6232":"戦場!クラン「{0}」が占領した拠点を「{1}」が奪還しました!","6233":"● 5人を超えるクランのみクラン戦に参加できます;\n● クラン戦の相手はクランの戦闘力に基づいてマッチングされます\n● クラン戦では、メンバーが忍者を送って敵拠点を攻撃したり、自拠点を防衛したりできます。送れる忍者は最大3人です。前衛編成の忍者は、別の忍者と入れ替えない限りクラン戦に送れません\n● 既存のクラン軍は自拠点を防衛できません。倒されたクラン軍は元の位置で防衛します\n● 敵拠点を攻略するには敵忍者を倒す必要があります。拠点に敵忍者がいない場合は、そのまま占領できます\n● 攻撃または防衛に参加した忍者は、戦争が終わるまでクラン戦に再び参加できません\n● クラン戦では、攻撃・防衛の各戦闘でスコアを獲得します;攻撃の勝利は防衛の勝利より高いスコアを得られます\n● クラン戦の終了時、スコアが高い方が勝者です。スコアが同じ場合は拠点の占領数で、それも同じなら司令拠点で決まります。それでも同じなら引き分けです\n● クラン戦で勝利するたびに、クランは経験値を獲得し、それがクラン貢献度になります\n● クラン戦に勝利すると、参加した全メンバーが追加のクラン貢献度とクラン財宝の報酬を受け取ります","6234":"忍者村: {0}","6235":"総戦闘力: {0}","6236":"クラン戦中は忍者を送れません","6237":"クラン戦中は忍者を引き戻せません","6238":"クラン戦中は忍者部隊を配置できません","6239":"クラン戦中はクランメンバーを追放できません","6240":"クラン戦中はクランを脱退できません","6241":"クラン戦中はクランを解散できません","6242":"クラン戦勝利","6243":"{0}とのクラン戦での勝利、おめでとうございます。クラン戦に参加した全メンバーがクラン貢献度{1}、クラン経験値{2}、クラン財宝{3}を獲得します ","6244":"クラン戦敗北","6245":"全メンバーがこのクラン戦で懸命に戦いましたが、ライバルの{0}に敗れました。次のクラン戦では最善を尽くしましょう","6246":"クラン戦引き分け","6247":"全メンバーがこのクラン戦で懸命に戦いましたが、ライバルの{0}も奮闘し、引き分けとなりました。次のクラン戦では最善を尽くしましょう","6450":"昔々、大規模な忍者戦争が","6451":"すべての里で吹き荒れていた。","6452":"戦争が勃発すると、多くの里が","6453":"長い年月をかけて少しずつ破壊され、ついに英雄の忍者が現れ","6454":"この戦争を終わらせ、忍の世界に平和をもたらした。","7000":"{0}シルバーを使って{1}を購入しますか?","7001":"{0}ゴールドを使って{1}を購入しますか?","7002":"毎日の更新時刻 21:00","7003":"機能はまだ解放されていません","7004":"デイリー更新の回数が上限に達しました","7005":"{0}ゴールドを使ってショップを更新しますか?","7006":"現在クランはありません","7007":"クランが見つかりません!","7008":"忍者をクランに送りました","7009":"クラン軍に送った忍者を引き戻す","7010":"今はクランランクをアップグレードできません!","7011":"貢献完了","7012":"クランを解散しました","7013":"クラン解散","7014":"クランを解散すると全メンバーの貢献度がリセットされ、元に戻せません。本当にクランを解散しますか?","7015":"クランを脱退するとクラン貢献度がゼロになります。よろしいですか?クラン軍に送った忍者は自動的に引き戻されます。","7016":"クランランクを上げるには財宝を{0}消費します。続けますか?","7017":"「{0}」は満員のため、メンバーの役職を変更できません","7018":"クランランクが{0}に上がりました。これからもクランのために頑張りましょう!","7019":"ランク: {0}","7020":"役職: {0}","7021":"このメンバーを昇格させますか?","7022":"クランから追放するとクラン貢献度がゼロになり、元に戻せません。よろしいですか?","7023":"未プレイ","7024":"拠点1","7025":"拠点2","7026":"拠点3","7027":"拠点4","7028":"拠点5","7029":"拠点6","7030":"拠点7","7031":"拠点8","7032":"拠点9","7033":"拠点10","7034":"拠点11","7035":"拠点12","7036":"拠点13","7037":"拠点14","7038":"拠点15","7039":"拠点16","7040":"拠点17","7041":"拠点18","7042":"拠点19","7043":"拠点20","7044":"本拠点","7045":"忍者が条件を満たしていません","7046":"クランへの参加申請が上限の{0}件に達しました","7047":"[コーポラル] {0}:","7048":"クランリーダー「{0}」がクランを解散しました。あなたはクランに所属していません!忍者はクラン軍から自動的に引き戻されます。","7049":"前線の拠点が揃っていません","7050":"クラン戦は終了しました。忍者の皆さん、またお越しください。","7051":"開始時間: 毎日 20:30 - 21:00 PST\nデプロイ: クラン戦が始まる前に、クランメンバーは忍者を忍者軍に寄付してクラン戦に参加でき、クランリーダーが各忍者を「拠点」に配置します。クラン戦が始まると、全プレイヤーが自分の忍者を操作して、敵拠点を攻撃したり、敵に占領された拠点を奪還したりできます。敵拠点を初めて占領すると「10ポイント」、敵拠点の忍者を攻撃して倒すと「5ポイント」、敵の攻撃から拠点を守り抜くと「2ポイント」を獲得します。\nクラン戦報酬: クラン戦の報酬は、クラン戦で敵を倒した財宝と貢献度に応じて獲得できます。","7052":"この拠点は我がクランが占領しました!","7053":"まもなくクラン戦が始まります。忍者の皆さん、戦闘に備えてください。","7054":"クラン戦報酬","7055":"あなたのクランはこのクラン戦で勝利しました。おめでとうございます。{0}ポイントでクラン戦1位です。英雄的な活躍に対して、報酬をメールボックスに送りました。受け取ってください。次のクラン戦でも、あなたの指揮のもとクランが再び勝利することを願っています。","7056":"クラン戦報酬","7057":"残念ながらあなたのクランはこのクラン戦で敗れました。それでも{0}ポイントでクラン戦1位です。英雄的な活躍に対して、報酬をメールボックスに送りました。受け取ってください。次のクラン戦では、あなたの指揮のもとクランが勝利することを願っています。","7058":"忍者の戦闘がありません","7059":"アリーナポイントが足りません","7060":"忍者は倒されました","7061":"クラン戦中は忍者部隊を配置できません","7062":"クラン戦中はクランを解散できません","7063":"クラン戦中はクランを脱退できません","7064":"クラン戦中はクランメンバーを追放できません","7065":"クラン戦のお知らせ","7066":"本日のクラン戦の相手は「{0}」です","7067":"クラン戦勝利","7068":"クラン戦おめでとうございます。この戦いでクラン《{0}》に勝利しました。クラン戦に参加した全メンバーの貢献度は{1}、クランの資金は{2}増加しました。","7069":"クラン戦敗北","7070":"クランメンバー全員が懸命に戦いましたが、クラン戦でクラン《{0}》に敗れました。全メンバーの貢献度は{1}です。クラン戦は敗北です。次のクラン戦での勝利を目指して頑張りましょう。","7071":"クラン戦引き分け","7072":"あなたのクランはクラン{0}とのクラン戦で引き分けました。最終的に両クランは握手を交わしました。次のクラン戦での勝利を目指して頑張りましょう。","7073":"現在の忍者軍の上限を超えています。クランをアップグレードして忍者軍を増やしましょう","7074":"クラン戦中は忍者を引き戻せません","7075":"そのメンバーはクランにいません","7076":"忍者を引き戻しました","7077":"クラン{0}が忍者軍に送った忍者を全員引き戻しました","7078":"ランクが最大のため、アップグレードできません","7079":"忍者軍の人数: {0};","7080":"{0}ランクの忍者、レベル{1}以上の忍者","7081":"総戦闘力: {0}","7082":"デイリー更新の回数が上限に達しました","7083":"毎日の更新時刻 21:00","7084":"{0}ゴールドを使ってショップを更新しますか?","7085":"アリーナ挑戦に勝利、アリーナポイントを{0}獲得","7086":"アリーナ挑戦に敗北、アリーナポイントを{0}獲得","7087":"{0}アリーナポイントを使って{1}を購入しますか?","7088":"アリーナポイントが足りません","7089":"デイリー報酬:","7090":"40/60/80/100/120階","7091":"20/50/70/90/110階","7092":"10/30階","7093":"アリーナポイント","7094":"アリーナで獲得したポイントはアリーナマーケットで使えます","7095":"クラン戦報酬","7096":"あなたのクランはこのクラン戦で敵クランと引き分けました。それでも{0}ポイントでクラン戦1位です。英雄的な活躍に対して、報酬をメールボックスに送りました。受け取ってください。次のクラン戦では、あなたの指揮のもとクランが勝利することを願っています。","7097":"クランアップグレード:","7098":"最大メンバー数:","7099":"戦争に参加できる最大忍者数:","7100":"最大拠点数:","7101":"{0}ゴールドを使ってアリーナ挑戦を{1}回分購入しますか?","7102":"村の紹介枠が満員です。別の村を紹介してください","7103":"紹介数が上限に達しました","7104":"友達の紹介に成功しました。友達と共に戦うのを楽しみにしています。紹介報酬を受け取ってください。","7105":"この友達はすでに紹介済みです","7106":"これ以上紹介できません","7107":"紹介成功","7108":"紹介成功","7109":"友達があなたを紹介し、あなたは報酬としてゴールドを獲得しました。報酬をご確認ください","7110":"Facebookでシェアして、追加で20ゴールドの報酬を受け取りますか?","7111":"忍者小屋の忍者捕獲イベントが始まりました。開催期間は{0}__{1}です。ぜひご参加ください!","7112":"忍者小屋の忍者捕獲イベントは終了しました。ご参加ありがとうございました。上位10名の報酬は送付済みです!","7113":"Sランク忍者が登場!{0}は予言の子、あなたは非常に強力な忍者{1}を捕まえました!","7115":"Sランク忍術が登場!{0}は非常に強力な忍術{1}を習得しました!","7114":"SSランク忍者が登場!{0}は予言の子、あなたは非常に強力な忍者{1}を捕まえました!","7116":"SSランク忍術が登場!{0}は非常に強力な忍術{1}を習得しました!","7117":"合成・融合の前に、忍者から装備を外してください","7118":"戦場の編成にいる忍者は使わないでください","7119":"アリーナの編成にいる忍者は使わないでください","7120":"大忍界大戦の編成にいる忍者は使わないでください","7121":"クラン戦の編成にいる忍者は使わないでください","7122":"購入にはVIP2に到達してください","7123":"合成・融合の前に、忍者からコスチュームを外してください","7124":"新しいコスチュームを獲得しました","7125":"コスチュームを装備しました","7126":"コスチュームを外しました","7127":"名前変更","7128":"ニックネーム変更","7129":"名前は5日間に1回のみ変更できます。","7130":"名前を入力してください","7131":"確認","7132":"クラン名変更","7133":"クラン名は5日間に1回のみ変更できます。","7134":"名前を変更しました!","7135":"クラン名を変更しました!","7136":"貢献","7137":"ギルド戦で獲得した通貨は、ギルドショップでアイテムと交換できます。","7138":"アリーナデイリー報酬","7139":"昨日のアリーナでの活躍は見事でした。アリーナのデイリー報酬をどうぞ!"}};
+var __NH_LANG_API = null;
+function __NH_INSTALL_LANGUAGE() {
+    if (__NH_LANG_API) return;
+    var KEY = 'nh_lang_v1', LANGS = ['en', 'id', 'ja'], base = {}, cur = 'en';
+    try { var saved = sys.localStorage.getItem(KEY); if (LANGS.indexOf(saved) >= 0) cur = saved; } catch (e) { }
+    function textFor(lang, id) {
+        var b = base[id], m = lang === 'en' ? null : __NH_LANG_DATA[lang];
+        return (m && m[id] !== undefined) ? m[id] : b;
+    }
+    // dipanggil oleh loader tabel Text saat mengisi Config.textObject (lihat __nhLangText di recovered-runtime.js)
+    function hook(id, t) {
+        if (typeof t !== 'string') return t;
+        base[id] = t;
+        return cur === 'en' ? t : textFor(cur, id);
+    }
+    function adopt() {            // teks yang sudah terisi sebelum hook terpasang dianggap English asli
+        try {
+            var to = Config.getInstance().textObject, id;
+            for (id in __NH_LANG_DATA.id) if (base[id] === undefined && typeof to[id] === 'string') base[id] = to[id];
+            return to;
+        } catch (e) { return null; }
+    }
+    function apply(prev, next) {
+        var to = adopt(), id;
+        if (!to) return;
+        for (id in base) {
+            if (__NH_LANG_DATA.id[id] === undefined) continue;
+            if (to[id] === textFor(prev, id)) to[id] = textFor(next, id);   // teks yang ditimpa adapter (custom) dibiarkan
+        }
+    }
+    function setLang(l) {
+        if (LANGS.indexOf(l) < 0 || l === cur) return;
+        var prev = cur;
+        cur = l;
+        try { sys.localStorage.setItem(KEY, l); } catch (e) { }
+        apply(prev, l);
+    }
+    function ui(s) {              // label baris Settings
+        var m = { id: { 'Voice': 'Suara', 'Night Mode': 'Mode Malam', 'Change Account': 'Ganti Akun', 'Redeem Code': 'Kode Tukar', 'Language': 'Bahasa', 'Background': 'Latar', 'Switch': 'Ganti', 'Open': 'Buka', 'Logout': 'Keluar' },
+                  ja: { 'Voice': '音声', 'Night Mode': 'ナイトモード', 'Change Account': 'アカウント切替', 'Redeem Code': '引換コード', 'Language': '言語', 'Background': '背景', 'Switch': '切替', 'Open': '開く', 'Logout': 'ログアウト' } }[cur];
+        return (m && m[s]) || s;
+    }
+    __NH_LANG_API = {
+        get: function () { return cur; },
+        label: function () { return { en: 'English', id: 'Indonesia', ja: 'Japanese' }[cur]; },
+        cycle: function () { setLang(LANGS[(LANGS.indexOf(cur) + 1) % LANGS.length]); },
+        ui: ui
+    };
+    var hookTries = 0;
+    (function bind() {
+        try { __nhLangSet(hook); } catch (e) { if (++hookTries < 40) setTimeout(bind, 250); }
+    })();
+    // teks mungkin sudah dimuat sebelum adapter ini jalan; coba beberapa kali sampai Config siap
+    if (cur !== 'en') {
+        var tries = 0, timer = function () {
+            var to = adopt();
+            if (to && Object.keys(to).length) { apply('en', cur); return; }
+            if (++tries < 40) setTimeout(timer, 500);
+        };
+        timer();
+    }
+    try { GameConnection.__nhLang = __NH_LANG_API; } catch (e) { }
+}
+
+// ── Clan: umpan balik join/apply (pemberitahuan berhasil, isi {0} pada pesan error, notifikasi diterima) ──
+var __NH_CLAN_FEEDBACK_INSTALLED = false;
+function __NH_INSTALL_CLAN_FEEDBACK() {
+    if (__NH_CLAN_FEEDBACK_INSTALLED || typeof GameConnection === 'undefined' || typeof JuntuanScene === 'undefined' ||
+        typeof TeamData === 'undefined' || typeof PromptBox === 'undefined' || typeof OperResultData === 'undefined')
+        return;
+    __NH_CLAN_FEEDBACK_INSTALLED = true;
+    var pending = null, pendingAt = 0, createdAt = 0;
+    var TXT = {
+        en: { sent: 'Application sent! Wait for the clan leader to approve it.', undone: 'Application cancelled.',
+              joined: 'Your request to join Clan "{0}" has been accepted. Welcome to the clan!' },
+        id: { sent: 'Lamaran terkirim! Tunggu persetujuan pemimpin klan.', undone: 'Lamaran dibatalkan.',
+              joined: 'Permintaanmu bergabung dengan Klan "{0}" diterima. Selamat datang di klan!' },
+        ja: { sent: '参加申請を送りました!クランリーダーの承認をお待ちください。', undone: '参加申請を取り消しました。',
+              joined: 'クラン「{0}」への参加申請が承認されました。ようこそ!' }
+    };
+    function lang() { try { return (__NH_LANG_API && __NH_LANG_API.get()) || 'en'; } catch (e) { return 'en'; } }
+    function say(key, arg) {
+        var t = (TXT[lang()] || TXT.en)[key] || TXT.en[key];
+        if (arg !== undefined) t = t.replace(/\{0\}/g, String(arg));
+        try { PromptBox.getInstance().updataTxt(t); } catch (e) { }
+    }
+    var send = GameConnection.send;
+    GameConnection.send = function (command) {
+        if (command === 'applyJoinTeam' || command === 'undoJoinTeam') { pending = command; pendingAt = Date.now(); }
+        else if (command === 'createTeam') createdAt = Date.now();
+        return send.apply(this, arguments);
+    };
+    var proto = JuntuanScene.prototype, original = proto.onOperResultDataChange;
+    if (typeof original === 'function' && !proto.__nhClanFeedback) {
+        proto.onOperResultDataChange = function () {
+            var data = OperResultData.getInstance(), res = data && data.res, param = data && data.param;
+            var isTeam = data && data.type === 31;
+            var wasApply = pending === 'applyJoinTeam' && Date.now() - pendingAt < 15000;
+            var wasUndo = pending === 'undoJoinTeam' && Date.now() - pendingAt < 15000;
+            if (isTeam) pending = null;
+            // pesan error yang butuh angka ({0}) tetapi tidak diberi handler asli: isi dari param server
+            var box = null, patched = null, previous = null, hadOwn = false;
+            if (isTeam && res && param != null && typeof param !== 'object' && (res === 6125 || res === 6118 || res === 6120 || res === 6121)) {
+                try {
+                    box = PromptBox.getInstance();
+                    hadOwn = Object.prototype.hasOwnProperty.call(box, 'updataTid');
+                    previous = box.updataTid;
+                    patched = function (tid, args) { return previous.call(this, tid, args || [param]); };
+                    box.updataTid = patched;
+                } catch (e) { box = null; }
+            }
+            try {
+                return original.apply(this, arguments);
+            } finally {
+                if (box && box.updataTid === patched) { if (hadOwn) box.updataTid = previous; else delete box.updataTid; }
+                if (isTeam && res === 0) {
+                    if (wasApply) say('sent');
+                    else if (wasUndo) say('undone');
+                }
+            }
+        };
+        proto.__nhClanFeedback = true;
+    }
+    // diterima masuk clan saat sedang online: paket team berganti dari "tanpa clan" ('') ke punya nama
+    var setTeam = TeamData.prototype.setObj;
+    if (typeof setTeam === 'function' && !TeamData.prototype.__nhJoinNotice) {
+        TeamData.prototype.setObj = function (data) {
+            var before = this.myTeamName;
+            var result = setTeam.apply(this, arguments);
+            try {
+                var after = this.myTeamName;
+                if (before === '' && after && typeof after === 'string' && Date.now() - createdAt > 20000) say('joined', after);
+            } catch (e) { }
+            return result;
+        };
+        TeamData.prototype.__nhJoinNotice = true;
+    }
+}
+
+
+// ── NH: Reward Quests — hadiah peti "Completed today" 30 / 60 / 100 gold (jumlah misi tetap 5/10/15; cocok dengan server) ──
+function __NH_INSTALL_QUEST_BOARD() {
+    var GOLD = [30, 60, 100];
+    if (typeof QuestScene !== 'undefined' && QuestScene.prototype && !QuestScene.prototype.__nhQuestGold && QuestScene.prototype.initQuest) {
+        var initQuest = QuestScene.prototype.initQuest;
+        QuestScene.prototype.initQuest = function () {
+            try {
+                var ref = Config.getInstance().questRef;
+                if (ref) for (var i = 0; i < GOLD.length && i < ref.length; i++) ref[i].gold = GOLD[i];
+            } catch (e) {}
+            return initQuest.apply(this, arguments);
+        };
+        QuestScene.prototype.__nhQuestGold = true;
+    }
+}
+
+__NH_INSTALL_LANGUAGE();
+__NH_INSTALL_CLAN_FEEDBACK();
 __NH_INSTALL_COMBAT_FIXES();
+__NH_INSTALL_QUEST_BOARD();
+
+// ═════════════════════════════════════════════════════════════════════════════
+// REWARD QUESTS — tampilan ala Mail (desain C: daftar quest di kiri + "Completed today" di kanan)
+//   • Hanya menggambar ulang layar; logika game tetap: Acquire -> submitQuest {id}, peti -> questReward {idx}.
+//   • Bila gambar image/hl/qs_*.png belum ada di HP -> tampilan lama game dibiarkan (tidak diganti).
+//   • Matikan: ubah NH_QMAIL_ON jadi false.  Sintaks ES5, semua dibungkus try/catch.
+// ═════════════════════════════════════════════════════════════════════════════
+(function installQuestMail() {
+    'use strict';
+    var NH_QMAIL_ON = true;
+    if (!NH_QMAIL_ON || typeof QuestScene === 'undefined' || !QuestScene.prototype || QuestScene.prototype.__nhQMail ||
+        !QuestScene.prototype.initQuest) return;
+    QuestScene.prototype.__nhQMail = true;
+
+    var PIC = 'image/hl/', PER = 4;
+    var N = { silver: [96, 110, 134], navy: [30, 52, 96], soft: [96, 124, 168], gold: [206, 116, 0], white: [255, 255, 255], grey: [112, 124, 148] };
+    var IMG_OK = null;
+    function dir() { return cc.Director.getInstance(); }
+    function WS() { return dir().getWinSize(); }
+    function rgb(a) { return cc.c3b(a[0], a[1], a[2]); }
+    function click() { try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) { } }
+    function toast(t) { try { PromptBox.getInstance().updataTxt(t); } catch (e) { } }
+    function num(n) { n = Math.floor(Number(n) || 0); var s = String(n), o = ''; while (s.length > 3) { o = ',' + s.slice(-3) + o; s = s.slice(0, -3); } return s + o; }
+    function imgOk() {
+        if (IMG_OK !== null) return IMG_OK;
+        try {
+            var fu = cc.FileUtils.getInstance(), p = PIC + 'qs_row.png';
+            if (typeof fu.fullPathForFilename === 'function') {
+                var fp = String(fu.fullPathForFilename(p));
+                if (fp.charAt(0) === '/') { IMG_OK = !!fu.isFileExist(fp); return IMG_OK; }
+            }
+            IMG_OK = typeof fu.isFileExist === 'function' ? !!fu.isFileExist(p) : false;
+        } catch (e) { IMG_OK = false; }
+        return IMG_OK;
+    }
+    function spr(L, file, w, h, x, y, z, s) {
+        var n = cc.Sprite.create(PIC + file), cs = n.getContentSize();
+        n.setAnchorPoint(cc.p(0, 0)); n.setScaleX(w * s / cs.width); n.setScaleY(h * s / cs.height); n.setPosition(cc.p(x, y));
+        L.addChild(n, z); return n;
+    }
+    function tx(L, txt, size, col, x, y, ax, ay, z, s, wrapW) {
+        var fs = Math.max(8, Math.round(size * s)), l;
+        if (wrapW) { try { l = cc.LabelTTF.create(String(txt), 'Arial', fs, cc.size(Math.round(wrapW * s), Math.round(size * 2.6 * s)), cc.TEXT_ALIGNMENT_LEFT, cc.VERTICAL_TEXT_ALIGNMENT_CENTER); } catch (e) { l = null; } }
+        if (!l) l = cc.LabelTTF.create(String(txt), 'Arial', fs);
+        l.setColor(rgb(col)); l.setAnchorPoint(cc.p(ax == null ? 0.5 : ax, ay == null ? 0.5 : ay)); l.setPosition(cc.p(x, y));
+        L.addChild(l, z); return l;
+    }
+    function flat(L, a, w, h, x, y, z) { var n = cc.LayerColor.create(cc.c4b(a[0], a[1], a[2], a[3] == null ? 255 : a[3]), w, h); n.setPosition(cc.p(x, y)); L.addChild(n, z); return n; }
+    var LASTACT = { t: 0, k: '' };
+    function once(k) { var n = Date.now(); if (LASTACT.k === k && n - LASTACT.t < 1200) return false; LASTACT.k = k; LASTACT.t = n; return true; }
+    var MODAL = { list: [] };                                         // popup hadiah yang sedang tampil (dilacak per instance, bukan hitungan)
+    var PV = { since: 0, key: null };
+    function modalOpen() {
+        try {                                                         // pencatat halaman popup milik game: PromptView.currentPage (kosong lagi saat popup ditutup)
+            var cp = PromptView.currentPage, pg = PromptView.page;
+            if (cp && pg !== 'loading') {
+                var nd = cp.rootNode || cp, alive = !(nd && nd.getParent) || !!nd.getParent();
+                if (alive) {
+                    if (PV.key !== cp) { PV.key = cp; PV.since = Date.now(); }
+                    if (Date.now() - PV.since < 120000) return true;      // pengaman: jangan tertahan selamanya
+                }
+            } else { PV.key = null; }
+        } catch (e) { }
+        var i, m, nd2, keep = [];
+        for (i = 0; i < MODAL.list.length; i++) {
+            m = MODAL.list[i];
+            try { nd2 = m.obj.rootNode || m.obj; if (nd2 && nd2.getParent && nd2.getParent() && Date.now() - m.t < 120000) keep.push(m); } catch (e) { }
+        }
+        MODAL.list = keep;
+        return keep.length > 0;
+    }
+    ['GainItemScene', 'GainNinJaScene', 'GainSKill', 'UpdataNinJaScene'].forEach(function (nm) {
+        try {
+            var C = eval('typeof ' + nm + ' !== "undefined" ? ' + nm + ' : null');
+            if (!C || !C.prototype || C.prototype.__nhModal) return;
+            C.prototype.__nhModal = true;
+            var ol = C.prototype.onDidLoadFromCCB;
+            if (typeof ol === 'function') C.prototype.onDidLoadFromCCB = function () { MODAL.list.push({ obj: this, t: Date.now() }); return ol.apply(this, arguments); };
+        } catch (e) { }
+    });
+    function setBack() { try { MainView.setBack(); } catch (e) { } }
+
+    function readState(sc) {
+        var st = { items: [], chests: [], done: 0, total: 0, finish: '' };
+        var qd = QuestData.getInstance(), cfg = Config.getInstance(), list = qd.list || {}, a = [], b = [], id;
+        for (id in list) { if (!list.hasOwnProperty(id)) continue; if (list[id] == 0) a.push({ id: id, status: 0 }); else if (list[id] == 1) b.push({ id: id, status: 1 }); }
+        var all = b.concat(a), obj = cfg.questObject || {}, i, o;
+        for (i = 0; i < all.length; i++) {
+            o = obj[all[i].id] || {};
+            all[i].desc = o.desc || ('Quest ' + all[i].id); all[i].gold = o.silver || 0; all[i].type = o.type; all[i].quality = o.quality;
+        }
+        st.items = all;
+        try { st.total = BuildData.getInstance().gratisFrequency(sc.buildingID); st.done = st.total - BuildData.getInstance().getNum(sc.buildingID); } catch (e) { }
+        var ref = cfg.questRef || [];
+        for (i = 0; i < ref.length; i++) {
+            var cl = false, got = false;
+            try { cl = !!(sc['klq' + i] && sc['klq' + i].isVisible()); } catch (e) { }
+            try { got = !!(sc['ylq' + i] && sc['ylq' + i].isVisible()); } catch (e) { }
+            st.chests.push({ idx: i, need: ref[i].count, gold: ref[i].gold, claimable: cl, claimed: got });
+        }
+        try { st.finish = String(sc.finishTF.getString()); } catch (e) { }
+        return st;
+    }
+
+    function hideOriginal(sc, mine) {
+        try {
+            var ch = sc.rootNode.getChildren(), i;
+            for (i = 0; i < ch.length; i++) if (ch[i] !== mine) ch[i].setVisible(false);
+        } catch (e) { }
+        try { sc.viewLabel.setTouchEnabled(false); sc.viewLabel.setPosition(cc.p(-6000, -6000)); } catch (e) { }
+    }
+
+
+    function renderWeekly(sc, L, WK, s, X, Y, R, hit) {
+        var data = WK.data(), i, it, byId = {}, ry, left = data ? Math.max(0, Number(data.resetIn) - Math.floor((Date.now() - WK.got()) / 1000)) : 0, doneN = 0, tot = 0;
+        if (!data || !data.items) { tx(L, 'Loading...', 20, N.soft, X(245), Y(215), 0.5, 0.5, 5, s); }
+        else {
+            for (i = 0; i < data.items.length; i++) { byId[data.items[i].id] = data.items[i]; tot += Number(data.items[i].gold) || 0; if (data.items[i].claimed) doneN++; }
+            for (i = 0; i < WK.order.length; i++) {
+                it = byId[WK.order[i]]; if (!it) continue;
+                ry = 374 - 74 * (i + 1) - 6 * i;
+                var done = it.cur >= it.target, on = !it.claimed && done, t = WK.titles[it.id] || [it.id, ''];
+                spr(L, on ? 'qs_row_hi.png' : 'qs_row.png', 450, 74, X(20), Y(ry), 3, s);
+                spr(L, 'wk_tile.png', 48, 48, X(32), Y(ry + 13), 4, s);
+                tx(L, String(i + 1), 24, N.navy, X(56), Y(ry + 37), 0.5, 0.5, 5, s);
+                tx(L, t[0], 16, N.navy, X(94), Y(ry + 56), 0, 0.5, 5, s);
+                tx(L, t[1], 11, N.soft, X(94), Y(ry + 40), 0, 0.5, 5, s);
+                var ratio = Math.min(1, it.cur / Math.max(1, it.target)), fw = ratio * 170;
+                spr(L, 'qs_track.png', 170, 12, X(94), Y(ry + 12), 5, s);
+                if (it.cur > 0 && fw < 12) fw = 12;
+                if (fw > 0) spr(L, 'qs_fill.png', fw, 12, X(94), Y(ry + 12), 6, s);
+                tx(L, WK.num(it.cur) + ' / ' + WK.num(it.target) + (WK.units[it.id] || ''), 11, N.navy, X(270), Y(ry + 18), 0, 0.5, 5, s);
+                spr(L, 'qs_coin.png', 14, 14, X(366), Y(ry + 6), 5, s);
+                tx(L, WK.num(it.gold) + ' Gold', 11, N.gold, X(384), Y(ry + 13), 0, 0.5, 5, s);
+                var img = it.claimed ? 'qs_btn_green.png' : (on ? 'qs_btn_blue.png' : 'qs_btn_grey.png');
+                spr(L, img, 100, 38, X(360), Y(ry + 26), 5, s);
+                tx(L, it.claimed ? 'Claimed' : 'Claim', 15, on || it.claimed ? N.white : N.grey, X(410), Y(ry + 45), 0.5, 0.5, 6, s);
+                if (on) (function (id) { hit(360, ry + 26, 100, 38, function () { if (once('w' + id)) { try { WK.claim(id); } catch (e) { } } }); }(it.id));
+                else hit(360, ry + 26, 100, 38, null, true, it.claimed ? 'Already claimed this week.' : 'Mission not completed yet.');
+            }
+        }
+        spr(L, 'qs_big.png', 294, 352, X(486), Y(20), 3, s);
+        tx(L, 'Weekly missions', 18, N.navy, X(633), Y(344), 0.5, 0.5, 5, s);
+        tx(L, data ? 'Reset in ' + WK.left(left) : 'Loading...', 20, N.navy, X(633), Y(310), 0.5, 0.5, 5, s);
+        tx(L, 'Every Monday 00:00', 12, N.soft, X(633), Y(286), 0.5, 0.5, 5, s);
+        spr(L, 'qs_track.png', 250, 16, X(508), Y(240), 5, s);
+        if (doneN > 0) spr(L, 'qs_fill.png', Math.max(16, 250 * doneN / 3), 16, X(508), Y(240), 6, s);
+        tx(L, doneN + ' / 3 claimed', 14, N.navy, X(633), Y(212), 0.5, 0.5, 5, s);
+        spr(L, 'qs_coin.png', 30, 30, X(560), Y(150), 5, s);
+        tx(L, WK.num(tot || 1000) + ' Gold', 20, N.gold, X(600), Y(165), 0, 0.5, 5, s);
+        tx(L, 'total reward this week', 12, N.soft, X(633), Y(120), 0.5, 0.5, 5, s);
+    }
+
+    function render(sc) {
+        var L = sc.__nhM;
+        if (!L) return;
+        try { L.removeAllChildren(true); } catch (e) { try { L.removeAllChildrenWithCleanup(true); } catch (e2) { } }
+        L.btns = [];
+        var st = readState(sc), ws = WS();
+        var pw = Math.round(Math.min(ws.width * 0.92, ws.height * 0.82 * 800 / 460)), s = pw / 800, ph = Math.round(460 * s);
+        var px = Math.round((ws.width - pw) / 2), py = Math.round((ws.height - ph) / 2);
+        L.__panel = { x: px, y: py, w: pw, h: ph };
+        function X(u) { return px + Math.round(u * s); }
+        function Y(u) { return py + Math.round(u * s); }
+        function R(u) { return Math.round(u * s); }
+        function hit(x, y, w, h, fn, off, msg) { var m = R(5); L.btns.push({ x: X(x) - m, y: Y(y) - m, w: R(w) + 2 * m, h: R(h) + 2 * m, fn: fn, off: off, msg: msg }); }   // area sentuh sedikit lebih lebar dari gambar
+
+        flat(L, [184, 216, 244, 255], ws.width, ws.height, 0, 0, 0);                           // latar biru muda (bukan hitam)
+        flat(L, [206, 230, 250, 255], ws.width, Math.round(ws.height * 0.5), 0, Math.round(ws.height * 0.5), 0);
+        flat(L, [168, 204, 238, 255], ws.width, Math.max(4, Math.round(ws.height * 0.012)), 0, Math.round(ws.height * 0.5) - 2, 0);
+        spr(L, 'wk_panel.png', 800, 460, px, py, 1, s);
+        tx(L, 'Reward Quests', 26, N.navy, X(400), Y(418), 0.5, 0.5, 5, s);
+        var WK = typeof GameConnection !== 'undefined' ? GameConnection.nhWeekly : null, tab = sc.__nhTab === 'weekly' && WK ? 'weekly' : 'daily';
+        function tabBtn(name, label, x, dot) {
+            var on = tab === name;
+            spr(L, on ? 'qs_btn_blue.png' : 'qs_btn_grey.png', 100, 36, X(x), Y(400), 4, s);
+            tx(L, label, 15, on ? N.white : N.grey, X(x + 50), Y(418), 0.5, 0.5, 6, s);
+            if (dot) { try { spr(L, 'qs_dot.png', 18, 18, X(x + 83), Y(421), 8, s); } catch (e) { flat(L, [226, 64, 52], R(12), R(12), X(x + 88), Y(426), 7); } }
+            hit(x, 400, 100, 36, function () { if (!on) { sc.__nhTab = name; if (name === 'weekly') { try { WK.ask(); } catch (e) { } } render(sc); } });
+        }
+        var dDot = false, wDot = false, ci;
+        for (ci = 0; ci < st.items.length; ci++) if (st.items[ci].status == 1) dDot = true;
+        for (ci = 0; ci < st.chests.length; ci++) if (st.chests[ci].claimable) dDot = true;
+        try { wDot = !!(GameConnection.nhWeeklyClaimable && GameConnection.nhWeeklyClaimable()); } catch (e) { }
+        tabBtn('daily', 'Daily', 22, dDot);
+        if (WK) tabBtn('weekly', 'Weekly', 130, wDot);
+        spr(L, 'qs_help.png', 46, 46, X(684), Y(395), 4, s);
+        hit(684, 395, 46, 46, function () { try { PromptLayer.setPageView('questHelp'); } catch (e) { } });
+        spr(L, 'wk_close.png', 46, 46, X(738), Y(395), 4, s);
+        hit(738, 395, 46, 46, setBack);
+
+        if (tab === 'weekly') { renderWeekly(sc, L, WK, s, X, Y, R, hit); hideOriginal(sc, L); return; }
+        // ── kiri: daftar quest ─────────────────────────────────────────────
+        var pages = Math.max(1, Math.ceil(st.items.length / PER));
+        if (sc.__nhPage >= pages) sc.__nhPage = pages - 1;
+        if (!(sc.__nhPage >= 0)) sc.__nhPage = 0;
+        var start = sc.__nhPage * PER, i, it, ry;
+        if (!st.items.length) {
+            tx(L, st.finish || 'All quests completed', 18, N.soft, X(245), Y(215), 0.5, 0.5, 5, s);
+        }
+        for (i = 0; i < PER && start + i < st.items.length; i++) {
+            it = st.items[start + i];
+            ry = 374 - 74 * (i + 1) - 6 * i;
+            var ready = it.status == 1;
+            spr(L, ready ? 'qs_row_hi.png' : 'qs_row.png', 450, 74, X(20), Y(ry), 3, s);
+            spr(L, 'wk_tile.png', 48, 48, X(32), Y(ry + 13), 4, s);
+            var ico = null;
+            try {
+                var fr = GameTools.getInstance().getSpriteFrame('image/iquest/qt_' + it.type + '.png');
+                if (fr) { ico = cc.Sprite.createWithSpriteFrame(fr); var cs = ico.getContentSize(), k = Math.min(40 * s / cs.width, 40 * s / cs.height); ico.setScale(k); ico.setPosition(cc.p(X(56), Y(ry + 37))); L.addChild(ico, 5); }
+            } catch (e) { ico = null; }
+            if (!ico) tx(L, String(start + i + 1), 24, N.navy, X(56), Y(ry + 37), 0.5, 0.5, 5, s);
+            tx(L, it.desc, 14, N.navy, X(94), Y(ry + 50), 0, 0.5, 5, s, 255);
+            spr(L, 'qs_silver.png', 18, 18, X(94), Y(ry + 6), 5, s);                          // hadiah quest harian = Silver
+            tx(L, num(it.gold) + ' Silver', 13, N.silver, X(116), Y(ry + 15), 0, 0.5, 5, s);
+            if (ready) {
+                spr(L, 'qs_btn_blue.png', 100, 38, X(360), Y(ry + 18), 5, s);
+                tx(L, 'Acquire', 15, N.white, X(410), Y(ry + 37), 0.5, 0.5, 6, s);
+                (function (id) { hit(360, ry + 18, 100, 38, function () { if (!once('q' + id)) return; try { GameConnection.send('submitQuest', { id: id }); PromptView.setPageView('loading'); } catch (e) { } }); }(it.id));
+            } else {
+                spr(L, 'qs_btn_blue.png', 100, 38, X(360), Y(ry + 18), 5, s);
+                tx(L, 'Go', 15, N.white, X(410), Y(ry + 37), 0.5, 0.5, 6, s);
+                (function (ty) { hit(360, ry + 18, 100, 38, function () { try { QuestUnit.prototype.switchToPage.call({}, ty); } catch (e) { toast('Not available.'); } }); }(it.type));
+            }
+        }
+        if (pages > 1) {
+            var canL = sc.__nhPage > 0, canR = sc.__nhPage < pages - 1;
+            spr(L, canL ? 'qs_nav.png' : 'qs_nav_off.png', 44, 34, X(150), Y(14), 4, s); tx(L, '<', 18, canL ? N.white : N.grey, X(172), Y(31), 0.5, 0.5, 6, s);
+            spr(L, canR ? 'qs_nav.png' : 'qs_nav_off.png', 44, 34, X(296), Y(14), 4, s); tx(L, '>', 18, canR ? N.white : N.grey, X(318), Y(31), 0.5, 0.5, 6, s);
+            tx(L, (sc.__nhPage + 1) + ' / ' + pages, 14, N.navy, X(245), Y(31), 0.5, 0.5, 5, s);
+            hit(150, 14, 44, 34, function () { if (canL) { sc.__nhPage--; render(sc); } });
+            hit(296, 14, 44, 34, function () { if (canR) { sc.__nhPage++; render(sc); } });
+        }
+
+        // ── kanan: Completed today + 3 peti ───────────────────────────────
+        spr(L, 'qs_big.png', 294, 352, X(486), Y(20), 3, s);
+        tx(L, 'Completed today', 18, N.navy, X(633), Y(344), 0.5, 0.5, 5, s);
+        tx(L, st.done + ' / ' + st.total, 20, N.navy, X(633), Y(314), 0.5, 0.5, 5, s);
+        spr(L, 'qs_track.png', 250, 16, X(508), Y(280), 5, s);
+        var ratio = st.total > 0 ? Math.min(1, st.done / st.total) : 0, fw = ratio * 250;
+        if (st.done > 0 && fw < 16) fw = 16;
+        if (fw > 0) spr(L, 'qs_fill.png', fw, 16, X(508), Y(280), 6, s);
+        for (i = 0; i < st.chests.length && i < 3; i++) {
+            var c = st.chests[i], bx = 496 + i * 94, by = 96;
+            spr(L, c.claimable ? 'qs_ms_hi.png' : 'qs_ms.png', 86, 170, X(bx), Y(by), 4, s);
+            tx(L, String(c.need), 24, N.navy, X(bx + 43), Y(by + 148), 0.5, 0.5, 5, s);
+            spr(L, 'qs_coin.png', 30, 30, X(bx + 28), Y(by + 94), 5, s);
+            tx(L, 'x' + num(c.gold), 15, N.gold, X(bx + 43), Y(by + 74), 0.5, 0.5, 5, s);
+            var img, col, txt;
+            if (c.claimed) { img = 'qs_btn_green_s.png'; col = N.white; txt = 'Claimed'; }
+            else if (c.claimable) { img = 'qs_btn_blue_s.png'; col = N.white; txt = 'Claim'; }
+            else { img = 'qs_btn_grey_s.png'; col = N.grey; txt = Math.min(st.done, c.need) + '/' + c.need; }
+            spr(L, img, 70, 32, X(bx + 8), Y(by + 14), 5, s);
+            tx(L, txt, 14, col, X(bx + 43), Y(by + 30), 0.5, 0.5, 6, s);
+            if (c.claimable) (function (idx) { hit(bx + 8, by + 14, 70, 32, function () { if (!once('r' + idx)) return; try { GameConnection.send('questReward', { idx: idx }); PromptView.setPageView('loading'); } catch (e) { } }); }(c.idx));
+            else hit(bx + 8, by + 14, 70, 32, null, true, c.claimed ? 'Already claimed.' : 'Complete ' + c.need + ' quests first.');
+        }
+        tx(L, 'Resets daily', 12, N.soft, X(633), Y(56), 0.5, 0.5, 5, s);
+        hideOriginal(sc, L);
+    }
+
+    function attach(sc) {
+        if (!imgOk() || !sc || !sc.rootNode) return false;
+        if (sc.__nhM && sc.__nhM.getParent()) return true;
+        var ws = WS(), L = cc.LayerColor.create(cc.c4b(184, 216, 244, 255), ws.width, ws.height);
+        L.btns = [];
+        try { L.setTouchMode(cc.TOUCH_ONE_BY_ONE); } catch (e) { }
+        try { L.setTouchPriority(-300); } catch (e) { }
+        try { L.setTouchEnabled(true); } catch (e) { }
+        function pressOff() { try { if (L.__press) { L.__press.removeFromParent(true); } } catch (e) { } L.__press = null; L.__touching = false; }
+        L.onTouchBegan = function (t) {
+            var ok = !modalOpen();                                     // ada popup hadiah (OK) di atas -> biarkan popup yang menerima sentuhan
+            if (!ok) { try { log('NH_QMAIL sentuhan diteruskan ke popup'); } catch (e) { } return false; }
+            L.__touching = true;
+            try {                                                      // umpan balik tekan: tombol digelapkan sebentar
+                var p = t.getLocation(), i, b;
+                for (i = L.btns.length - 1; i >= 0; i--) {
+                    b = L.btns[i];
+                    if (!b.off && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) {
+                        pressOff(); L.__touching = true;
+                        var n = cc.LayerColor.create(cc.c4b(0, 40, 120, 70), b.w - 4, b.h - 4); n.setPosition(cc.p(b.x + 2, b.y + 2));
+                        L.addChild(n, 90); L.__press = n; break;
+                    }
+                }
+            } catch (e) { }
+            return true;
+        };
+        L.onTouchCancelled = function () { pressOff(); };
+        L.onTouchEnded = function (t) {
+            try {
+                var p = t.getLocation(), i, b;
+                for (i = L.btns.length - 1; i >= 0; i--) {
+                    b = L.btns[i];
+                    if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) {
+                        click();
+                        if (b.off) { toast(b.msg || 'Not available.'); return; }
+                        if (b.fn) b.fn();
+                        return;
+                    }
+                }
+                var pn = L.__panel;
+                if (pn && (p.x < pn.x || p.x > pn.x + pn.w || p.y < pn.y || p.y > pn.y + pn.h)) setBack();
+            } catch (e) { try { log('NH_QMAIL touch ' + e); } catch (_) { } }
+        };
+        sc.__nhM = L; sc.__nhPage = sc.__nhPage || 0;
+        CUR = sc;
+        var wasModal = false;
+        try { L.schedule(function () { var m = modalOpen(); if (wasModal && !m && !L.__touching) { try { L.setTouchEnabled(false); L.setTouchEnabled(true); } catch (e) { } } wasModal = m; }, 0.4); } catch (e) { }
+        try { L.schedule(function () { if (sc.__nhTab === 'weekly' && GameConnection.nhWeekly) GameConnection.nhWeekly.ask(); }, 20); } catch (e) { }
+        if (sc.__nhTab === 'weekly') { try { GameConnection.nhWeekly.ask(); } catch (e) { } }
+        try { sc.rootNode.addChild(L, 9999); } catch (e) { sc.__nhM = null; return false; }
+        return true;
+    }
+    var CUR = null;
+    if (typeof GameConnection !== 'undefined') GameConnection.nhWeeklyChanged = function () { try { if (CUR && CUR.__nhM && CUR.__nhM.getParent()) render(CUR); } catch (e) { } };
+    if (typeof GameConnection !== 'undefined') GameConnection.nhQuestWeekly = function () {                      // tile "Weekly" di menu -> buka Reward Quests di tab Weekly
+        if (!imgOk() || !GameConnection.nhWeekly) return false;
+        GameConnection.nhQuestTab = 'weekly';
+        try { ContentView.setPageView('quest'); return true; } catch (e) { GameConnection.nhQuestTab = null; return false; }
+    };
+    function refresh(sc) {
+        try {
+            if (typeof GameConnection !== 'undefined' && GameConnection.nhQuestTab) { sc.__nhTab = GameConnection.nhQuestTab; GameConnection.nhQuestTab = null; }
+            if (attach(sc)) {
+                try { if (!sc.__nhM.__touching) { sc.__nhM.setTouchEnabled(false); sc.__nhM.setTouchEnabled(true); } } catch (e) { }     // daftarkan ulang (popup bisa mencabut pendaftaran sentuhan)
+                render(sc);
+            }
+        } catch (e) { try { log('NH_QMAIL render ' + e); } catch (_) { } }
+    }
+
+    var P = QuestScene.prototype, initQuest = P.initQuest;
+    P.initQuest = function () {
+        var r = initQuest.apply(this, arguments);
+        refresh(this);
+        return r;
+    };
+    if (typeof P.onChangeOperResult === 'function') {
+        var och = P.onChangeOperResult;
+        P.onChangeOperResult = function () {
+            var r = och.apply(this, arguments);
+            if (this.__nhM) refresh(this);
+            return r;
+        };
+    }
+    if (typeof P.setEnabledAll === 'function') {                        // popup ditutup -> game menyalakan lagi sentuhan scene: nyalakan juga milik kita
+        var seA = P.setEnabledAll;
+        P.setEnabledAll = function (v) {
+            var r = seA.apply(this, arguments);
+            try { if (this.__nhM && this.__nhM.getParent() && v !== false && !this.__nhM.__touching) { this.__nhM.setTouchEnabled(false); this.__nhM.setTouchEnabled(true); } } catch (e) { }
+            return r;
+        };
+    }
+    ['onTouchesBegan', 'onTouchesEnded', 'onTouchesCancelled'].forEach(function (nm) {       // saat tampilan baru aktif, sentuhan lama diabaikan
+        if (typeof P[nm] !== 'function') return;
+        var o = P[nm];
+        P[nm] = function () { if (this.__nhM && this.__nhM.getParent()) return; return o.apply(this, arguments); };
+    });
+    try { log('NH_QMAIL siap'); } catch (e) { }
+}());
+
+
+
+// ═════════════════════════════════════════════════════════════════════════════
+// POPUP "Congratulations!" (GainItemScene) — tampilan ala Mail: kartu putih berbingkai biru, pita judul biru, tombol OK pil biru
+//   • Logika game tidak diubah (OK tetap menutup lewat PromptView.setPageView(null)); hanya tampilan & posisi item/teks.
+//   • Gambar: image/hl/gm_p1/p3/p6/p9.png dan gm_ok.png. Bila belum ada -> popup asli dibiarkan.
+//   • Matikan: ubah NH_GAINMAIL_ON jadi false.  Sintaks ES5, semua dibungkus try/catch.
+// ═════════════════════════════════════════════════════════════════════════════
+
+// ── tombol "Ignore All" buatan sendiri untuk popup hadiah saat box dibuka otomatis ─────────────────
+(function installIgnoreAllHelper() {
+    var G = Function('return this')();
+    G.NH_IGN = function (sc, k, cx, cy, closeFn, gate) {      // pil di (cx,cy) satuan*k; tampil hanya bila gate() true
+        var spr = null, lbl = null, down = false;
+        try {
+            spr = cc.Sprite.create('image/hl/gm_ok.png'); var cs = spr.getContentSize();
+            spr.setAnchorPoint(cc.p(0.5, 0.5)); spr.setScaleX(126 * k / cs.width); spr.setScaleY(56 * k / cs.height); spr.setPosition(cc.p(cx * k, cy * k));
+            spr.__nhMine = true; sc.addChild(spr, 80);
+            lbl = cc.LabelTTF.create('Ignore All', 'Arial', Math.max(10, Math.round(17 * k)));
+            lbl.setColor(cc.c3b(255, 255, 255)); lbl.setAnchorPoint(cc.p(0.5, 0.5)); lbl.setPosition(cc.p(cx * k, cy * k)); lbl.__nhMine = true; sc.addChild(lbl, 81);
+        } catch (e) { return; }
+        function on() { try { return !!(gate && gate()); } catch (e) { return false; } }
+        function hit(t) { var p = sc.convertToNodeSpace(t.getLocation()); return on() && Math.abs(p.x - cx * k) <= 56 * k && Math.abs(p.y - cy * k) <= 24 * k; }
+        try {
+            var tl = cc.Layer.create();
+            try { tl.setTouchMode(cc.TOUCH_ONE_BY_ONE); } catch (e) { }
+            try { tl.setTouchPriority(-600); } catch (e) { }
+            tl.__nhMine = true;
+            tl.onTouchBegan = function (t) { down = hit(t); return down; };
+            tl.onTouchMoved = function () { };
+            tl.onTouchCancelled = function () { down = false; };
+            tl.onTouchEnded = function (t) { if (!down) return; down = false; if (!hit(t)) return; try { if (G.NH_AB) G.NH_AB.ignoreAll(); } catch (e) { } try { closeFn(); } catch (e) { } };
+            sc.addChild(tl, 90);
+            try { tl.setTouchEnabled(true); } catch (e) { }
+        } catch (e) { }
+        return { update: function (x, y) {
+            if (x !== undefined) { cx = x; cy = y; try { spr.setPosition(cc.p(cx * k, cy * k)); lbl.setPosition(cc.p(cx * k, cy * k)); } catch (e) { } }
+            var v = on(); try { spr.setVisible(v); lbl.setVisible(v); } catch (e) { }
+        } };
+    };
+}());
+// ── Popup hadiah dengan lebih dari 6 item (mis. Beast Chakra Bag): CCB asli hanya punya slot item0..5 / alt0..5 ─────
+// initUI asli membaca controller['item'+c] untuk tiap item; slot ke-7 dst undefined -> TypeError -> initUI berhenti
+// sebelum tombol OK terdaftar (popup tampil UI lama dan OK tak bisa diklik). Slot tambahan dibuat saat CCB dimuat.
+(function installGainItemSlots() {
+    'use strict';
+    if (typeof GainItemScene === 'undefined' || !GainItemScene.prototype || GainItemScene.prototype.__nhSlots ||
+        typeof GainItemScene.prototype.initUI !== 'function') return;
+    GainItemScene.prototype.__nhSlots = true;
+    var MAXS = 12;
+    function pad(root) {
+        var ctl = root && root.controller, i, nd, lb, base, par;
+        if (!ctl || !ctl.item0 || !ctl.alt0) return;
+        base = ctl.item5 || ctl.item0;
+        for (i = 0; i < MAXS; i++) {
+            if (!ctl['item' + i]) {
+                nd = cc.Node.create(); try { nd.setPosition(base.getPosition()); } catch (e) { }
+                par = ctl.item0.getParent() || root; par.addChild(nd); ctl['item' + i] = nd;
+            }
+            if (!ctl['alt' + i]) {
+                var fn = 'Arial', fs = 14;
+                try { fn = ctl.alt0.getFontName() || fn; fs = ctl.alt0.getFontSize() || fs; } catch (e) { }
+                lb = cc.LabelTTF.create('', fn, fs);
+                try { lb.setPosition(ctl.alt5 ? ctl.alt5.getPosition() : ctl.alt0.getPosition()); } catch (e) { }
+                par = ctl.alt0.getParent() || root; par.addChild(lb); ctl['alt' + i] = lb;
+            }
+        }
+    }
+    var oInit = GainItemScene.prototype.initUI;
+    GainItemScene.prototype.initUI = function () {
+        var BR = cc.BuilderReader, ol = BR && BR.load, hooked = false;
+        if (typeof ol === 'function') {
+            BR.load = function (f) {
+                var n = ol.apply(this, arguments);
+                try { if (typeof f === 'string' && f.indexOf('ccb/scene/GainItemCCB') === 0 && f !== 'ccb/scene/GainItemCCB1') pad(n); } catch (e) { try { log('NH_GAINSLOTS ' + e); } catch (_) { } }
+                return n;
+            };
+            hooked = true;
+        }
+        try { return oInit.apply(this, arguments); }
+        finally { if (hooked) BR.load = ol; }
+    };
+    try { log('NH_GAINSLOTS siap'); } catch (e) { }
+}());
+(function installGainMail() {
+    'use strict';
+    var NH_GAINMAIL_ON = true;
+    if (!NH_GAINMAIL_ON || typeof GainItemScene === 'undefined' || !GainItemScene.prototype || GainItemScene.prototype.__nhGM ||
+        typeof GainItemScene.prototype.initUI !== 'function') return;
+    GainItemScene.prototype.__nhGM = true;
+    var PIC = 'image/hl/', IMG_OK = null;
+    function imgOk() {
+        if (IMG_OK !== null) return IMG_OK;
+        try {
+            var fu = cc.FileUtils.getInstance(), p = PIC + 'gm_p1.png';
+            if (typeof fu.fullPathForFilename === 'function') {
+                var fp = String(fu.fullPathForFilename(p));
+                if (fp.charAt(0) === '/') { IMG_OK = !!fu.isFileExist(fp); return IMG_OK; }
+            }
+            IMG_OK = typeof fu.isFileExist === 'function' ? !!fu.isFileExist(p) : false;
+        } catch (e) { IMG_OK = false; }
+        return IMG_OK;
+    }
+    function put(L, file, w, h, x, y, z, k) {                         // gambar w x h (satuan) dengan pojok kiri-bawah di (x,y)
+        var n = cc.Sprite.create(PIC + file), cs = n.getContentSize();
+        n.setAnchorPoint(cc.p(0, 0)); n.setScaleX(w * k / cs.width); n.setScaleY(h * k / cs.height); n.setPosition(cc.p(x, y));
+        n.__nhMine = true; L.addChild(n, z); return n;
+    }
+    function text(L, t, size, col, x, y, z, k) {
+        var l = cc.LabelTTF.create(String(t), 'Arial', Math.max(10, Math.round(size * k)));
+        l.setColor(cc.c3b(col[0], col[1], col[2])); l.setAnchorPoint(cc.p(0.5, 0.5)); l.setPosition(cc.p(x, y)); l.__nhMine = true; L.addChild(l, z); return l;
+    }
+    function place(sc, n, x, y) {                                      // posisi (x,y) di ruang koordinat sc -> ruang induk node
+        var p = n.getParent && n.getParent();
+        try {
+            if (p && p !== sc && typeof p.convertToNodeSpace === 'function' && typeof sc.convertToWorldSpace === 'function') {
+                n.setPosition(p.convertToNodeSpace(sc.convertToWorldSpace(cc.p(x, y)))); return;
+            }
+        } catch (e) { }
+        n.setPosition(cc.p(x, y));
+    }
+    function wscale(n) {                                               // skala kumulatif induk (supaya ukuran akhir sesuai)
+        var s = 1, p = n.getParent && n.getParent();
+        while (p) { try { s *= p.getScale(); } catch (e) { } p = p.getParent && p.getParent(); }
+        return s || 1;
+    }
+    function centerize(n) {                                            // pastikan (x,y) = titik TENGAH node (Layer biasanya mengabaikan anchor)
+        try { if (typeof n.ignoreAnchorPointForPosition === 'function') n.ignoreAnchorPointForPosition(false); } catch (e) { }
+        try { n.setAnchorPoint(cc.p(0.5, 0.5)); } catch (e) { }
+    }
+    function adopt(sc, n, z) {                                         // pindahkan node ke sc supaya koordinatnya pasti = koordinat sc (tengah layar)
+        try {
+            if (n.getParent() !== sc) {
+                var cur = n.getParent(), sx = wscale(n);
+                if (cur) { try { n.retain(); } catch (e) { } try { cur.removeChild(n, false); } catch (e2) { n.removeFromParent(); } }
+                sc.addChild(n, z);
+                n.__nhKeepScale = sx;
+            }
+        } catch (e) { try { log('NH_GAINMAIL adopt ' + e); } catch (_) { } }
+    }
+    function fix(sc, n, x, y) {                                        // place + koreksi selisih posisi dunia (jaga-jaga konversi meleset)
+        place(sc, n, x, y);
+        try {
+            var p = n.getParent();
+            if (p && p !== sc && typeof p.convertToWorldSpace === 'function' && typeof sc.convertToWorldSpace === 'function') {
+                var cur = p.convertToWorldSpace(n.getPosition()), want = sc.convertToWorldSpace(cc.p(x, y)), sc2 = wscale(n) || 1;
+                var dx = (want.x - cur.x) / sc2, dy = (want.y - cur.y) / sc2;
+                if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) { var q = n.getPosition(); n.setPosition(cc.p(q.x + dx, q.y + dy)); }
+            }
+        } catch (e) { }
+    }
+    var NAVY = [27, 58, 107];
+    function panelFor(n) {                                             // pilih gambar panel + ukuran (satuan, termasuk bayangan 15 di tiap sisi)
+        if (n <= 2) return { f: 'gm_p1.png', w: 330, h: 270, cols: n < 1 ? 1 : n, rows: 1 };
+        if (n === 3) return { f: 'gm_p3.png', w: 378, h: 270, cols: 3, rows: 1 };
+        if (n <= 6) return { f: 'gm_p6.png', w: 378, h: 362, cols: 3, rows: 2 };
+        if (n <= 9) return { f: 'gm_p9.png', w: 378, h: 454, cols: 3, rows: 3 };
+        return { f: 'gm_p9.png', w: 478, h: 454, cols: 4, rows: Math.min(3, Math.ceil(n / 4)) };
+    }
+    function restyle(sc) {
+        if (!imgOk()) return;
+        var ws = cc.Director.getInstance().getWinSize(), k = ws.height / 640;
+        k *= 1.3; k = k < 1 ? 1 : (k > 2.8 ? 2.8 : k);                       // 1.3x lebih besar dari ukuran dasar (di HP terlalu kecil)
+        var root = sc.scene, ctl = root && root.controller, boxes0 = sc.boxList || [], i, ch;
+        if (!root || !ctl) return;
+        var ok = ctl.okBtn, keep = [root], rc = root.getChildren() || [];
+        for (i = 0; i < boxes0.length; i++) keep.push(boxes0[i]);
+        for (i = 0; i < 12; i++) if (ctl['alt' + i]) ctl['alt' + i].__nhKey = 'alt' + i;
+        for (i = 0; i < rc.length; i++) { ch = rc[i]; if (ch === ok || ch.__nhKey || (ctl.hulueBtn && ch === ctl.hulueBtn)) continue; ch.setVisible(false); }   // hiasan asli disembunyikan (tombol Ignore All tetap)
+        var sch = sc.getChildren() || [];
+        for (i = 0; i < sch.length; i++) { ch = sch[i]; if (i === 0 || keep.indexOf(ch) >= 0) continue; ch.setVisible(false); }
+        try { sc.reorderChild(root, 30); } catch (e) { }
+        var cur = { n: -1, nodes: [], geo: null };
+        var build = function (n) {                                       // (re)buat panel sesuai jumlah item
+            var g = panelFor(n), j, nd;
+            for (j = 0; j < cur.nodes.length; j++) { try { sc.removeChild(cur.nodes[j], true); } catch (e) { } }
+            cur.nodes = []; cur.n = n; cur.geo = g;
+            var ph = g.h - 30, pw = g.w - 30;
+            nd = put(sc, g.f, g.w, g.h, -g.w / 2 * k, -g.h / 2 * k, 1, k); cur.nodes.push(nd);
+            try {   // sinar matahari berputar di tengah kartu hadiah (di belakang item)
+                var cardH = g.rows * 92 + 20, bcy = ph / 2 - 58 - cardH / 2, bsz = Math.min(300, cardH * 1.7);
+                var bu = put(sc, 'gm_burst.png', bsz, bsz, 0, 0, 2, k);
+                bu.setAnchorPoint(cc.p(0.5, 0.5)); bu.setPosition(cc.p(0, bcy * k));
+                bu.runAction(cc.RepeatForever.create(cc.RotateBy.create(16, 360)));
+                bu.runAction(cc.RepeatForever.create(cc.Sequence.create(cc.FadeTo.create(1.3, 170), cc.FadeTo.create(1.3, 255))));
+                cur.nodes.push(bu);
+            } catch (e) { }
+            nd = text(sc, 'Congratulations!', 19, NAVY, 0, (ph / 2 - 32) * k, 3, k); cur.nodes.push(nd);
+            nd = put(sc, 'gm_ok.png', 164, 56, -82 * k, (-ph / 2 + 36 - 28) * k, 25, k); cur.nodes.push(nd); cur.okS = nd; cur.okCs = nd.getContentSize().width;
+            nd = text(sc, 'OK', 21, [255, 255, 255], 0, (-ph / 2 + 36 + 1) * k, 26, k); cur.nodes.push(nd); cur.okT = nd;
+        };
+        var arrange = function () {
+            var bl = sc.boxList || [], items = [], jj, c2 = sc.getChildren() || [], nl = 0, ch2;
+            if (bl.length) items = bl.slice(0);
+            else for (jj = 1; jj < c2.length; jj++) { ch2 = c2[jj]; if (ch2 !== root && !ch2.__nhMine && ch2.isVisible && ch2.isVisible()) items.push(ch2); }
+            for (jj = 0; jj < 12; jj++) if (ctl['alt' + jj]) nl = jj + 1;
+            var nf = 0, sv;                                                // jumlah item sebenarnya = label yang berisi teks (slot kosong tidak dihitung)
+            for (jj = 0; jj < 12; jj++) { if (ctl['alt' + jj]) { try { sv = ctl['alt' + jj].getString(); } catch (e) { sv = null; } if (sv !== null && String(sv).replace(/\s/g, '').length > 0) nf = jj + 1; } }
+            var n = nf || Math.min(items.length, 12) || (sc.length | 0) || nl; if (n < 1) n = 1;
+            if (n !== cur.n) build(n);
+            var g = cur.geo, ph = g.h - 30, cols = g.cols, rows = g.rows, j;
+            for (j = 0; j < n; j++) {
+                var r = Math.floor(j / cols), cI = j % cols, inRow = (r === rows - 1 && n % cols) ? n % cols : cols;
+                var xx = (cI - (inRow - 1) / 2) * 100 * k, by = (ph / 2 - 98 - r * 92) * k, bx = items[j];
+                if (bx) {
+                    try {
+                        adopt(sc, bx, 20); centerize(bx);
+                        var bcs = bx.getContentSize(), bw = (bcs && bcs.width > 8) ? Math.max(bcs.width, bcs.height) : 60;
+                        bx.setScale(56 * k / bw); bx.setPosition(cc.p(xx, by)); bx.setVisible(true); sc.reorderChild(bx, 20);
+                    } catch (e) { }
+                }
+                var lb = ctl['alt' + j];
+                if (lb) {
+                    try {
+                        adopt(sc, lb, 21); centerize(lb); lb.setScale(1); lb.setColor(cc.c3b(NAVY[0], NAVY[1], NAVY[2]));
+                        try { lb.setFontSize(Math.round(12 * k)); } catch (e) { }
+                        try { lb.setDimensions(cc.size(94 * k, 0)); lb.setHorizontalAlignment(cc.TEXT_ALIGNMENT_CENTER); } catch (e) { }
+                        var lcs = lb.getContentSize();
+                        if (lcs && lcs.height > 34 * k) lb.setScale(34 * k / lcs.height);
+                        lb.setPosition(cc.p(xx, by - 42 * k)); lb.setVisible(true);
+                    } catch (e) { }
+                }
+            }
+            for (j = n; j < 12; j++) { if (ctl['alt' + j]) { try { ctl['alt' + j].setVisible(false); } catch (e) { } } if (items[j]) { try { items[j].setVisible(false); } catch (e) { } } }
+            if (!arrange.__lg) { arrange.__lg = 1; try { log('NH_GAINMAIL items=' + items.length + ' n=' + n + ' boxList=' + bl.length + ' len=' + sc.length); } catch (e) { } }
+            var act = false; try { act = typeof NH_AB !== 'undefined' && NH_AB.canIgnore(); } catch (e) { }
+            if (cur.okS) {                                                   // mode box otomatis: OK di kiri, Ignore All di kanan (sejajar)
+                try {
+                    cur.okS.setScaleX((act ? 126 : 164) * k / cur.okCs);
+                    cur.okS.setPosition(cc.p((act ? -62 - 63 : -82) * k, (-ph / 2 + 36 - 28) * k));
+                    cur.okT.setPosition(cc.p((act ? -62 : 0) * k, (-ph / 2 + 36 + 1) * k));
+                } catch (e) { }
+            }
+            cur.act = act;
+            if (ign) { try { ign.update(62, -ph / 2 + 36); } catch (e) { } }
+            var hbn = ctl.hulueBtn;                                         // tombol "Ignore All" (mode buka banyak): pojok kanan atas panel
+            if (hbn) {
+                try {
+                    var hcs = hbn.getContentSize(), pw2 = g.w - 30;
+                    adopt(sc, hbn, 27); centerize(hbn);
+                    var hw = (hcs && hcs.width > 0) ? 78 * k / hcs.width : 0.8 * k;
+                    hbn.setScale(hw); hbn.setPosition(cc.p((pw2 / 2 - 50) * k, (ph / 2 - 30) * k));
+                } catch (e) { }
+            }
+            if (ok) {
+                try {
+                    var cs = ok.getContentSize();
+                    adopt(sc, ok, 24); centerize(ok); ok.setPosition(cc.p(0, (-ph / 2 + 36) * k));
+                    if (cs && cs.width > 0) ok.setScale(150 * k / cs.width);
+                    ok.setOpacity(0);
+                } catch (e) { }
+            }
+        };
+        var ign = null;
+        try {
+            ign = NH_IGN(sc, k, 0, 0, function () {
+                var world = sc.convertToWorldSpace(cc.p(0, (-(cur.geo ? cur.geo.h - 30 : 240) / 2 + 36) * k));
+                var fake = { getLocation: function () { return world; }, getLocationInView: function () { return world; } };
+                try { sc.onTouchesEnded([fake], null); } catch (e) { }
+                try { sc.runAction(cc.Sequence.create(cc.DelayTime.create(0.15), cc.CallFunc.create(function () { try { PromptView.setPageView(null); } catch (e) { } }, sc))); } catch (e) { }
+            }, function () { return typeof NH_AB !== 'undefined' && NH_AB.canIgnore(); });
+        } catch (e) { }
+        arrange();
+        try {   // item bisa dibuat/ditata ulang game sesudah initUI -> tata terus tiap 0.1 dtk selama popup ada
+            sc.runAction(cc.RepeatForever.create(cc.Sequence.create(cc.DelayTime.create(0.1), cc.CallFunc.create(arrange, sc))));
+        } catch (e) { }
+        try {   // tombol OK: sentuhan ditangani sendiri (prioritas tinggi) lalu diteruskan ke handler asli; kalau popup tak menutup, ditutup paksa
+            var tl = cc.Layer.create(), okRect = function (t) {
+                var p = sc.convertToNodeSpace(t.getLocation()), phh = cur.geo ? cur.geo.h - 30 : 240, cyy = (-phh / 2 + 36) * k;
+                return { hit: (cur.act ? Math.abs(p.x + 62 * k) <= 56 * k : Math.abs(p.x) <= 80 * k) && Math.abs(p.y - cyy) <= 25 * k, cy: cyy };
+            };
+            try { tl.setTouchMode(cc.TOUCH_ONE_BY_ONE); } catch (e) { }
+            try { tl.setTouchPriority(-500); } catch (e) { }
+            tl.__nhMine = true;
+            tl.onTouchBegan = function (t) { var r = okRect(t); tl.__down = r.hit; return r.hit; };
+            tl.onTouchMoved = function () { };
+            tl.onTouchCancelled = function () { tl.__down = false; };
+            tl.onTouchEnded = function (t) {
+                if (!tl.__down) return; tl.__down = false;
+                var r = okRect(t); if (!r.hit) return;
+                var page = null, pg = null; try { page = PromptView.currentPage; pg = PromptView.page; } catch (e) { }
+                var world = sc.convertToWorldSpace(cc.p(0, r.cy));
+                var fake = { getLocation: function () { return world; }, getLocationInView: function () { return world; } };
+                try { sc.onTouchesEnded([fake], null); } catch (e) { try { log('NH_GAINMAIL ok ' + e); } catch (_) { } }
+                try {   // cadangan: bila popup masih ada sesudah handler asli, tutup langsung
+                    sc.runAction(cc.Sequence.create(cc.DelayTime.create(0.15), cc.CallFunc.create(function () {
+                        try { if ((page && PromptView.currentPage === page) || (!page && pg && PromptView.page === pg)) PromptView.setPageView(null); } catch (e) { }
+                    }, sc)));
+                } catch (e) { }
+            };
+            sc.addChild(tl, 40);
+            try { tl.setTouchEnabled(true); } catch (e) { }
+        } catch (e) { try { log('NH_GAINMAIL oklayer ' + e); } catch (_) { } }
+    }
+    var P = GainItemScene.prototype, initUI = P.initUI;
+    P.initUI = function () {
+        var r = initUI.apply(this, arguments);
+        try { restyle(this); } catch (e) { try { log('NH_GAINMAIL ' + e); } catch (_) { } }
+        return r;
+    };
+    try { log('NH_GAINMAIL siap'); } catch (e) { }
+}());
+
+
+
+
+
+
+
+
+
+
+
+
 __NH_INSTALL_SUPPORT_FIXES();
 __NH_INSTALL_DEPLOY_PAGES();
+__NH_INSTALL_TIDY_PIPES();
+__NH_INSTALL_COMBO_ROW();
+__NH_INSTALL_CARD_ART();
+__NH_INSTALL_STAT_TILES();
+__NH_INSTALL_COMBO_MEMBERS();
+__NH_INSTALL_COMBO_SYNC();
 __NH_INSTALL_RING_CLIENT_FIXES();
 __NH_INSTALL_CLAN_WAR_FIXES();
 __NH_INSTALL_INVENTORY_BATCH_FIXES();
 __NH_INSTALL_NINJA_WAR_FIXES();
 __NH_INSTALL_ARENA_CLIENT_FIXES();
+var __NH_ARENA_GOLD_INSTALL = function () {
+    try {
+        if (typeof JingJiChangScene === 'undefined' || !JingJiChangScene.prototype || JingJiChangScene.prototype.__nhArenaGold) return;
+        var proto = JingJiChangScene.prototype, changed = proto.onChangeArenaData, loaded = proto.onDidLoadFromCCB;
+        var mkIcon = function () {
+            var ic = null, nm = ['image/iicon/gold.png', 'iicon/gold.png'];
+            try { ic = cc.Sprite.create('image/hl/ic_coin.png'); if (ic && !ic.getContentSize().width) ic = null; } catch (e2) { ic = null; }
+            for (var q = 0; q < nm.length && !ic; q++) {
+                try { ic = cc.Sprite.createWithSpriteFrameName(nm[q]); if (ic && !ic.getContentSize().width) ic = null; } catch (e1) { ic = null; }
+            }
+            return ic;
+        };
+        var banner = function (scene, text) {
+            try {
+                if (!scene.__nhGoldBanner) {
+                    var rn = scene.rootNode || scene; var b = cc.LabelTTF.create(text, 'Arial', 18);
+                    b.setColor(cc.c3b(0, 255, 0));
+                    b.setAnchorPoint(cc.p(0, 1));
+                    var sz = cc.Director.getInstance().getWinSize();
+                    b.setPosition(cc.p(6, sz.height - 6));
+                    rn.addChild(b, 5000);
+                    scene.__nhGoldBanner = b;
+                } else { scene.__nhGoldBanner.setString(text); }
+            } catch (eb) { }
+        };
+        var prefix = 'Ranking';
+        try { var tx = String(Config.getInstance().textObject[6069] || ''); var pp = tx.split('{0}')[0].replace(/^\s+|\s+$/g, ''); if (pp) prefix = pp; } catch (eP) { }
+        var findLabels = function (node, out, depth) {
+            if (!node || depth > 12) return;
+            try {
+                if (node.getString && node.isVisible && node.isVisible()) {
+                    var s = String(node.getString());
+                    if (s.indexOf(prefix) === 0 && /\d/.test(s)) out.push(node);
+                }
+            } catch (e0) { }
+            var ch = null;
+            try { ch = node.getChildren ? node.getChildren() : null; } catch (e1) { ch = null; }
+            if (ch) for (var i = 0; i < ch.length; i++) findLabels(ch[i], out, depth + 1);
+        };
+        var ensure = function (scene) {
+            try {
+                var rn = scene.rootNode || scene, tfs = [];
+                findLabels(rn, tfs, 0);
+                var rows = scene.__nhGoldRows || (scene.__nhGoldRows = []);
+                for (var i = 0; i < tfs.length; i++) {
+                    var tf = tfs[i], row = rows[i], par = tf.getParent();
+                    if (!par) continue;
+                    var lp = rn.convertToNodeSpace(par.convertToWorldSpace(tf.getPosition()));
+                    if (!row) {
+                        row = { ic: mkIcon(), txt: cc.LabelTTF.create('+1', 'Arial', 20) };
+                        row.txt.setColor(cc.c3b(255, 224, 96));
+                        row.txt.setAnchorPoint(cc.p(0, 0.5));
+                        if (row.ic) { row.ic.setScale(0.5); row.ic.setAnchorPoint(cc.p(0, 0.5)); rn.addChild(row.ic, 1000); }
+                        rn.addChild(row.txt, 1000);
+                        rows[i] = row;
+                    }
+                    var y = lp.y - 36;
+                    row.txt.setPosition(cc.p(lp.x + 28, y));
+                    if (row.ic) { row.ic.setAnchorPoint(cc.p(0.5, 0.5)); row.ic.setPosition(cc.p(lp.x + 28 + 16 + 5 + row.ic.getContentSize().width * 0.5 * 0.5, y)); row.ic.setVisible(true); }
+                    row.txt.setVisible(true);
+                }
+                for (var j = tfs.length; j < rows.length; j++) {
+                    if (rows[j]) { if (rows[j].ic) rows[j].ic.setVisible(false); rows[j].txt.setVisible(false); }
+                }
+                if (scene.__nhGoldLogged !== tfs.length) { scene.__nhGoldLogged = tfs.length; console.log('NH_ARENA_GOLD rows=' + tfs.length + ' prefix=' + prefix + ' root=' + (scene.rootNode ? 'rootNode' : 'self')); }
+            } catch (e) { try { console.log('NH_ARENA_GOLD ensure: ' + e); } catch (e3) { } }
+        };
+        proto.onChangeArenaData = function () {
+            var r = typeof changed === 'function' ? changed.apply(this, arguments) : undefined;
+            ensure(this);
+            return r;
+        };
+        proto.onDidLoadFromCCB = function () {
+            var r = typeof loaded === 'function' ? loaded.apply(this, arguments) : undefined;
+            var s = this;
+            try { console.log('NH_ARENA_GOLD scene loaded'); } catch (e5) { }
+            ensure(s);
+            var d = [300, 900, 1800, 3000, 5000];
+            for (var k = 0; k < d.length; k++) { try { setTimeout(function () { ensure(s); }, d[k]); } catch (e6) { } }
+            try { (s.rootNode || s).schedule(function () { ensure(s); }, 1.0); } catch (e4) { }
+            return r;
+        };
+        proto.__nhArenaGold = true;
+    } catch (eAG) { try { console.log('NH_ARENA_GOLD install: ' + eAG); } catch (eAG2) { } }
+};
+__NH_ARENA_GOLD_INSTALL();
+try { console.log('NH_ARENA_GOLD module v5 loaded'); } catch (eI) { }
 __NH_INSTALL_ECONOMY_CLIENT_FIXES();
 __NH_INSTALL_SOCIAL_CLIENT_FIXES();
 __NH_INSTALL_CAPTURE_CLIENT_FIXES();
@@ -7156,48 +6662,20 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
 // Matikan dengan NH_SKIP_TUTORIAL = false.
 (function installSkipTutorial() {
     var NH_SKIP_TUTORIAL = true;
-    if (!NH_SKIP_TUTORIAL) return;
-    try {
-        if (typeof isTiro !== 'undefined') isTiro = false;
-    } catch (e) {}
-
-    if (typeof PromptLayer !== 'undefined' && PromptLayer.setPageView && !PromptLayer.__nhSkipTutorial) {
-        var original = PromptLayer.setPageView;
-        PromptLayer.setPageView = function (page, data) {
-            if (page === 'tiroScene') {
-                if (typeof log === 'function') log('NH_TUTORIAL_SKIPPED tiroScene ' + data);
-                return;
-            }
-            return original.apply(this, arguments);
-        };
-        PromptLayer.__nhSkipTutorial = true;
-    }
-
-    if (typeof ContentView !== 'undefined' && ContentView.setPageView && !ContentView.__nhSkipTutorial) {
-        var origContent = ContentView.setPageView;
-        ContentView.setPageView = function (page, data) {
-            if (page === 'dialogue' && data && (data.id === 200006 || data.id === 200013 || String(data.done).indexOf('Tiro') >= 0)) {
-                if (typeof log === 'function') log('NH_TUTORIAL_SKIPPED dialogue ' + data.id);
-                return;
-            }
-            return origContent.apply(this, arguments);
-        };
-        ContentView.__nhSkipTutorial = true;
-    }
-
-    if (typeof HomeScene !== 'undefined' && HomeScene.prototype && !HomeScene.prototype.__nhClearOverlays) {
-        var origHomeInit = HomeScene.prototype.initUI;
-        HomeScene.prototype.initUI = function () {
-            var res = origHomeInit.apply(this, arguments);
-            try {
-                if (typeof isTiro !== 'undefined') isTiro = false;
-                if (typeof ContentView !== 'undefined' && ContentView.setPageView) ContentView.setPageView(undefined);
-                if (typeof PromptLayer !== 'undefined' && PromptLayer.setPageView) PromptLayer.setPageView(undefined);
-            } catch (e) {}
-            return res;
-        };
-        HomeScene.prototype.__nhClearOverlays = true;
-    }
+    if (!NH_SKIP_TUTORIAL || typeof PromptLayer === 'undefined' || typeof PromptLayer.setPageView !== 'function')
+        return;
+    if (PromptLayer.__nhSkipTutorial)
+        return;
+    var original = PromptLayer.setPageView;
+    PromptLayer.setPageView = function (page, data) {
+        if (page === 'tiroScene') {
+            if (typeof log === 'function')
+                log('NH_TUTORIAL_SKIPPED tiroScene ' + data);
+            return;
+        }
+        return original.apply(this, arguments);
+    };
+    PromptLayer.__nhSkipTutorial = true;
 }());
 
 // ── NH: Soul Fusion massal (pilih banyak ninja identik sekaligus) ─────────────
@@ -7383,19 +6861,6 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
             var add = mgr.addArmatureFileInfo, remove = mgr.removeArmatureFileInfo;
             if (typeof add === 'function') {
                 mgr.addArmatureFileInfo = function () {
-                    try {
-                        var a0 = arguments[0];
-                        if (typeof a0 === 'string' && a0.indexOf('.xml') !== -1) {
-                            var fu = cc.FileUtils.getInstance();
-                            if (typeof fu.fullPathForFilename === 'function') {
-                                var fp = String(fu.fullPathForFilename(a0));
-                                if (fp.charAt(0) === '/' && !fu.isFileExist(fp)) {
-                                    say('SKIPPING MISSING ARMATURE XML: ' + a0);
-                                    return;
-                                }
-                            }
-                        }
-                    } catch (eArmXML) {}
                     var t = Date.now(), result = add.apply(this, arguments), dt = Date.now() - t;
                     if (dt >= SLOW_MS) {
                         say('addArmatureFileInfo ' + (arguments.length === 1 ? arguments[0] : '[' + arguments.length + ' arg]') + ' ' + dt + 'ms');
@@ -7518,7 +6983,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
     if (typeof WinScene === 'undefined' || typeof GameLayerScene === 'undefined' ||
         !WinScene.prototype || WinScene.prototype.__nhNextStage) return;
     var winProto = WinScene.prototype, battleProto = GameLayerScene.prototype;
-    var BTN_IMAGE = 'image/ibg/nh_next.png', BTN_TAG = 'nhNext', BTN_GAP = 140;
+    var BTN_IMAGE = 'image/ibg/nh_next.png', BTN_TAG = 'nhNext', BTN_GAP = 192;
     var pendingNext = null;
 
     function toast(text) { try { PromptBox.getInstance().updataTxt(text); } catch (e) { } }
@@ -7799,122 +7264,25 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
     ShiYanShiEvent.prototype.checkHeroIsInRing = function () { return false; };
     ShiYanShiEvent.prototype.__nhServerRingCheck = true;
 }());
-// ── NH: Asset & Crash Guard (Discord Button + Missing Sprite & Scene Protection) ────
-(function installDiscordAndCrashGuard() {
-    var DISCORD_URL = 'https://nh.digislams.my.id/';
-    var BG_FALLBACK = 'image/ibg/bg_loginscene_lyto_n.png';
-    var MISSING_BG_MAP = {
-        'image/ibg/bg_loginscene_lyto.png': BG_FALLBACK,
-        'image/ibg/bg_loginscene_lyto_sd.png': BG_FALLBACK,
-        'image/ibg/bg_loginscene_nw.png': BG_FALLBACK,
-        'image/ibg/bg_loginscene_lyto_ky.png': BG_FALLBACK,
-        'image/ibg/bg_loginscene_beastsaga.png': 'image/ibg/bg_loginscene_beastwar.png',
-        'image/ibg/bg_loginscene.png': BG_FALLBACK,
-        'image/ibg/bg_login_new.png': BG_FALLBACK,
-        'image/ibg/bg_login_lyto.png': BG_FALLBACK,
-        'image/ibg/bg_loginscene_ios.png': BG_FALLBACK,
-        'image/ibg/bg_loginscene_aon.png': BG_FALLBACK,
-        'image/ibg/bg_loginscene_ns.png': BG_FALLBACK,
-        'image/ibg/bg_loginscene_52.png': BG_FALLBACK,
-        'image/ibg/bg_loginscene_53.png': BG_FALLBACK,
-        'image/ibg/bg_loginscene_ys.png': BG_FALLBACK,
-        'image/ibg/bt_login_fastEntrance.png': 'image/ibg/bt_login_fastEntrance_lyto.png',
-        'image/ibg/bt_login_register.png': 'image/ibg/btn_signup.png',
-        'image/ibg/facebook-like.png': 'image/ibg/nh_discord.png'
-    };
-
-    // 1. Guard cc.Node against null/undefined children
-    if (typeof cc !== 'undefined' && cc.Node && cc.Node.prototype && !cc.Node.prototype.__nhSafeNode) {
-        var origAddChild = cc.Node.prototype.addChild;
-        cc.Node.prototype.addChild = function (child) {
-            if (!child) {
-                if (typeof cc !== 'undefined' && typeof cc.log === 'function') cc.log('[NH Guard] Blocked addChild(null/undefined)');
-                return;
-            }
-            return origAddChild.apply(this, arguments);
-        };
-
-        var origReorderChild = cc.Node.prototype.reorderChild;
-        cc.Node.prototype.reorderChild = function (child) {
-            if (!child) {
-                if (typeof cc !== 'undefined' && typeof cc.log === 'function') cc.log('[NH Guard] Blocked reorderChild(null/undefined)');
-                return;
-            }
-            return origReorderChild.apply(this, arguments);
-        };
-
-        var origRemoveChild = cc.Node.prototype.removeChild;
-        cc.Node.prototype.removeChild = function (child) {
-            if (!child) return;
-            return origRemoveChild.apply(this, arguments);
-        };
-
-        cc.Node.prototype.__nhSafeNode = true;
-    }
-
-    // 2. Guard cc.MenuItemSprite against null normal sprite
-    if (typeof cc !== 'undefined' && cc.MenuItemSprite && typeof cc.MenuItemSprite.create === 'function' && !cc.MenuItemSprite.__nhGuard) {
-        var misCreate = cc.MenuItemSprite.create;
-        cc.MenuItemSprite.create = function (normal, selected, disabled, target, selector) {
-            if (!normal) {
-                try {
-                    normal = cc.Sprite.create(BG_FALLBACK) || cc.Sprite.create();
-                } catch (e) { }
-            }
-            return misCreate.apply(this, arguments);
-        };
-        cc.MenuItemSprite.__nhGuard = true;
-    }
-
-    // 3. Guard cc.Sprite.create
-    if (typeof cc !== 'undefined' && cc.Sprite && typeof cc.Sprite.create === 'function' && !cc.Sprite.__nhGuard) {
+// ── NH: Tombol Facebook di layar rumah -> Discord ────────────────────────────
+// Ikon `facebook-like.png` diganti `nh_discord.png`, dan link `.../redirectfb` dialihkan ke Discord.
+// Matikan dengan NH_DISCORD_BUTTON = false.
+(function installDiscordButton() {
+    var NH_DISCORD_BUTTON = true, DISCORD_URL = 'https://nh.digislams.my.id/';
+    if (!NH_DISCORD_BUTTON) return;
+    if (typeof cc !== 'undefined' && cc.Sprite && typeof cc.Sprite.create === 'function' && !cc.Sprite.__nhDiscord) {
         var spCreate = cc.Sprite.create;
         cc.Sprite.create = function (f) {
-            var target = f;
-            if (typeof f === 'string' && MISSING_BG_MAP[f]) {
-                target = MISSING_BG_MAP[f];
+            if (f === 'image/ibg/facebook-like.png') arguments[0] = 'image/ibg/nh_discord.png';
+            var sp = spCreate.apply(this, arguments);
+            if (!sp && f === 'image/ibg/eliteAdventureBg.png') {
+                sp = spCreate.call(this);
+                if (sp && sp.setOpacity) { try { sp.setOpacity(0); } catch (eOp) { } }
             }
-            var res = null;
-            try {
-                if (target !== undefined) res = spCreate.call(this, target);
-                else res = spCreate.apply(this, arguments);
-            } catch (e1) { }
-
-            if (!res && typeof f === 'string') {
-                try {
-                    res = spCreate.call(this, BG_FALLBACK);
-                } catch (e2) { }
-            }
-            if (!res) {
-                try {
-                    res = spCreate.call(this, 'image/ibg/bg_loginscene_ne.png');
-                } catch (e3) { }
-            }
-            if (!res) {
-                try {
-                    res = spCreate.call(this);
-                } catch (e4) { }
-            }
-            return res;
+            return sp;
         };
-        cc.Sprite.__nhGuard = true;
         cc.Sprite.__nhDiscord = true;
     }
-
-    if (typeof cc !== 'undefined' && cc.Sprite && typeof cc.Sprite.createWithSpriteFrameName === 'function' && !cc.Sprite.__nhFrameGuard) {
-        var spFrameCreate = cc.Sprite.createWithSpriteFrameName;
-        cc.Sprite.createWithSpriteFrameName = function () {
-            var res = spFrameCreate.apply(this, arguments);
-            if (!res) {
-                try {
-                    res = cc.Sprite.create();
-                } catch (e) { }
-            }
-            return res;
-        };
-        cc.Sprite.__nhFrameGuard = true;
-    }
-
     if (typeof channelBinding !== 'undefined' && channelBinding && typeof channelBinding.openURL === 'function' &&
         !channelBinding.__nhDiscord) {
         var openURL = channelBinding.openURL;
@@ -7924,34 +7292,6 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         };
         channelBinding.__nhDiscord = true;
     }
-
-    if (typeof LoginScene !== 'undefined' && LoginScene.prototype && !LoginScene.prototype.__nhSafeCCB) {
-        var origLoginCCB = LoginScene.prototype.onDidLoadFromCCB;
-        if (typeof origLoginCCB === 'function') {
-            LoginScene.prototype.onDidLoadFromCCB = function () {
-                try {
-                    return origLoginCCB.apply(this, arguments);
-                } catch (err) {
-                    if (typeof cc !== 'undefined' && cc.log) cc.log('[NH Error] LoginScene onDidLoadFromCCB caught: ' + err);
-                }
-            };
-            LoginScene.prototype.__nhSafeCCB = true;
-        }
-    }
-
-    if (typeof MainScene !== 'undefined' && MainScene.prototype && !MainScene.prototype.__nhSafeCCB) {
-        var origMainCCB = MainScene.prototype.onDidLoadFromCCB;
-        if (typeof origMainCCB === 'function') {
-            MainScene.prototype.onDidLoadFromCCB = function () {
-                try {
-                    return origMainCCB.apply(this, arguments);
-                } catch (err) {
-                    if (typeof cc !== 'undefined' && cc.log) cc.log('[NH Error] MainScene onDidLoadFromCCB caught: ' + err);
-                }
-            };
-            MainScene.prototype.__nhSafeCCB = true;
-        }
-    }
 }());
 // ── NH: Register & Forgot Password -> website ───────────────────────────────────────────
 // Tombol Register di layar login (toRegister / btn_signup / btn_create) dan tombol Forgot Password
@@ -7960,9 +7300,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
 // Matikan dengan NH_WEB_LINKS = false. Ganti tujuan lewat REGISTER_URL / FORGOT_URL.
 (function installWebLinks() {
     var NH_WEB_LINKS = true;
-    var _localWeb = (typeof __NH_BACKEND_CONFIG !== 'undefined' && __NH_BACKEND_CONFIG && __NH_BACKEND_CONFIG.http) ?
-        __NH_BACKEND_CONFIG.http.replace(/\/$/, '') + '/' : 'http://192.168.100.87/ninja/';
-    var REGISTER_URL = _localWeb, FORGOT_URL = _localWeb;
+    var REGISTER_URL = 'https://nh.digislams.my.id/register', FORGOT_URL = 'https://nh.digislams.my.id/login';
     if (!NH_WEB_LINKS) return;
     var lastOpen = 0;
     function openWeb(url) {
@@ -7985,95 +7323,6 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
     }
     if (typeof LoginScene !== 'undefined' && LoginScene.prototype && !LoginScene.prototype.__nhWebRegister) {
         var LP = LoginScene.prototype, prevSignup = LP.signup_layer;
-
-        // Izinkan login/register menggunakan username biasa (panjang >= 3) maupun email
-        LP.validateMail = function (str) {
-            return !!(str && String(str).trim().length >= 3);
-        };
-
-        // Bypass validasi password kaku di client side (hilangkan error "You can only use letter or number")
-        LP.checkAccountAndPwd = function (preset) {
-            var acc = "", pwd = "";
-            if (preset && typeof preset === 'object') {
-                acc = preset.accId || "";
-                pwd = preset.pwd || "";
-            } else {
-                if (this.mailTTF && typeof this.mailTTF.getText === 'function') {
-                    acc = this.mailTTF.getText();
-                }
-                if (this.pwdTTF1 && typeof this.pwdTTF1.getText === 'function') {
-                    pwd = this.pwdTTF1.getText();
-                }
-            }
-            acc = String(acc || "").trim();
-            pwd = String(pwd || "").trim();
-
-            if (!acc || acc.length < 3) {
-                if (typeof PromptView !== 'undefined' && PromptView.setPageView) {
-                    PromptView.setPageView("loginTip", { target: this, text: "Username/Email minimal 3 karakter." });
-                }
-                return;
-            }
-            if (!pwd || pwd.length < 1) {
-                if (typeof PromptView !== 'undefined' && PromptView.setPageView) {
-                    PromptView.setPageView("loginTip", { target: this, text: "Silakan masukkan password." });
-                }
-                return;
-            }
-
-            var channel = 1;
-            if (typeof serverUtil !== 'undefined' && serverUtil.getChannel) {
-                channel = serverUtil.getChannel();
-            }
-
-            return {
-                accId: acc.toLowerCase(),
-                pwd: pwd.toLowerCase(),
-                channel: channel,
-                lv: 1
-            };
-        };
-
-        LP.regCheck = function () {
-            var acc = "", pwd1 = "", pwd2 = "";
-            if (this.mailTTF && typeof this.mailTTF.getText === 'function') acc = this.mailTTF.getText();
-            if (this.pwdTTF1 && typeof this.pwdTTF1.getText === 'function') pwd1 = this.pwdTTF1.getText();
-            if (this.pwdTTF2 && typeof this.pwdTTF2.getText === 'function') pwd2 = this.pwdTTF2.getText();
-
-            acc = String(acc || "").trim();
-            pwd1 = String(pwd1 || "").trim();
-            pwd2 = String(pwd2 || "").trim();
-
-            if (!acc || acc.length < 3) {
-                if (typeof PromptView !== 'undefined' && PromptView.setPageView) {
-                    PromptView.setPageView("loginTip", { target: this, text: "Username/Email minimal 3 karakter." });
-                }
-                return;
-            }
-            if (!pwd1 || pwd1.length < 1) {
-                if (typeof PromptView !== 'undefined' && PromptView.setPageView) {
-                    PromptView.setPageView("loginTip", { target: this, text: "Silakan masukkan password." });
-                }
-                return;
-            }
-            if (pwd1 !== pwd2) {
-                if (typeof PromptView !== 'undefined' && PromptView.setPageView) {
-                    PromptView.setPageView("loginTip", { target: this, text: "Konfirmasi password tidak cocok." });
-                }
-                return;
-            }
-
-            var channel = 1;
-            if (typeof serverUtil !== 'undefined' && serverUtil.getChannel) channel = serverUtil.getChannel();
-
-            return {
-                accId: acc.toLowerCase(),
-                pwd: pwd1.toLowerCase(),
-                channel: channel,
-                lv: 1
-            };
-        };
-
         LP.onPressToRegister = function () { openWeb(REGISTER_URL); };
         LP.onPressRegister = function () { openWeb(REGISTER_URL); };
         LP.signup_layer = function (show) {
@@ -8092,6 +7341,17 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
 (function installRedeemCode() {
     var BTN_IMAGE = 'image/ibg/nh_redeem.png', BTN_TAG = 'nhRedeem';
     function toast(t) { try { PromptBox.getInstance().updataTxt(t); } catch (e) { } }
+
+    // V14: Redeem Code hanya untuk akun level >= REDEEM_MIN_LV (client-side; server tetap harus cek juga)
+    var REDEEM_MIN_LV = 25;
+    function redeemGate() {
+        var lv = 0;
+        try { lv = Number(UserData.getInstance().lv) || 0; } catch (e) { }
+        if (lv >= REDEEM_MIN_LV) return true;
+        toast('Redeem Code requires level ' + REDEEM_MIN_LV + '.');
+        return false;
+    }
+    if (typeof GameConnection !== 'undefined') GameConnection.nhRedeemGate = redeemGate;
 
     // jawaban server
     if (typeof GameConnection !== 'undefined' && typeof GameConnection.handleGameCommand === 'function' &&
@@ -8125,6 +7385,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         cp.send = function () {
             var code = '';
             try { code = String(this.inputbox.getText() || '').replace(/\s+/g, ''); } catch (e) { }
+            if (!redeemGate()) return;
             if (code.length < 3 || code.length > 32) { toast('Please enter a valid redeem code.'); return; }
             GameConnection.send('redeemCode', { code: code });
             try { this.inputbox.setText(''); } catch (e) { }
@@ -8171,7 +7432,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
                 if (t && t._ty === BTN_TAG && t.isVisible() &&
                     GameTools.getInstance().onTouchesHit(touches[0], [t]) === t) {
                     AudioEngine.getInstance().playerEffectSound('click');
-                    PromptView.setPageView('cardCode');
+                    if (redeemGate()) PromptView.setPageView('cardCode');
                 }
             } catch (e) { }
             return res;
@@ -8194,6 +7455,12 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
 // ════════════════════════════════════════════════════════════════════════════
 (function () {
     'use strict';
+    // ┌─ SAKLAR FITUR DELETE NINJA ────────────────────────────────────────────────────────────────────┐
+    // │  true  = tab "Delete" tampil & berfungsi (normal)                                              │
+    // │  false = fitur dimatikan: tab "Delete" tidak muncul, layar Ninja kembali seperti bawaan game    │
+    // └────────────────────────────────────────────────────────────────────────────────────────────────┘
+    var NH_DELETE_NINJA = false;
+    if (!NH_DELETE_NINJA) return;
     if (typeof ZhuangBeiScene === 'undefined' || !ZhuangBeiScene.prototype || ZhuangBeiScene.prototype.__nhDelete ||
         typeof cc === 'undefined')
         return;
@@ -8612,7 +7879,77 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
     function WS() { return dir().getWinSize(); }
     function scene() { try { return dir().getRunningScene(); } catch (e) { return null; } }
     function toast(t) { try { PromptBox.getInstance().updataTxt(t); } catch (e) { } }
-    function send(k, v) { try { GameConnection.send(k, v || {}); } catch (e) { } }
+    // ── umpan balik tombol: loading, kedip, banner menunggu jawaban lawan ───────────────────────
+    // Tombol Fight Arena dulu hanya mengirim perintah tanpa tanda apa pun. Sekarang: tombol berkedip saat disentuh,
+    // perintah jaringan menampilkan "Loading..." (hilang saat server membalas, atau setelah 8 dtk), tombol nonaktif
+    // memberi tahu alasannya, dan tantangan yang menunggu jawaban menampilkan hitung mundur.
+    var BUSY_TEXT = { fightOpen: 'Loading', fightChallenge: 'Sending challenge', fightClaim: 'Claiming reward', fightAccept: 'Joining fight', fightLeave: 'Leaving fight' };
+    var BUSY_END = { fightLobby: 1, fightMsg: 1, fightStart: 1, fightEnd: 1, fightClaimResult: 1 };
+    var BUSY = { L: null, tm: null, base: '', n: 0 }, WAIT = { L: null, end: 0 };
+    function busyHide() {
+        try { if (BUSY.tm) clearTimeout(BUSY.tm); } catch (e) { }
+        BUSY.tm = null;
+        try { if (BUSY.L && BUSY.L.getParent()) BUSY.L.removeFromParent(true); } catch (e) { }
+        BUSY.L = null;
+    }
+    function busyShow(text) {
+        busyHide();
+        var sc = scene(); if (!sc) return;
+        var sz = WS(), L = cc.LayerColor.create(cc.c4b(0, 0, 0, 90), sz.width, sz.height), pw = 340, ph = 104, cx = sz.width / 2, cy = sz.height / 2;
+        try { L.setTouchMode(cc.TOUCH_ONE_BY_ONE); } catch (e) { }
+        try { L.setTouchEnabled(true); } catch (e) { }
+        L.onTouchBegan = function () { return true; }; L.onTouchMoved = function () { }; L.onTouchEnded = function () { };
+        L.addChild(box(0, 0, 0, 110, pw + 12, ph + 12, cx - pw / 2 - 6, cy - ph / 2 - 6), 1);          // bayangan
+        L.addChild(box(250, 200, 80, 255, pw + 4, ph + 4, cx - pw / 2 - 2, cy - ph / 2 - 2), 1);          // bingkai emas
+        L.addChild(box(30, 18, 26, 248, pw, ph, cx - pw / 2, cy - ph / 2), 2);
+        L.addChild(box(255, 255, 255, 14, pw, ph * 0.4, cx - pw / 2, cy + ph / 2 - ph * 0.4), 2);
+        var sx = cx - pw / 2 + 62, sp = spr(IMG + 'nh_fight_spinner.png');                             // spinner berputar
+        if (sp && sp.getContentSize().width > 0) { fitTo(sp, 62, 62); sp.setPosition(cc.p(sx, cy)); L.addChild(sp, 3); }
+        else {                                                                                          // cadangan: cincin titik memudar
+            sp = cc.Node.create(); sp.setPosition(cc.p(sx, cy));
+            for (var i = 0; i < 10; i++) {
+                var an = i * Math.PI / 5, dt = box(255, 220, 110, Math.round(40 + 215 * i / 9), 8, 8, Math.cos(an) * 24 - 4, Math.sin(an) * 24 - 4);
+                sp.addChild(dt, 1);
+            }
+            L.addChild(sp, 3);
+        }
+        try { sp.runAction(cc.RepeatForever.create(cc.RotateBy.create(0.9, 360))); } catch (e) { }
+        var t = lbl(text, 28, WHITE, sx + 52, cy, 0, 0.5); L.addChild(t, 3);                           // teks rata kiri: titik tidak menggeser teks
+        BUSY.base = text; BUSY.n = 0;
+        L.schedule(function () { BUSY.n = (BUSY.n + 1) % 4; try { t.setString(BUSY.base + ['', '.', '..', '...'][BUSY.n]); } catch (e) { } }, 0.3);
+        try { sc.addChild(L, Z + 60); } catch (e) { return; }
+        BUSY.L = L;
+        BUSY.tm = setTimeout(function () { busyHide(); toast('No response from the server. Please try again.'); }, 8000);
+    }
+    function waitHide() { try { if (WAIT.L && WAIT.L.getParent()) WAIT.L.removeFromParent(true); } catch (e) { } WAIT.L = null; }
+    function waitShow(ttl) {                                   // tantangan terkirim: tunggu jawaban lawan (tidak memblokir sentuhan)
+        waitHide();
+        var sc = scene(); if (!sc) return;
+        var sz = WS(), L = cc.Node.create(), pw = 460, ph = 46, cx = sz.width / 2, y = sz.height - 64;
+        L.addChild(box(250, 200, 80, 255, pw + 4, ph + 4, cx - pw / 2 - 2, y - ph / 2 - 2), 1);
+        L.addChild(box(30, 18, 26, 235, pw, ph, cx - pw / 2, y - ph / 2), 2);
+        var t = lbl('Challenge sent - waiting for answer...', 20, GOLD, cx, y); L.addChild(t, 3);
+        WAIT.end = Date.now() + (Number(ttl) > 0 ? Number(ttl) : 30000);
+        L.schedule(function () {
+            var left = Math.ceil((WAIT.end - Date.now()) / 1000);
+            if (left <= 0) { waitHide(); return; }
+            try { t.setString('Challenge sent - waiting for answer... ' + left + 's'); } catch (e) { }
+        }, 0.5);
+        try { sc.addChild(L, Z + 55); } catch (e) { return; }
+        WAIT.L = L;
+    }
+    function flash(L, b) {                                     // kedip putih singkat di atas tombol yang disentuh
+        try {
+            var f = cc.LayerColor.create(cc.c4b(255, 255, 255, 120), b.w, b.h); f.setPosition(cc.p(b.x, b.y));
+            L.addChild(f, 90);
+            f.runAction(cc.Sequence.create(cc.FadeOut.create(0.22), cc.CallFunc.create(function () { try { f.removeFromParent(true); } catch (e) { } })));
+        } catch (e) { }
+    }
+    function send(k, v) {
+        var bt = BUSY_TEXT[k];
+        if (bt) { if (BUSY.L) return; busyShow(bt); }          // sedang menunggu balasan: abaikan tekan beruntun
+        try { GameConnection.send(k, v || {}); } catch (e) { busyHide(); }
+    }
     function click() { try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) { } }
     function spr(p) { try { return cc.Sprite.create(p); } catch (e) { return null; } }
     function fitTo(s, w, h) { var c = s.getContentSize(); if (c.width > 0 && c.height > 0) { s.setScaleX(w / c.width); s.setScaleY(h / c.height); } }
@@ -8665,7 +8002,11 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
             var p = t.getLocation();
             for (var i = L.btns.length - 1; i >= 0; i--) {
                 var b = L.btns[i];
-                if (b.on !== false && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) { click(); b.fn(); return; }
+                if (b.on !== false && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) { click(); flash(L, b); b.fn(); return; }
+            }
+            for (var j = L.btns.length - 1; j >= 0; j--) {          // tombol nonaktif: beri tahu kenapa
+                var d = L.btns[j];
+                if (d.on === false && p.x >= d.x && p.x <= d.x + d.w && p.y >= d.y && p.y <= d.y + d.h) { toast(d.offMsg || 'Not available right now.'); return; }
             }
         };
         return L;
@@ -8680,7 +8021,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         if (s) { fitTo(s, w, h); s.setPosition(cc.p(cx, cy)); if (enabled === false) s.setOpacity(110); L.addChild(s, ZB + 2); }
         else L.addChild(box(200, 120, 40, enabled === false ? 110 : 255, w, h, cx - w / 2, cy - h / 2), ZB + 2);
         L.addChild(lbl(text, size || 24, enabled === false ? GREY : WHITE, cx, cy), ZB + 3);
-        L.btns.push({ x: cx - w / 2, y: cy - h / 2, w: w, h: h, fn: fn, on: enabled !== false });
+        L.btns.push({ x: cx - w / 2, y: cy - h / 2, w: w, h: h, fn: fn, on: enabled !== false, offMsg: text === 'FIGHT' ? 'That ninja is busy right now.' : (text === 'CONFIRM' ? 'Pick all your rewards first.' : '') });
     }
     function clear(L) { try { L.removeAllChildren(true); } catch (e) { try { L.removeAllChildrenWithCleanup(true); } catch (e2) { } } L.btns = []; }
     function mmss(ms) { var s = Math.max(0, Math.ceil(ms / 1000)), m = Math.floor(s / 60), r = s % 60; return m + ':' + (r < 10 ? '0' : '') + r; }
@@ -8736,68 +8077,160 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         button(L, 'CANCEL', cx + 120, cy - 85, 210, 62, 'nh_fight_btn_red.png', function () { kill('pay'); }, 24);
         S.pay = L; attach(L);
     }
+    // ═════════════════════════ LOBI: TAMPILAN BARU ═════════════════════════
+    // Hanya tampilan: data, tombol, dan perintah ke server sama seperti sebelumnya. Layar duel tidak diubah.
+    // Gambar baru di image/ibg/: nh_fight_lobby_bg3, _title, _medal1-3, _stat_w/l/d, _tab_on/off, _dot_g/r, _avatar, _ring, _pill.
+    // Kalau sebuah gambar tidak ada, elemen itu jatuh ke kotak berwarna biasa (tidak pernah error).
+    var AV_COLORS = [[230, 110, 90], [240, 170, 60], [110, 190, 90], [70, 170, 210], [120, 130, 230], [190, 110, 220], [230, 110, 160], [90, 200, 170]];
+    var DIM = c3(150, 150, 172);
+    function put(L, text, size, col, x, y, ax, z) { var t = lbl(text, size, col, x, y, ax, 0.5); L.addChild(t, z || 6); return t; }
+    function cut(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.substr(0, n - 1) + '..' : s; }
+    function panel(L, x, y, w, h, z) {                       // panel gelap dengan bingkai emas dan sorot tipis di atas
+        L.addChild(box(0, 0, 0, 100, w + 8, h + 8, x - 4, y - 4), z);
+        L.addChild(box(237, 189, 77, 255, w, h, x, y), z + 1);
+        L.addChild(box(20, 14, 34, 238, w - 4, h - 4, x + 2, y + 2), z + 1);
+        L.addChild(box(255, 255, 255, 14, w - 4, (h - 4) * 0.3, x + 2, y + h - 2 - (h - 4) * 0.3), z + 1);
+    }
+    function pill(L, text, cx, cy, w, h, col, tcol, size, z) {
+        var p = spr(IMG + 'nh_fight_pill.png');
+        if (p) { fitTo(p, w, h); p.setPosition(cc.p(cx, cy)); p.setColor(col); L.addChild(p, z); }
+        else L.addChild(box(col.r, col.g, col.b, 255, w, h, cx - w / 2, cy - h / 2), z);
+        if (text) L.addChild(lbl(text, size, tcol || WHITE, cx, cy), z + 1);
+    }
+    function avatar(L, name, cx, cy, size, z) {              // cakram berwarna (dari nama) + huruf depan + ring emas
+        var s = String(name || '?'), hsh = 0, i; for (i = 0; i < s.length; i++) hsh = (hsh * 31 + s.charCodeAt(i)) % 997;
+        var ac = AV_COLORS[hsh % AV_COLORS.length], disc = spr(IMG + 'nh_fight_avatar.png');
+        if (disc) { fitTo(disc, size, size); disc.setPosition(cc.p(cx, cy)); disc.setColor(c3(ac[0], ac[1], ac[2])); L.addChild(disc, z); }
+        else L.addChild(box(ac[0], ac[1], ac[2], 255, size, size, cx - size / 2, cy - size / 2), z);
+        L.addChild(lbl(s.charAt(0).toUpperCase(), size * 0.52, WHITE, cx, cy), z + 1);
+        var ring = spr(IMG + 'nh_fight_ring.png'); if (ring) { fitTo(ring, size + 4, size + 4); ring.setPosition(cc.p(cx, cy)); L.addChild(ring, z + 2); }
+    }
+    function rankMark(L, r, cx, cy, size, z) {               // medali untuk #1-#3, lingkaran bernomor untuk sisanya
+        var m = r <= 3 ? spr(IMG + 'nh_fight_medal' + r + '.png') : null;
+        if (m) { fitTo(m, size, size); m.setPosition(cc.p(cx, cy)); L.addChild(m, z); return; }
+        var d = spr(IMG + 'nh_fight_avatar.png');
+        if (d) { fitTo(d, size, size); d.setPosition(cc.p(cx, cy)); d.setColor(c3(70, 60, 100)); L.addChild(d, z); }
+        else L.addChild(box(70, 60, 100, 255, size, size, cx - size / 2, cy - size / 2), z);
+        L.addChild(lbl(String(r), size * (r >= 100 ? 0.34 : 0.46), WHITE, cx, cy), z + 1);
+    }
+    function statBadge(L, img, cx, cy, n, k, col) {
+        var b = spr(IMG + img), sz = 28 * k;
+        if (b) { fitTo(b, sz, sz); b.setPosition(cc.p(cx - 24 * k, cy)); L.addChild(b, 6); }
+        put(L, String(n), 22 * k, col, cx - 6 * k, cy, 0);
+    }
+    function rowCard(L, x, y, w, h, accent, mine, odd) {     // kartu baris daftar
+        L.addChild(box(0, 0, 0, 80, w, h, x + 1, y - h / 2 - 2), 2);
+        L.addChild(box(mine ? 70 : 34, mine ? 52 : 24, mine ? 20 : 50, 232, w, h, x, y - h / 2), 2);
+        L.addChild(box(255, 255, 255, odd ? 6 : 12, w, h * 0.45, x, y), 2);
+        L.addChild(box(accent[0], accent[1], accent[2], 255, 5, h, x, y - h / 2), 2);
+        if (mine) { L.addChild(box(250, 200, 80, 255, w, 2, x, y + h / 2 - 2), 2); L.addChild(box(250, 200, 80, 255, w, 2, x, y - h / 2), 2); }
+    }
+
     function renderLobby() {
         var L = S.lobby, d = S.data; if (!L || !d) return;
         clear(L);
-        var sz = WS(), W = sz.width, H = sz.height, k = ux(), pad = 16 * k;
-        bg(L, 'nh_fight_lobby_bg2.png', W, H);
-        var lw = Math.min(W * 0.36, 360 * k), lx = pad, lcx = lx + lw / 2;
-        var rx = lx + lw + pad, rw = W - rx - pad, rcx = rx + rw / 2;
+        var sz = WS(), W = sz.width, H = sz.height, k = ux(), pad = 16 * k, T = H - pad;
+        bg(L, 'nh_fight_lobby_bg3.png', W, H);
+        var lw = Math.min(W * 0.34, 340 * k), lx = pad, lcx = lx + lw / 2;
+        var rx = lx + lw + pad, rw = W - rx - pad, rcx = rx + rw / 2, m = d.me;
 
-        // ───────── kolom kiri: profil + tombol ─────────
-        L.addChild(box(18, 12, 24, 215, lw, H - 2 * pad, lx, pad), 1);
-        L.addChild(box(250, 200, 80, 255, lw, 3, lx, H - pad - 3), 2);
-        var b = spr(IMG + 'nh_fight_building.png');
-        if (b) { b.setScale(0.34 * k); b.setPosition(cc.p(lcx, H - pad - 78 * k)); L.addChild(b, 3); }
-        L.addChild(lbl('FIGHT ARENA', 32 * k, GOLD, lcx, H - pad - 168 * k), 3);
-        L.addChild(lbl('Week ends in ' + days(d.week.endsIn), 16 * k, GREY, lcx, H - pad - 196 * k), 3);
-        var m = d.me;
-        L.addChild(lbl('Win rate this week', 16 * k, GREY, lcx, H - pad - 232 * k), 3);
-        L.addChild(lbl(m.rate + '%', 42 * k, GREEN, lcx, H - pad - 270 * k), 3);
-        L.addChild(lbl(m.wins + 'W   ' + m.losses + 'L   ' + m.draws + 'D   (' + m.total + ' fights)', 18 * k, WHITE, lcx, H - pad - 304 * k), 3);
-        L.addChild(lbl(m.rank ? 'Rank #' + m.rank : 'Unranked (min ' + d.cfg.minGames + ' fights)', 22 * k, GOLD, lcx, H - pad - 334 * k), 3);
-        if (d.quota) L.addChild(lbl(d.quota.left > 0 ? 'Free fights today: ' + d.quota.left + '/' + d.quota.free : 'Free fights used  |  ' + d.quota.cost + ' gold per fight', 16 * k, d.quota.left > 0 ? GREEN : GOLD, lcx, H - pad - 360 * k), 3);
-        var rule = (d.cfg.team || 3) + ' ninja each  |  turn-based  |  ' + (d.cfg.cd > 0 ? 'skill recovery ' + Math.round(d.cfg.cd / 1000) + 's' : 'no skill recovery');
-        L.addChild(lbl(rule, 14 * k, GREY, lcx, H - pad - 384 * k), 3);
+        // ───────── kolom kiri: kartu profil ─────────
+        panel(L, lx, pad, lw, H - 2 * pad, 1);
+        var bd = spr(IMG + 'nh_fight_building_lobby.png');
+        if (bd) { bd.setScale(0.26 * k); bd.setPosition(cc.p(lcx, T - 54 * k)); L.addChild(bd, 6); }
+        var rb = spr(IMG + 'nh_fight_title.png'), rbw = Math.min(lw - 20 * k, 290 * k);
+        if (rb) { fitTo(rb, rbw, rbw * 84 / 520); rb.setPosition(cc.p(lcx, T - 122 * k)); L.addChild(rb, 6); }
+        else L.addChild(box(150, 30, 40, 255, rbw, 40 * k, lcx - rbw / 2, T - 142 * k), 6);
+        var tt = put(L, 'FIGHT ARENA', 22 * k, WHITE, lcx, T - 122 * k, 0.5, 7); try { tt.enableStroke(c3(70, 10, 20), 2); } catch (e) { }
+        pill(L, 'Week ends in ' + days(d.week.endsIn), lcx, T - 154 * k, Math.min(lw - 60 * k, 200 * k), 22 * k, c3(60, 46, 92), GREY, 13 * k, 6);
+        L.addChild(box(250, 200, 80, 90, lw - 40 * k, 2, lx + 20 * k, T - 174 * k), 6);
+
+        put(L, 'WEEKLY RANK', 12 * k, DIM, lcx, T - 190 * k, 0.5);
+        if (m.rank) {
+            if (m.rank <= 3) { rankMark(L, m.rank, lcx - 56 * k, T - 214 * k, 40 * k, 6); put(L, '#' + m.rank, 34 * k, GOLD, lcx + 16 * k, T - 214 * k, 0.5); }
+            else put(L, '#' + m.rank, 36 * k, GOLD, lcx, T - 214 * k, 0.5);
+        } else {
+            put(L, 'UNRANKED', 26 * k, GREY, lcx, T - 212 * k, 0.5);
+            put(L, 'Play ' + d.cfg.minGames + ' fights to get ranked', 12 * k, DIM, lcx, T - 234 * k, 0.5);
+        }
+        put(L, 'WIN RATE', 12 * k, DIM, lcx, T - 256 * k, 0.5);
+        put(L, m.rate + '%', 44 * k, m.rate >= 50 ? GREEN : GOLD, lcx, T - 288 * k, 0.5);
+        var sx = lw / 3;
+        statBadge(L, 'nh_fight_stat_w.png', lx + sx * 0.5 + 14 * k, T - 330 * k, m.wins, k, GREEN);
+        statBadge(L, 'nh_fight_stat_l.png', lx + sx * 1.5 + 14 * k, T - 330 * k, m.losses, k, RED);
+        statBadge(L, 'nh_fight_stat_d.png', lx + sx * 2.5 + 14 * k, T - 330 * k, m.draws, k, GREY);
+        put(L, (m.pts || 0) + ' pts   |   ' + m.total + ' fights', 14 * k, GREY, lcx, T - 358 * k, 0.5);
+        if (d.quota) {
+            var q = d.quota, qbw = lw - 64 * k, qbx = lx + 32 * k, qy = T - 398 * k;
+            if (q.left > 0) {
+                put(L, 'FREE FIGHTS TODAY', 12 * k, DIM, lcx, T - 382 * k, 0.5);
+                L.addChild(box(0, 0, 0, 170, qbw + 4, 16 * k, qbx - 2, qy - 8 * k), 6);
+                L.addChild(box(90, 220, 110, 255, Math.max(2, qbw * Math.min(1, q.left / Math.max(1, q.free))), 12 * k, qbx, qy - 6 * k), 7);
+                put(L, q.left + ' / ' + q.free, 11 * k, WHITE, lcx, qy, 0.5, 8);
+            } else {
+                put(L, 'Free fights used up', 13 * k, GOLD, lcx, T - 386 * k, 0.5);
+                put(L, q.cost + ' gold per extra fight', 13 * k, GREY, lcx, T - 404 * k, 0.5);
+            }
+        }
         // tombol (dari bawah ke atas)
-        var bw = lw - 40 * k, bh = 50 * k, step = 58 * k, by = pad + 34 * k;
-        button(L, 'CLOSE', lcx, by, bw, bh, 'nh_fight_btn_red.png', function () { kill('lobby'); kill('reward'); }, 22 * k); by += step;
-        if (d.pending && d.pending.length) { button(L, 'CLAIM REWARD (RANK #' + d.pending[0].rank + ')', lcx, by, bw, bh, 'nh_fight_btn.png', function () { S.picks = []; S.rpage = 0; showReward(); }, 17 * k); by += step; }
-        button(L, 'REFRESH', lcx, by, bw, bh, 'nh_fight_btn.png', function () { send('fightOpen'); }, 22 * k); by += step;
-        button(L, 'QUICK MATCH', lcx, by, bw, bh, 'nh_fight_btn_green.png', function () { send('fightChallenge', { random: 1 }); }, 22 * k);
+        var bw = lw - 36 * k, by = pad + 34 * k;
+        button(L, 'REFRESH', lcx, by, bw, 42 * k, 'nh_fight_btn.png', function () { S.refreshing = true; send('fightOpen'); }, 20 * k); by += 54 * k;
+        button(L, 'QUICK MATCH', lcx, by, bw, 50 * k, 'nh_fight_btn_green.png', function () { send('fightChallenge', { random: 1 }); }, 24 * k); by += 56 * k;
+        if (d.pending && d.pending.length) {
+            button(L, 'CLAIM REWARD (RANK #' + d.pending[0].rank + ')', lcx, by, bw, 42 * k, 'nh_fight_btn.png', function () { S.picks = []; S.rpage = 0; showReward(); }, 15 * k);
+            var nb = spr(IMG + 'nh_fight_dot_r.png'); if (nb) { fitTo(nb, 22 * k, 22 * k); nb.setPosition(cc.p(lcx + bw / 2 - 4 * k, by + 18 * k)); L.addChild(nb, 8); L.addChild(lbl('!', 14 * k, WHITE, lcx + bw / 2 - 4 * k, by + 18 * k), 9); }
+        }
 
-        // ───────── kolom kanan: daftar online / ranking ─────────
-        L.addChild(box(18, 12, 24, 215, rw, H - 2 * pad, rx, pad), 1);
-        L.addChild(box(250, 200, 80, 255, rw, 3, rx, H - pad - 3), 2);
-        var tw = Math.min(rw / 2 - 20 * k, 230 * k), ty = H - pad - 38 * k;
-        button(L, 'ONLINE (' + d.online.length + ')', rcx - tw / 2 - 8 * k, ty, tw, 46 * k, S.tab === 0 ? 'nh_fight_btn.png' : 'nh_fight_btn_red.png', function () { S.tab = 0; S.page = 0; renderLobby(); }, 20 * k);
-        button(L, 'RANKING', rcx + tw / 2 + 8 * k, ty, tw, 46 * k, S.tab === 1 ? 'nh_fight_btn.png' : 'nh_fight_btn_red.png', function () { S.tab = 1; S.page = 0; renderLobby(); }, 20 * k);
-        var top = ty - 36 * k, rowH = 62 * k, bottom = pad + 62 * k;
+        // ───────── kolom kanan: tab + daftar ─────────
+        panel(L, rx, pad, rw, H - 2 * pad, 1);
+        var ix = rx + 14 * k, iw = rw - 28 * k, ty = T - 36 * k, tw = Math.min(190 * k, (iw - 130 * k) / 2 - 4 * k);
+        button(L, 'ONLINE (' + d.online.length + ')', ix + tw / 2, ty, tw, 44 * k, S.tab === 0 ? 'nh_fight_tab_on.png' : 'nh_fight_tab_off.png', function () { S.tab = 0; S.page = 0; renderLobby(); }, 19 * k);
+        button(L, 'RANKING', ix + tw * 1.5 + 8 * k, ty, tw, 44 * k, S.tab === 1 ? 'nh_fight_tab_on.png' : 'nh_fight_tab_off.png', function () { S.tab = 1; S.page = 0; renderLobby(); }, 19 * k);
+        button(L, 'CLOSE', ix + iw - 54 * k, ty, 108 * k, 42 * k, 'nh_fight_btn_red.png', function () { kill('lobby'); kill('reward'); }, 20 * k);
+        L.addChild(box(250, 200, 80, 110, iw, 2, ix, ty - 30 * k), 6);
+
+        var top = ty - 38 * k, rowH = 62 * k, bottom = pad + 88 * k;
         var perPage = Math.max(3, Math.floor((top - bottom) / rowH));
         var list = S.tab === 0 ? d.online : d.top, pages = Math.max(1, Math.ceil(list.length / perPage));
         if (S.page >= pages) S.page = pages - 1;
-        var ix = rx + 14 * k, iw = rw - 28 * k;
-        if (!list.length) L.addChild(lbl(S.tab === 0 ? 'No other ninja is online right now.' : 'No ranked ninja yet this week.', 20 * k, GREY, rcx, top - 60 * k), 3);
+        if (!list.length) {
+            put(L, S.tab === 0 ? 'No other ninja is online right now.' : 'No ranked ninja yet this week.', 22 * k, GREY, rcx, top - 70 * k, 0.5);
+            put(L, S.tab === 0 ? 'Try QUICK MATCH or REFRESH in a moment.' : 'Win fights this week to enter the ranking.', 14 * k, DIM, rcx, top - 100 * k, 0.5);
+        }
         for (var i = 0; i < perPage; i++) {
             var it = list[S.page * perPage + i]; if (!it) break;
-            var y = top - i * rowH - rowH / 2;
-            L.addChild(box(0, 0, 0, i % 2 ? 90 : 140, iw, rowH - 6 * k, ix, y - (rowH - 6 * k) / 2), 2);
+            var y = top - i * rowH - rowH / 2, ch = rowH - 8 * k, mine = S.tab === 1 && it.pid === m.pid;
             if (S.tab === 0) {
-                L.addChild(lbl(it.name, 24 * k, WHITE, ix + 14 * k, y + 11 * k, 0, 0.5), 3);
-                L.addChild(lbl('Lv.' + it.lv + (it.busy ? '   (busy)' : ''), 17 * k, it.busy ? RED : GREY, ix + 14 * k, y - 14 * k, 0, 0.5), 3);
-                (function (p) { button(L, 'FIGHT', ix + iw - 80 * k, y, 140 * k, 44 * k, 'nh_fight_btn_red.png', function () { send('fightChallenge', { pid: p.pid }); }, 20 * k, !p.busy); })(it);
+                rowCard(L, ix, y, iw, ch, it.busy ? [220, 80, 70] : [90, 220, 110], false, i % 2);
+                avatar(L, it.name, ix + 34 * k, y, 40 * k, 5);
+                put(L, cut(it.name, 16), 21 * k, WHITE, ix + 64 * k, y + 11 * k, 0);
+                var dt = spr(IMG + (it.busy ? 'nh_fight_dot_r.png' : 'nh_fight_dot_g.png'));
+                if (dt) { fitTo(dt, 14 * k, 14 * k); dt.setPosition(cc.p(ix + 71 * k, y - 13 * k)); L.addChild(dt, 6); }
+                put(L, it.busy ? 'Busy' : 'Ready', 14 * k, it.busy ? RED : GREEN, ix + 82 * k, y - 13 * k, 0);
+                pill(L, 'Lv.' + it.lv, ix + 168 * k, y - 13 * k, 58 * k, 20 * k, c3(66, 50, 100), GOLD, 13 * k, 5);
+                (function (p) { button(L, 'FIGHT', ix + iw - 70 * k, y, 120 * k, 40 * k, 'nh_fight_btn_red.png', function () { send('fightChallenge', { pid: p.pid }); }, 20 * k, !p.busy); })(it);
             } else {
-                L.addChild(lbl('#' + it.r, 28 * k, it.r <= 3 ? GOLD : WHITE, ix + 14 * k, y, 0, 0.5), 3);
-                L.addChild(lbl(it.name, 22 * k, WHITE, ix + 90 * k, y + 11 * k, 0, 0.5), 3);
-                L.addChild(lbl(it.wins + 'W ' + it.losses + 'L ' + it.draws + 'D', 16 * k, GREY, ix + 90 * k, y - 14 * k, 0, 0.5), 3);
-                L.addChild(lbl(it.rate + '%', 28 * k, GREEN, ix + iw - 16 * k, y, 1, 0.5), 3);
+                var ac = it.r === 1 ? [255, 210, 80] : it.r === 2 ? [200, 208, 224] : it.r === 3 ? [220, 140, 80] : [110, 90, 160];
+                rowCard(L, ix, y, iw, ch, ac, mine, i % 2);
+                rankMark(L, it.r, ix + 34 * k, y, 38 * k, 5);
+                put(L, cut(it.name, 16), 21 * k, WHITE, ix + 64 * k, y + 11 * k, 0);
+                put(L, it.wins + 'W', 14 * k, GREEN, ix + 64 * k, y - 13 * k, 0);
+                put(L, it.losses + 'L', 14 * k, RED, ix + 112 * k, y - 13 * k, 0);
+                put(L, it.draws + 'D', 14 * k, GREY, ix + 160 * k, y - 13 * k, 0);
+                if (mine) pill(L, 'YOU', ix + iw - 126 * k, y + 2 * k, 46 * k, 20 * k, c3(237, 189, 77), c3(70, 40, 5), 13 * k, 5);
+                put(L, it.rate + '%', 26 * k, GREEN, ix + iw - 14 * k, y + 8 * k, 1);
+                put(L, (it.pts || 0) + ' pts', 13 * k, GREY, ix + iw - 14 * k, y - 14 * k, 1);
             }
         }
+        // catatan aturan + pager
+        var rule = (d.cfg.team || 3) + ' ninja each  |  turn-based  |  ' + (d.cfg.cd > 0 ? 'skill recovery ' + Math.round(d.cfg.cd / 1000) + 's' : 'no skill recovery');
+        put(L, rule, 12 * k, DIM, rcx, pad + 68 * k, 0.5);
+        if (d.bracket && d.bracket.label) put(L, 'Rank group: ' + d.bracket.label, 12 * k, DIM, rcx, pad + 52 * k, 0.5);
         if (pages > 1) {
-            var py = pad + 32 * k;
-            button(L, '<', rcx - 110 * k, py, 80 * k, 42 * k, 'nh_fight_btn.png', function () { S.page = (S.page + pages - 1) % pages; renderLobby(); }, 24 * k);
-            L.addChild(lbl((S.page + 1) + '/' + pages, 20 * k, WHITE, rcx, py), 3);
-            button(L, '>', rcx + 110 * k, py, 80 * k, 42 * k, 'nh_fight_btn.png', function () { S.page = (S.page + 1) % pages; renderLobby(); }, 24 * k);
+            var py = pad + 28 * k;
+            button(L, '<', rcx - 100 * k, py, 70 * k, 38 * k, 'nh_fight_btn.png', function () { S.page = (S.page + pages - 1) % pages; renderLobby(); }, 22 * k);
+            put(L, 'Page ' + (S.page + 1) + ' / ' + pages, 18 * k, WHITE, rcx, py, 0.5);
+            button(L, '>', rcx + 100 * k, py, 70 * k, 38 * k, 'nh_fight_btn.png', function () { S.page = (S.page + 1) % pages; renderLobby(); }, 22 * k);
         }
     }
 
@@ -9542,10 +8975,12 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         var prev = GameConnection.handleGameCommand;
         GameConnection.handleGameCommand = function (key, value) {
             try {
+                if (BUSY_END[key]) busyHide();
+                if (key === 'fightStart' || key === 'fightEnd') waitHide();
                 switch (key) {
-                    case 'fightLobby': S.data = value; if (S.F) return; showLobby(); if (S.reward) { if (value.pending && value.pending.length) renderReward(); else kill('reward'); } return;
+                    case 'fightLobby': S.data = value; if (S.F) return; showLobby(); if (S.refreshing) { S.refreshing = false; toast('Lobby refreshed.'); } if (S.reward) { if (value.pending && value.pending.length) renderReward(); else kill('reward'); } return;
                     case 'fightInvite': if (!(S.F && !S.F.ended)) showInvite(value); return;
-                    case 'fightMsg': if (value && value.pay) { showPayConfirm(value); return; } if (value && value.text && !value.quiet) toast(value.text); return;
+                    case 'fightMsg': if (value && value.waitEnd) waitHide(); if (value && value.wait) waitShow(value.ttl); if (value && value.pay) { showPayConfirm(value); return; } if (value && value.text && !value.quiet) toast(value.text); return;
                     case 'fightStart': startFight(value); return;
                     case 'fightState': onState(value); return;
                     case 'fightEnd': onEnd(value); return;
@@ -9555,6 +8990,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
             return prev.apply(this, arguments);
         };
         GameConnection.__nhFight = true;
+        GameConnection.__nhFightSend = send;       // dipakai tombol Enter di gedung desa agar ikut menampilkan Loading
     }
 
     // ═════════════════════════ TOMBOL MASUK GEDUNG (HomeMenu) ═════════════════════════
@@ -9614,7 +9050,9 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
 // NH_FIGHT_SLOT: -1 = paling kanan (ujung), 0 = paling kiri, angka lain = urutan.
 (function installFightBuilding() {
     var NH_FIGHT_BUILDING = true, NH_FIGHT_SLOT = -1, FID = 90001;
-    var NH_FIGHT_GAP = 110;      // jarak TAMBAHAN (px desain) ke kanan dari slot normal (360 px) supaya tidak dempet dengan God Shinobi Tower
+    var NH_FIGHT_GROUND = 8;     // tinggi tepi atas rumput dari titik dasar bangunan (px desain)
+    var NH_FIGHT_Y = -12;        // posisi Y sprite terhadap garis tanah (0 = pas di tanah; negatif = sedikit tenggelam ke rumput). Bangunan asli = 0, dulu 14 -> melayang
+    var NH_FIGHT_GAP = 30;      // jarak TAMBAHAN (px desain) ke kanan dari slot normal (360 px) supaya tidak dempet dengan God Shinobi Tower
     if (!NH_FIGHT_BUILDING || typeof HomeScene === 'undefined' || !HomeScene.prototype || HomeScene.prototype.__nhFightBuilding) return;
     if (typeof HomeBuild === 'undefined' || !HomeBuild.prototype || typeof Config === 'undefined') return;
 
@@ -9671,17 +9109,22 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         try {
             var self = this, s = cc.Sprite.create('image/ibg/nh_fight_building.png');
             if (!s) return;
-            var c = s.getContentSize(), k = 0.72;   // sprite 3D baru 440x460 (lebar tampil ~317 px)
-            s.setAnchorPoint(cc.p(0.5, 0)); s.setScale(k); s.setPosition(cc.p(0, 14));
+            var c = s.getContentSize(), k = 0.7;   // sprite arena gaya ninja 460x455 (tampil ~313x309 px) menyatu dgn tanah (tampil ~299x239 px, setara bangunan lain)
+            s.setAnchorPoint(cc.p(0.5, 0)); s.setScale(k); s.setPosition(cc.p(0, NH_FIGHT_Y));
             this.addChild(s, 1);
-            this.__nhW = c.width * k; this.__nhH = c.height * k + 14;
+            // gundukan rumput di belakang platform (menutup sisi platform yang menjorok ke latar gelap)
+            try {
+                var mound = null;   // art baru sudah punya alas sendiri
+                if (mound) { mound.setAnchorPoint(cc.p(0.5, 0)); mound.setPosition(cc.p(0, NH_FIGHT_GROUND - 20)); this.addChild(mound, 0); }
+            } catch (e) { }
+            this.__nhW = c.width * k; this.__nhH = c.height * k + NH_FIGHT_Y;
             var H = this.__nhH;
             this.__nhSprite = s;
 
             // papan nama + level
-            var tag = cc.LayerColor.create(cc.c4b(0, 0, 0, 150), 230, 30);
-            tag.setPosition(cc.p(-115, -6)); this.addChild(tag, 2);
-            var nameL = label('Fight Arena', 22, cc.c3b(255, 226, 130), 0, 9);
+            // (papan nama hitam dihapus: nama 'Fight Arena' sudah tergambar di sprite)
+            
+            var nameL = label('', 20, cc.c3b(255, 226, 130), 0, NH_FIGHT_Y + 9); try { nameL.enableStroke(cc.c3b(70, 35, 12), 3); } catch (e) { }   // hanya level
             this.addChild(nameL, 3);
 
             // ikon Obtain Silver (muncul bila siap) + hitung mundur
@@ -9709,7 +9152,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
             this.__nhRefresh = function () {
                 try {
                     var left = leftSec(), ready = FST.loaded && left <= 0;
-                    nameL.setString(FST.loaded ? 'Fight Arena  Lv.' + FST.lv : 'Fight Arena');
+                    nameL.setString('');   // label Lv di bawah bangunan dihapus (level tetap tampil di menu Upgrade saat bangunan di-tap)
                     if (self.__nhIcon) self.__nhIcon.setVisible(ready);
                     cdL.setVisible(FST.loaded && left > 0);
                     if (left > 0) cdL.setString(mmss(left));
@@ -9793,7 +9236,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
                     if (kind) { try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) { } }
                     if (kind === 'silver') { GameConnection.send('fightArenaProduce', {}); }
                     else if (kind === 'up') { GameConnection.send('fightArenaUpgrade', {}); }
-                    else if (kind === 'enter') { if (menu) menu.setVisible(false); GameConnection.send('fightOpen', {}); }
+                    else if (kind === 'enter') { if (menu) menu.setVisible(false); if (GameConnection.__nhFightSend) GameConnection.__nhFightSend('fightOpen', {}); else GameConnection.send('fightOpen', {}); }
                     else if (kind === 'body') { if (menu) menu.setVisible(!open); if (!open) n.__nhRefresh(); }
                     else if (open) { menu.setVisible(false); }
                 } else if (d.kind == null && n.__nhMenu && n.__nhMenu.isVisible()) {
@@ -9813,1260 +9256,110 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
 // Matikan dengan NH_ARMGUARD_OFF = true.
 // ════════════════════════════════════════════════════════════════════════════
 (function __NH_ARMGUARD() {
-
     'use strict';
-
     if (typeof NH_ARMGUARD_OFF !== 'undefined' && NH_ARMGUARD_OFF) return;
-
     var tries = 0;
-
     function say(m) { try { if (typeof log === 'function') log('NH_ARMGUARD ' + m); } catch (e) {} }
-
     function exists(p) {
-
         try {
-
             var fu = cc.FileUtils.getInstance();
-
+            // isFileExist(path relatif) di Android hanya cek isi APK; resolve dulu lewat search path
             if (typeof fu.fullPathForFilename === 'function') {
-
                 var fp = String(fu.fullPathForFilename(p));
-
-                if (fp && fp.charAt(0) === '/') return !!fu.isFileExist(fp);
-
+                if (fp.charAt(0) === '/') return !!fu.isFileExist(fp);
             }
-
             return typeof fu.isFileExist === 'function' ? !!fu.isFileExist(p) : true;
-
         } catch (e) { return true; }
-
     }
-
-
-
     function install() {
-
-        // 1. Guard GameTools addrameCachePlist & removeCachePlist (Crash juqing0.plist)
-
-        if (typeof GameTools !== 'undefined' && GameTools.prototype && !GameTools.prototype.__nhPlistGuard) {
-
-            GameTools.prototype.__nhPlistGuard = true;
-
-            var origAddPlist = GameTools.prototype.addrameCachePlist;
-
-            GameTools.prototype.addrameCachePlist = function (path, a2) {
-
-                if (!path) return;
-
-                var p = String(path);
-
-                if (p.indexOf('juqing') !== -1) {
-
-                    say('Blocked missing juqing plist: ' + path);
-
-                    return;
-
-                }
-
-                return origAddPlist.apply(this, arguments);
-
-            };
-
-
-
-            var origRemPlist = GameTools.prototype.removeCachePlist;
-
-            GameTools.prototype.removeCachePlist = function (path) {
-
-                if (!path) return;
-
-                var p = String(path);
-
-                if (p.indexOf('juqing') !== -1) {
-
-                    return;
-
-                }
-
-                return origRemPlist.apply(this, arguments);
-
-            };
-
-            say('GameTools Plist guard installed');
-
-        }
-
-
-
-        // 2. Guard ccs.ArmatureDataManager & ccs.Armature.create
-
-        if (typeof ccs !== 'undefined') {
-
-            if (ccs.ArmatureDataManager && ccs.ArmatureDataManager.prototype && !ccs.ArmatureDataManager.prototype.__nhArmGuard) {
-
-                ccs.ArmatureDataManager.prototype.__nhArmGuard = true;
-
-                var origAddArmInfo = ccs.ArmatureDataManager.prototype.addArmatureFileInfo;
-
-                ccs.ArmatureDataManager.prototype.addArmatureFileInfo = function () {
-
-                    for (var i = 0; i < arguments.length; i++) {
-
-                        var f = arguments[i];
-
-                        if (typeof f === 'string' && f && f.indexOf('juqing') !== -1) {
-
-                            say('Blocked missing ArmatureFileInfo: ' + f);
-
-                            return;
-
-                        }
-
-                    }
-
-                    return origAddArmInfo.apply(this, arguments);
-
-                };
-
-            }
-
-
-
-            var makeSafeDummyArmature = function (name) {
-
-                say('Fallback safe dummy node for armature: ' + name);
-
-                var dummy = (cc.Node.create ? cc.Node.create() : new cc.Node());
-
-                dummy.getAnimation = function () {
-
-                    return {
-
-                        play: function () {},
-
-                        playByIndex: function () {},
-
-                        stop: function () {},
-
-                        pause: function () {},
-
-                        resume: function () {},
-
-                        setMovementEventCallFunc: function () {},
-
-                        setFrameEventCallFunc: function () {},
-
-                        getCurrentMovementID: function () { return ''; }
-
-                    };
-
-                };
-
-                dummy.setAnimation = function () {};
-
-                dummy.getBone = function () { return null; };
-
-                dummy.changeDisplayWithIndex = function () {};
-
-                dummy.setAddDisplay = function () {};
-
-                return dummy;
-
-            }
-
-
-
-            if (ccs.Armature && ccs.Armature.create && !ccs.Armature.__nhCreateGuard) {
-
-                ccs.Armature.__nhCreateGuard = true;
-
-                var origArmCreate = ccs.Armature.create;
-
-                ccs.Armature.create = function (name) {
-
-                    try {
-
-                        var adm = (ccs.ArmatureDataManager && ccs.ArmatureDataManager.getInstance) ? ccs.ArmatureDataManager.getInstance() : null;
-
-                        if (adm && typeof adm.getAnimationData === 'function' && name) {
-
-                            var animData = adm.getAnimationData(name);
-
-                            if (!animData) {
-
-                                say('Animation data missing for ' + name + ', skipping native create to prevent SIGSEGV assert');
-
-                                return makeSafeDummyArmature(name);
-
-                            }
-
-                        }
-
-                        var arm = origArmCreate.apply(this, arguments);
-
-                        if (arm) return arm;
-
-                    } catch (e) {
-
-                        say('ccs.Armature.create error for ' + name + ': ' + e);
-
-                    }
-
-                    return makeSafeDummyArmature(name);
-
-                };
-
-            }
-
-
-
-            if (typeof ArmatureTools !== 'undefined' && ArmatureTools.roleArmature && !ArmatureTools.__nhRoleArmGuard) {
-
-                ArmatureTools.__nhRoleArmGuard = true;
-
-                var origRoleArm = ArmatureTools.roleArmature;
-
-                ArmatureTools.roleArmature = function (roleId, costumeId) {
-
-                    try {
-
-                        var sk = (typeof skeleton !== 'undefined' && skeleton) ? skeleton : 'mainAction';
-
-                        var al = (typeof ArmatureLoad !== 'undefined' && ArmatureLoad.getInstance) ? ArmatureLoad.getInstance() : null;
-
-                        var isLoaded = al && al._armatureObject && al._armatureObject[sk];
-
-                        if (!isLoaded) {
-
-                            say('Armature ' + sk + ' not loaded, returning safe dummy');
-
-                            return makeSafeDummyArmature(sk);
-
-                        }
-
-                        return origRoleArm.apply(this, arguments);
-
-                    } catch (eRA) {
-
-                        return makeSafeDummyArmature('mainAction');
-
-                    }
-
-                };
-
-            }
-
-        }
-
-
-
-        // 2.5 Guard SceneEffectContainer (e.g. honghuo effect on home)
-
-        if (typeof SceneEffectContainer !== 'undefined' && SceneEffectContainer.prototype && !SceneEffectContainer.prototype.__nhEffGuard) {
-
-            SceneEffectContainer.prototype.__nhEffGuard = true;
-
-            var origEffBuildUI = SceneEffectContainer.prototype.buildUI;
-
-            SceneEffectContainer.prototype.buildUI = function (effectId, target) {
-
-                try {
-
-                    this._target = target;
-
-                    this._done = 'removeSceneEffect';
-
-                    var cfg = (typeof Config !== 'undefined' && Config.getInstance) ? Config.getInstance() : null;
-
-                    var effData = (cfg && cfg.effectObject) ? cfg.effectObject[effectId] : null;
-
-                    if (!effData) return;
-
-                    this.playLeng = 0;
-
-                    this._currentData = effData;
-
-                    var jsonName = effData.exportJson;
-
-                    var al = (typeof ArmatureLoad !== 'undefined' && ArmatureLoad.getInstance) ? ArmatureLoad.getInstance() : null;
-
-                    var isLoaded = al && al._armatureObject && al._armatureObject[jsonName];
-
-                    if (isLoaded) {
-
-                        try {
-
-                            this._armature = ccs.Armature.create(jsonName);
-
-                            if (this._armature) {
-
-                                this.addChild(this._armature);
-
-                                if (this._armature.getAnimation) {
-
-                                    this._armature.getAnimation().play(effData.timeline);
-
-                                }
-
-                                return;
-
-                            }
-
-                        } catch (eArm) {}
-
-                    }
-
-                    this._armature = makeSafeDummyArmature(jsonName || effectId);
-
-                    this.addChild(this._armature);
-
-                } catch (eEff) {
-
-                    say('SceneEffectContainer safe error: ' + eEff);
-
-                }
-
-            };
-
-            say('SceneEffectContainer safe buildUI guard installed');
-
-        }
-
-
-
-        // 3. Guard BuildData getOpeHelp to disable crashing old tutorial popups on buildings and team
-
-        if (typeof BuildData !== 'undefined' && BuildData.prototype && !BuildData.prototype.__nhHelpGuard) {
-
-            BuildData.prototype.__nhHelpGuard = true;
-
-            BuildData.prototype.getOpeHelp = function () {
-
-                return false;
-
-            };
-
-            say('BuildData getOpeHelp tutorial bypass installed');
-
-        }
-
-
-
-        // 4. RoleStopBox 2D Full-Body Sprite Fallback & Costume Resolution
-
-        if (typeof RoleStopBox !== 'undefined' && RoleStopBox.prototype && !RoleStopBox.prototype.__nhFallbackInstalled) {
-
-            RoleStopBox.prototype.__nhFallbackInstalled = true;
-
-            var origUpdata = RoleStopBox.prototype.updata;
-
-
-
-            RoleStopBox.prototype.ensureFallbackSprite = function (roleId, costumeId) {
-
-                try {
-
-                    if (this.img) {
-
-                        try { this.removeChild(this.img, true); } catch (e) {}
-
-                        this.img = null;
-
-                    }
-
-                    var cfg = (typeof Config !== 'undefined' && Config.getInstance) ? Config.getInstance() : null;
-
-                    var costObj = (cfg && cfg.costmueObject && costumeId) ? cfg.costmueObject[costumeId] : null;
-
-                    var roleObj = (cfg && cfg.roleObject && roleId) ? cfg.roleObject[roleId] : null;
-
-
-
-                    var spritePaths = [];
-
-                    if (costObj && costObj.xmlfile) {
-
-                        spritePaths.push('image/idialogue/' + costObj.xmlfile + '_d.png');
-
-                        spritePaths.push('image/icostume/' + costObj.xmlfile + '_u.png');
-
-                        spritePaths.push('image/icostume/' + costObj.xmlfile + '_f.jpg');
-
-                    }
-
-                    if (roleObj && roleObj.xmlfile) {
-
-                        spritePaths.push('image/idialogue/' + roleObj.xmlfile + '_d.png');
-
-                    }
-
-                    spritePaths.push('image/idialogue/ashuraotsusuki_d.png');
-
-                    spritePaths.push('image/idialogue/mingren_d.png');
-
-
-
-                    var loadedSprite = null;
-
-                    for (var i = 0; i < spritePaths.length; i++) {
-
-                        var spPath = spritePaths[i];
-
-                        try {
-
-                            loadedSprite = cc.Sprite.create(spPath);
-
-                            if (loadedSprite) break;
-
-                        } catch (eSp) {}
-
-                    }
-
-                    if (!loadedSprite) {
-
-                        try { loadedSprite = cc.Sprite.create('image/idialogue/mingren_d.png'); } catch (eDef) {}
-
-                    }
-
-
-
-                    if (loadedSprite) {
-
-                        this.img = loadedSprite;
-
-                        this.img.setAnchorPoint(cc.p(0.5, 0));
-
-                        this.img.setPosition(cc.p(0, 0));
-
-                        var scale = (this.scl && this.scl !== 1) ? this.scl : 0.65;
-                        var dir = (this.fx !== undefined) ? this.fx : 1;
-                        this.img.setScaleX(scale * dir);
-                        this.img.setScaleY(scale);
-
-                        this.addChild(this.img, (this.zOrder || 0) + 1);
-
-                    }
-
-                } catch (eEns) {
-
-                    say('ensureFallbackSprite error: ' + eEns);
-
-                }
-
-            };
-
-
-
-            RoleStopBox.prototype.updata = function (roleId, b, costumeId, qlv) {
-
-                var realRoleId = roleId;
-
-                var realCostumeId = costumeId;
-
-                if (Array.isArray(realCostumeId)) {
-
-                    realCostumeId = realCostumeId[0] || null;
-
-                }
-
-
-
-                if (!realRoleId && realCostumeId) {
-
-                    try {
-
-                        var rd = (typeof RoleData !== 'undefined' && RoleData.getInstance) ? RoleData.getInstance() : null;
-
-                        if (rd) {
-
-                            if (typeof rd.getRoleID === 'function') realRoleId = rd.getRoleID(realCostumeId);
-
-                            if (!realRoleId && rd.heros && rd.heros[realCostumeId]) realRoleId = rd.heros[realCostumeId].id;
-
-                            if (!realRoleId && rd.currentKey && typeof rd.getRoleID === 'function') realRoleId = rd.getRoleID(rd.currentKey);
-
-                        }
-
-                    } catch (eRes) {}
-
-                }
-
-
-
-                var res;
-
-                if (realRoleId) {
-
-                    try {
-
-                        res = origUpdata.call(this, realRoleId, b, realCostumeId, qlv);
-
-                    } catch (eOrig) {
-
-                        say('origUpdata error for ' + realRoleId + ': ' + eOrig);
-
-                    }
-
-                } else {
-
-                    this.rid = null;
-
-                    this.cid = realCostumeId;
-
-                    this.qlv = qlv;
-
-                    this.noEffect = b;
-
-                }
-
-
-
-                // If after updata, neither an active armature nor an image exists, provide fallback 2D sprite
-
-                try {
-
-                    var hasArmature = this.roleArmature && this.roleArmature.getParent && this.roleArmature.getParent();
-
-                    var hasImg = this.img && this.img.getParent && this.img.getParent();
-
-                    if (!hasArmature && !hasImg) {
-
-                        this.ensureFallbackSprite(realRoleId, realCostumeId);
-
-                    }
-
-                } catch (eCheck) {}
-
-
-
-                return res;
-
-            };
-
-            say('RoleStopBox fallback & guard installed');
-
-        }
-
-
-
-        // 5. Chakra Type String-to-Int Guard:
-
-        if (typeof RoleData !== 'undefined' && RoleData.prototype && !RoleData.prototype.__nhChakraFixed) {
-
-            RoleData.prototype.__nhChakraFixed = true;
-
-            var origGetChakraRes = RoleData.prototype.getChakraRes;
-
-            RoleData.prototype.getChakraRes = function (a) {
-
-                if (a !== undefined && a !== null) {
-
-                    a = parseInt(a);
-
-                    if (isNaN(a)) a = 1;
-
-                }
-
-                var res = origGetChakraRes.call(this, a);
-
-                return res;
-
-            };
-
-            say('RoleData Chakra guard installed');
-
-        }
-
-
-
-        // 5.5 HomeArmature Roaming Ninjas in HomeScene Lawn (Full Animated Limbs + Pick Up & Fall + Chat Bubble)
-        if (typeof HomeArmature !== 'undefined' && HomeArmature.prototype && !HomeArmature.prototype.__nhEnhancedRoaming) {
-            HomeArmature.prototype.__nhEnhancedRoaming = true;
-
-            HomeArmature.prototype.buildUI = function (roleId, b, c, d, maxRightX, costumeId, heroKey) {
-                try {
-                    this.id = heroKey || roleId;
-                    this.rid = roleId;
-                    this.cid = costumeId || 0;
-                    this.homeWidt = maxRightX || 2500;
-                    this.numW = c || 350;
-                    this._ty = 2; // Crucial for HomeScene touch identification
-                    this.NpcTalkList = [];
-                    for (var t = 200101; t <= 200199; t++) {
-                        if (typeof Config !== 'undefined' && Config.getInstance().NpcTalkObject && Config.getInstance().NpcTalkObject[t]) {
-                            this.NpcTalkList.push(t);
-                        }
-                    }
-
-                    // Try real role armature first with skeletal bones (moving arms, hands, legs and feet)
-                    var createdArm = null;
-                    try {
-                        if (typeof ArmatureTools !== 'undefined' && typeof ArmatureTools.roleArmature === 'function') {
-                            createdArm = ArmatureTools.roleArmature(roleId, costumeId);
-                        }
-                    } catch (eArm) {
-                        say('HomeArmature roleArmature error: ' + eArm);
-                    }
-
-                    if (this.armature) {
-                        try { this.removeChild(this.armature, true); } catch (e) {}
-                        this.armature = null;
-                    }
-                    if (this.img) {
-                        try { this.removeChild(this.img, true); } catch (e) {}
-                        this.img = null;
-                    }
-
-                    // Natural lawn ground coordinates & proportioned heroic size
-                    this._Y = 115;
-                    this.wnum = 80;
-                    this.hnum = 130;
-                    this.runW = 400;
-                    this.scl = 0.75; // Proportioned heroic scale on lawn
-                    this.walkPhase = Math.random() * 6.28;
-
-                    var spacingZone = (c && c > 0) ? c : 350;
-                    var idx = (typeof b === 'number') ? b : 0;
-                    var rndOffset = parseInt(Math.random() * (spacingZone / 2));
-
-                    this.Vx = idx * spacingZone + 150;
-                    this._X = idx * spacingZone + rndOffset + 150;
-                    if (d && typeof d.X === 'number' && d.X > 50) {
-                        this._X = d.X;
-                    }
-                    if (d && typeof d.Y === 'number' && d.Y > 50) {
-                        this._Y = d.Y;
-                    }
-
-                    this.spX = 1.1; // Smooth natural walking speed
-                    this.minX = Math.max(100, this.Vx - (parseInt(Math.random() * spacingZone) + spacingZone / 2));
-                    this.maxX = Math.min(this.homeWidt - 100, this.Vx + parseInt(Math.random() * spacingZone) + spacingZone / 2);
-                    this.fx = (Math.random() < 0.5) ? -1 : 1;
-
-                    this.movStop = parseInt(Math.random() * 200 + 150); // 3-6s standing idle
-                    this.movPlay = parseInt(Math.random() * 180 + 120); // 2-5s walking
-                    this.movWait = parseInt(Math.random() * 60 + 20);
-                    this.mov = this.movWait;
-                    this.showTm = 0;
-                    this.spY = 0;
-                    this.isFalling = false;
-                    this.onToucheStatus = false;
-                    this.opacity = 255;
-
-                    // ALWAYS attach the visual 2D hero sprite so the ninja is 100% visible!
-                    this.ensureHomeVisual(roleId, costumeId);
-
-                    if (typeof this.setScaleX === 'function') this.setScaleX(this.fx * this.scl);
-                    if (typeof this.setScaleY === 'function') this.setScaleY(this.scl);
-                    if (typeof this.setPositionX === 'function') this.setPositionX(this._X);
-                    if (typeof this.setPositionY === 'function') this.setPositionY(this._Y);
-
-                    // Initial idle stand animation
-                    var animStand = (typeof armatureStand !== 'undefined') ? armatureStand : "daiji";
-                    this.gotoplay(animStand);
-                } catch (eHVis) {
-                    say('HomeArmature buildUI error: ' + eHVis);
-                }
-            };
-
-            HomeArmature.prototype.ensureHomeVisual = function (roleId, costumeId) {
-                try {
-                    if (this.img) {
-                        try { this.removeChild(this.img, true); } catch (e) {}
-                        this.img = null;
-                    }
-
-                    var cfg = (typeof Config !== 'undefined' && Config.getInstance) ? Config.getInstance() : null;
-                    var costObj = (cfg && cfg.costmueObject && costumeId) ? cfg.costmueObject[costumeId] : null;
-                    var roleObj = (cfg && cfg.roleObject && roleId) ? cfg.roleObject[roleId] : null;
-
-                    var xmlfile = (costObj && costObj.xmlfile) ? costObj.xmlfile : (roleObj && roleObj.xmlfile ? roleObj.xmlfile : '');
-                    var spritePaths = [];
-                    if (xmlfile) {
-                        spritePaths.push('image/idialogue/' + xmlfile + '_d.png');
-                        spritePaths.push('image/iroleHead/' + xmlfile + '_h.png');
-                    }
-                    spritePaths.push('image/idialogue/muyewan_d.png');
-                    spritePaths.push('image/idialogue/ashuraotsusuki_d.png');
-                    spritePaths.push('image/idialogue/mingren_d.png');
-
-                    var loadedSprite = null;
-                    for (var i = 0; i < spritePaths.length; i++) {
-                        try {
-                            loadedSprite = cc.Sprite.create(spritePaths[i]);
-                            if (loadedSprite && loadedSprite.getContentSize().width > 0) break;
-                            loadedSprite = null;
-                        } catch (eSp) {}
-                    }
-                    if (!loadedSprite) {
-                        try { loadedSprite = cc.Sprite.create('image/idialogue/muyewan_d.png'); } catch (eDef) {}
-                    }
-
-                    if (loadedSprite) {
-                        this.img = loadedSprite;
-                        this.img.setAnchorPoint(cc.p(0.5, 0));
-                        this.img.setPosition(cc.p(0, 0));
-                        var sz = loadedSprite.getContentSize();
-                        var h = (sz && sz.height > 0) ? sz.height : 360;
-                        var lawnScale = 140 / h;
-                        this.lawnScale = lawnScale;
-                        this.img.setScale(lawnScale);
-                        this.addChild(this.img, 1);
-                    }
-                } catch (eHV) {
-                    say('ensureHomeVisual error: ' + eHV);
-                }
-            };
-
-            HomeArmature.prototype.gotoplay = function (animName) {
-                try {
-                    this.armatureStatus = animName;
-                    if (this.armature && typeof this.armature.getAnimation === 'function') {
-                        var anim = this.armature.getAnimation();
-                        if (anim && typeof anim.play === 'function') {
-                            anim.play(animName, -1, -1, 1);
-                        }
-                    }
-                } catch (eGP) {
-                    this.armatureStatus = animName;
-                }
-            };
-
-            // LIFTED / PICKED UP: Struggle pose with flailing limbs and expression like about to fall!
-            HomeArmature.prototype.onIn = function () {
-                this.onToucheStatus = true;
-                this.isFalling = false;
-                this.removeBubbleBox();
-                var animZhengzha = (typeof armatureZhengzha !== 'undefined') ? armatureZhengzha : "zhengzha";
-                this.gotoplay(animZhengzha);
-                try {
-                    if (typeof AudioEngine !== 'undefined' && AudioEngine.getInstance) {
-                        AudioEngine.getInstance().playerEffectSound("child");
-                    }
-                } catch (eAud) {}
-            };
-
-            // RELEASED / DROPPED: If released above ground, trigger falling physics!
-            HomeArmature.prototype.onOut = function () {
-                var curY = this.getPositionY();
-                var groundY = this._Y || 115;
-                if (curY > groundY + 12) {
-                    this.isFalling = true;
-                    this.spY = 0; // Initial drop speed
-                    var animJiangluo = (typeof armatureJiangluo !== 'undefined') ? armatureJiangluo : "jiangluo";
-                    this.gotoplay(animJiangluo); // Falling animation!
-                } else {
-                    this.setPositionY(groundY);
-                    this.onToucheStatus = false;
-                    this.isFalling = false;
-                    var animStand = (typeof armatureStand !== 'undefined') ? armatureStand : "daiji";
-                    this.gotoplay(animStand);
-                    if (this.img) {
-                        this.img.setRotation(0);
-                        this.img.setScaleY(this.lawnScale || 0.38);
-                        this.img.setPositionY(0);
-                    }
-                }
-                this.removeBubbleBox();
-            };
-
-            HomeArmature.prototype.onFrames = function () {
-                if (typeof this.mov !== 'number' || isNaN(this.mov)) this.mov = 0;
-                if (typeof this.movStop !== 'number' || isNaN(this.movStop)) this.movStop = 200;
-                if (typeof this.movPlay !== 'number' || isNaN(this.movPlay)) this.movPlay = 150;
-                if (typeof this.spX !== 'number' || isNaN(this.spX) || this.spX <= 0) this.spX = 1.2;
-                if (this.fx !== 1 && this.fx !== -1) this.fx = 1;
-                if (typeof this._Y !== 'number') this._Y = 115;
-                if (typeof this.homeWidt !== 'number') this.homeWidt = 2500;
-                if (typeof this.minX !== 'number') this.minX = 100;
-                if (typeof this.maxX !== 'number') this.maxX = this.homeWidt - 100;
-                if (!this.lawnScale) this.lawnScale = 0.38;
-
-                // 1. Falling physics with gravity acceleration
-                if (this.isFalling) {
-                    this.spY = (this.spY || 0) + 1.8;
-                    var curY = this.getPositionY() - this.spY;
-                    var groundY = this._Y || 115;
-                    if (curY <= groundY) {
-                        curY = groundY;
-                        this.setPositionY(groundY);
-                        this.isFalling = false;
-                        this.onToucheStatus = false;
-                        this.spY = 0;
-                        // Landed! Play dizzy/stars or impact
-                        var animLeiyun = (typeof armatureLeiyun !== 'undefined') ? armatureLeiyun : "leiyun";
-                        var animStand = (typeof armatureStand !== 'undefined') ? armatureStand : "daiji";
-                        try {
-                            this.gotoplay(animLeiyun);
-                            if (typeof AudioEngine !== 'undefined' && AudioEngine.getInstance) {
-                                AudioEngine.getInstance().playerEffectSound("bomb02");
-                            }
-                        } catch (e) {
-                            this.gotoplay(animStand);
-                        }
-                        if (this.img) {
-                            // Impact ground squash!
-                            this.img.setScaleY(this.lawnScale * 0.72);
-                            this.img.setRotation(0);
-                            this.img.setPositionY(0);
-                        }
-                        this.mov = 0;
-                        this.movStop = 90; // Stunned/dizzy on ground for ~1.5s
-                        this.movPlay = 150;
-                        var self = this;
-                        setTimeout(function () {
-                            if (self && !self.onToucheStatus && !self.isFalling) {
-                                self.gotoplay(animStand);
-                                if (self.img) {
-                                    self.img.setScaleY(self.lawnScale);
-                                }
-                            }
-                        }, 1200);
-                    } else {
-                        this.setPositionY(curY);
-                        if (this.img) {
-                            this.img.setRotation(-8 * this.fx);
-                            this.img.setScaleY(this.lawnScale * 1.15);
-                        }
-                    }
-                    return; // Skip walking while falling
-                }
-
-                // 2. Being held / dragged by player in air: flailing struggle expression!
-                if (this.onToucheStatus) {
-                    var animZhengzha = (typeof armatureZhengzha !== 'undefined') ? armatureZhengzha : "zhengzha";
-                    if (this.armatureStatus !== animZhengzha) {
-                        this.gotoplay(animZhengzha);
-                    }
-                    if (this.img) {
-                        this.strugglePhase = (this.strugglePhase || 0) + 0.35;
-                        var struggleWiggle = Math.sin(this.strugglePhase) * 14;
-                        this.img.setRotation(struggleWiggle);
-                        var struggleStretch = 1.0 + Math.abs(Math.sin(this.strugglePhase * 2)) * 0.08;
-                        this.img.setScaleY(this.lawnScale * struggleStretch);
-                    }
-                    return; // Skip walking while being held
-                }
-
-                // Unstuck if clamped near left edge
-                var curX = (typeof this.getPositionX === 'function') ? this.getPositionX() : 0;
-                if (curX <= 50) {
-                    var safeX = (this._X && this._X > 100) ? this._X : (200 + Math.random() * 200);
-                    if (typeof this.setPositionX === 'function') this.setPositionX(safeX);
-                    this.fx = 1;
-                    if (typeof this.setScaleX === 'function') this.setScaleX(this.fx * this.scl);
-                }
-
-                // 3. Normal village walking cycle with dynamic stepping, limb motion and bobbing
-                this.mov++;
-                var animStand = (typeof armatureStand !== 'undefined') ? armatureStand : "daiji";
-                var animWalk = (typeof armatureZoulu !== 'undefined') ? armatureZoulu : "zoulu";
-
-                if (this.mov < this.movStop) {
-                    // Standing idle breathing
-                    if (this.armatureStatus !== animStand) {
-                        this.gotoplay(animStand);
-                    }
-                    if (this.img) {
-                        this.img.setRotation(0);
-                        this.img.setPositionY(0);
-                        this.breathPhase = (this.breathPhase || 0) + 0.05;
-                        var breath = Math.sin(this.breathPhase) * 0.025;
-                        this.img.setScaleY(this.lawnScale * (1.0 + breath));
-                    }
-                } else if (this.mov < this.movStop + this.movPlay) {
-                    // Walking with hand and foot movement!
-                    if (this.armatureStatus !== animWalk) {
-                        this.gotoplay(animWalk);
-                    }
-                    var nowX = this.getPositionX();
-                    var stepX = nowX + this.spX * this.fx;
-                    if (stepX <= this.minX) {
-                        stepX = this.minX;
-                        this.fx = 1;
-                        if (typeof this.setScaleX === 'function') this.setScaleX(this.fx * this.scl);
-                    } else if (stepX >= this.maxX) {
-                        stepX = this.maxX;
-                        this.fx = -1;
-                        if (typeof this.setScaleX === 'function') this.setScaleX(this.fx * this.scl);
-                    }
-                    this.setPositionX(stepX);
-
-                    if (this.img) {
-                        this.walkPhase = (this.walkPhase || 0) + 0.18;
-                        // 1. Stepping bob up and down (feet lifting off grass)
-                        var stepLift = Math.abs(Math.sin(this.walkPhase)) * 6.5;
-                        this.img.setPositionY(stepLift);
-                        // 2. Alternating foot step sway & arm movement tilt
-                        var stepSway = Math.sin(this.walkPhase) * 7.5;
-                        this.img.setRotation(stepSway * this.fx);
-                        // 3. Dynamic foot plant squish & stretch
-                        var stepSquash = Math.sin(this.walkPhase * 2) * 0.05;
-                        this.img.setScaleY(this.lawnScale * (1.0 + stepSquash));
-                    }
-                } else {
-                    // Reset cycle
-                    this.mov = 0;
-                    this.movStop = parseInt(Math.random() * 200 + 150);
-                    this.movPlay = parseInt(Math.random() * 180 + 120);
-                    if (Math.random() < 0.4) {
-                        this.fx = -this.fx;
-                        if (typeof this.setScaleX === 'function') this.setScaleX(this.fx * this.scl);
-                    }
-                }
-            };
-
-            // Fix Chat Bubble position (Directly above ninja head, NOT cut off at top of screen)
-            HomeArmature.prototype.addBubbleBox = function () {
-                this.removeBubbleBox();
-                if (!this.bubbleBox) {
-                    this.bubbleTM = 0;
-                    var talkId = 4000 + parseInt(Math.random() * 80);
-                    this.bubbleBox = new BubbleBox();
-                    this.addChild(this.bubbleBox, 100);
-
-                    var txt = "";
-                    try {
-                        var cfg = (typeof Config !== 'undefined' && Config.getInstance) ? Config.getInstance() : null;
-                        if (cfg && cfg.textObject && cfg.textObject[talkId]) {
-                            txt = cfg.textObject[talkId];
-                        }
-                    } catch (e) {}
-                    if (!txt) txt = "...";
-
-                    try {
-                        this.bubbleBox.tf_AddOutlineScale(txt, 18, 5, 1.8);
-                    } catch (e) {}
-
-                    // Position directly above ninja head:
-                    // In HomeArmature local space, ninja is ~120-140px tall.
-                    // 130px puts the speech bubble right above the head on the grass, NOT in the sky!
-                    this.bubbleBox.setPosition(cc.p(0, 130));
-
-                    // Keep bubble text facing correctly (not mirrored when ninja faces left)
-                    var curSx = (typeof this.getScaleX === 'function') ? this.getScaleX() : 1;
-                    if (curSx < 0) {
-                        this.bubbleBox.setScaleX(-1);
-                    } else {
-                        this.bubbleBox.setScaleX(1);
-                    }
-                }
-            };
-
-            say('HomeArmature enhanced roaming, touch, drop & bubble installed');
-        }
-
-        // 5.5b HomeScene Touch Drag & Drop Interceptor for Roaming Ninjas
-        if (typeof HomeScene !== 'undefined' && HomeScene.prototype && !HomeScene.prototype.__nhTouchNinjaFix) {
-            HomeScene.prototype.__nhTouchNinjaFix = true;
-
-            var origHit = HomeScene.prototype.hit;
-            HomeScene.prototype.hit = function (touch) {
-                try {
-                    if (this.armature_Datas && touch && typeof touch.getLocation === 'function') {
-                        var touchPos = touch.getLocation();
-                        for (var k in this.armature_Datas) {
-                            var entry = this.armature_Datas[k];
-                            var ha = (entry && entry.onIn) ? entry : (entry && entry.armature && entry.armature.onIn ? entry.armature : null);
-                            if (!ha) continue;
-                            if (ha.isVisible && !ha.isVisible()) continue;
-                            if (ha.opacity === 0) continue;
-
-                            var worldPos = this.Home_jianzhu ? this.Home_jianzhu.convertToWorldSpace(ha.getPosition()) : ha.getPosition();
-                            var scl = Math.abs(ha.scl || 0.75);
-                            var w = (ha.wnum || 80) * scl;
-                            var h = (ha.hnum || 130) * scl;
-
-                            // Generous touch hit box around the walking ninja
-                            var rect = cc.rect(worldPos.x - w - 25, worldPos.y - 15, w * 2 + 50, h + 40);
-                            if (cc.rectContainsPoint(rect, touchPos)) {
-                                return ha; // Return the HomeArmature instance directly!
-                            }
-                        }
-                    }
-                } catch (eHit) {
-                    say('HomeScene hit error: ' + eHit);
-                }
-                if (origHit) return origHit.apply(this, arguments);
-                return null;
-            };
-
-            var origTouchesBegan = HomeScene.prototype.onTouchesBegan;
-            HomeScene.prototype.onTouchesBegan = function (touches) {
-                if (touches && touches.length > 0) {
-                    var hitNinja = this.hit(touches[0]);
-                    if (hitNinja && (hitNinja._ty === 2 || hitNinja instanceof HomeArmature || typeof hitNinja.onIn === 'function')) {
-                        this.lastTouchTarget = hitNinja;
-                        this._touchNinjaStart = touches[0].getLocation();
-                        this._isDraggingNinja = false;
-                        this._ninjaMoved = false;
-                        return; // Successfully locked onto ninja!
-                    }
-                }
-                if (origTouchesBegan) return origTouchesBegan.apply(this, arguments);
-            };
-
-            var origTouchesMoved = HomeScene.prototype.onTouchesMoved;
-            HomeScene.prototype.onTouchesMoved = function (touches) {
-                if (this.lastTouchTarget && (this.lastTouchTarget._ty === 2 || this.lastTouchTarget instanceof HomeArmature || typeof this.lastTouchTarget.onIn === 'function')) {
-                    if (touches && touches.length > 0) {
-                        var curPos = touches[0].getLocation();
-                        var startPos = this._touchNinjaStart || curPos;
-                        var dist = Math.hypot(curPos.x - startPos.x, curPos.y - startPos.y);
-                        if (dist > 10 || this._isDraggingNinja) {
-                            this._isDraggingNinja = true;
-                            this._ninjaMoved = true;
-                            if (!this.lastTouchTarget.onToucheStatus) {
-                                this.lastTouchTarget.onIn(); // STRUGGLE POSE ("zhengzha")!
-                            }
-                            if (this.Home_jianzhu) {
-                                var localPos = this.Home_jianzhu.convertToNodeSpace(curPos);
-                                var groundY = this.lastTouchTarget._Y || 115;
-                                this.lastTouchTarget.setPosition(localPos.x, Math.max(groundY, localPos.y - 30));
-                            }
-                            return;
-                        }
-                    }
-                }
-                if (origTouchesMoved) return origTouchesMoved.apply(this, arguments);
-            };
-
-            var origTouchesEnded = HomeScene.prototype.onTouchesEnded;
-            HomeScene.prototype.onTouchesEnded = function (touches) {
-                if (this.lastTouchTarget && (this.lastTouchTarget._ty === 2 || this.lastTouchTarget instanceof HomeArmature || typeof this.lastTouchTarget.onIn === 'function')) {
-                    var targetNinja = this.lastTouchTarget;
-                    this.lastTouchTarget = null;
-                    if (this._isDraggingNinja || targetNinja.onToucheStatus) {
-                        targetNinja.onOut(); // Triggers falling physics with gravity!
-                    } else if (!this._ninjaMoved) {
-                        // Simple tap: show speech bubble!
-                        targetNinja.addBubbleBox();
-                    }
-                    this._isDraggingNinja = false;
-                    this._ninjaMoved = false;
-                    return;
-                }
-                if (origTouchesEnded) return origTouchesEnded.apply(this, arguments);
-            };
-
-            var origTouchesCancelled = HomeScene.prototype.onTouchesCancelled;
-            HomeScene.prototype.onTouchesCancelled = function (touches) {
-                if (this.lastTouchTarget && (this.lastTouchTarget._ty === 2 || this.lastTouchTarget instanceof HomeArmature || typeof this.lastTouchTarget.onIn === 'function')) {
-                    this.lastTouchTarget.onOut();
-                    this.lastTouchTarget = null;
-                    this._isDraggingNinja = false;
-                    return;
-                }
-                if (origTouchesCancelled) return origTouchesCancelled.apply(this, arguments);
-            };
-        }
-
-        // 5.6 HomeScene LoadRole Spawn Assurance (Make sure owned ninjas appear on lawn)
-
-        if (typeof HomeScene !== 'undefined' && HomeScene.prototype && !HomeScene.prototype.__nhSpawnGuard) {
-
-            HomeScene.prototype.__nhSpawnGuard = true;
-
-            var origLoadRole = HomeScene.prototype.loadRole;
-
-            HomeScene.prototype.loadRole = function () {
-
-                var res = origLoadRole.apply(this, arguments);
-
-                try {
-
-                    var self = this;
-
-                    var ensureAllHeroesSpawned = function () {
-
-                        try {
-
-                            if (!self.Home_jianzhu) return;
-
-                            var rd = (typeof RoleData !== 'undefined' && RoleData.getInstance) ? RoleData.getInstance() : null;
-
-                            var hList = (rd && rd.heroList) ? rd.heroList : [];
-
-                            if (!self.armature_Datas) self.armature_Datas = {};
-
-                            var totalWidth = (self.open_L && self.spacing_W) ? (self.open_L * self.spacing_W) : (self.maxRightX || 2500);
-
-                            if (totalWidth < 1200) totalWidth = 2400;
-
-                            var count = Math.min(hList.length, 6);
-
-                            if (count <= 0) count = 1;
-
-                            var numW = Math.max(300, parseInt(totalWidth / count));
-
-
-
-                            for (var i = 0; i < count; i++) {
-
-                                var hid = hList[i];
-
-                                if (!hid) continue;
-
-                                if (!self.armature_Datas[hid]) {
-
-                                    var rid = (rd && rd.getRoleID) ? rd.getRoleID(hid) : hid;
-
-                                    var cid = (rd && rd.getCostumeID) ? rd.getCostumeID(hid) : 0;
-
-                                    var ha = new HomeArmature();
-
-                                    self.Home_jianzhu.addChild(ha, 10, 50 - i);
-
-                                    ha.buildUI(rid, i, numW, null, totalWidth, cid, hid);
-
-                                    self.armature_Datas[hid] = { armature: ha, pos: ha.getPosition() };
-
-                                }
-
-                            }
-
-                        } catch (eSpawn) {
-
-                            say('ensureAllHeroesSpawned error: ' + eSpawn);
-
-                        }
-
-                    };
-
-                    if (typeof setTimeout === 'function') setTimeout(ensureAllHeroesSpawned, 300);
-
-                    else ensureAllHeroesSpawned();
-
-                } catch (eLRole) {}
-
-                return res;
-
-            };
-
-            say('HomeScene LoadRole spawn assurance installed');
-
-        }
-
-
-
-        // 6. Guard ArmatureLoad async loading (Fix Gacha Ninja & Loader Freeze & Recursion)
-
         if (typeof ArmatureLoad === 'undefined' || !ArmatureLoad.prototype) {
-
             if (++tries < 20 && typeof setTimeout === 'function') setTimeout(install, 500);
-
             return;
-
         }
-
         var P = ArmatureLoad.prototype;
-
         if (P.__nhArmGuard) return;
-
         P.__nhArmGuard = true;
-
-
-
         if (typeof P.addXML === 'function') {
-
             var ax = P.addXML;
-
             P.addXML = function (name) {
-
                 try {
-
-                    var b = String(this.sXML_URL) + name;
-
-                    if (name.indexOf('juqing') !== -1 || (!exists(b + '.xml') && !exists(b + '.plist'))) {
-
-                        say('SKIPPING MISSING XML: ' + b);
-
-                        var self = this;
-
-                        if (typeof setTimeout === 'function') {
-
-                            setTimeout(function () {
-
-                                try { self.dataLoadedCompleteAsync(name); } catch (e) {}
-
-                            }, 0);
-
-                        } else if (typeof self.dataLoadedCompleteAsync === 'function') {
-
-                            self.dataLoadedCompleteAsync(name);
-
-                        }
-
-                        return;
-
-                    }
-
+                    var b = String(this.sXML_URL) + name, m = [];
+                    ['.png', '.plist', '.xml'].forEach(function (e) { if (!exists(b + e)) m.push(e); });
+                    if (m.length) say('MISSING ' + b + ' ' + m.join(','));
                 } catch (e) {}
-
                 return ax.apply(this, arguments);
-
             };
-
         }
-
-
-
         if (typeof P.addExportJson === 'function') {
-
             var ae = P.addExportJson;
-
             P.addExportJson = function (name) {
-
                 try {
-
                     var f = String(this.s_URL) + name + '/' + name + '.ExportJson';
-
-                    if (name.indexOf('juqing') !== -1 || !exists(f)) {
-
-                        say('SKIPPING MISSING JSON: ' + f);
-
-                        var self = this;
-
-                        if (typeof setTimeout === 'function') {
-
-                            setTimeout(function () {
-
-                                try { self.dataLoadedCompleteAsync(name); } catch (e) {}
-
-                            }, 0);
-
-                        } else if (typeof self.dataLoadedCompleteAsync === 'function') {
-
-                            self.dataLoadedCompleteAsync(name);
-
-                        }
-
-                        return;
-
-                    }
-
+                    if (!exists(f)) say('MISSING ' + f);
                 } catch (e) {}
-
                 return ae.apply(this, arguments);
-
             };
-
         }
-
-
-
-        say('ArmatureLoad guards installed successfully');
-
+        say('aktif');
     }
-
-
-
     install();
-
 }());
+// ═════════════════════════════════════════════════════════════════
+// NH TWIBBON — potret hero + bingkai menggantikan angka level pada badge HUD (kiri atas)
+//   • Dipilih di Player Profile → tab Emblem → "Twibbon". Gratis, disimpan di perangkat ini (localStorage), bukan di server.
+//   • Potret = kepala ninja bawaan (image/iroleHead/<nama>_h.png); bingkai = image/hl/tw_frame_<warna>.png.
+//   • Level pindah ke tag kecil di pojok badge. Matikan twibbon = badge level lama muncul lagi.
+// ═════════════════════════════════════════════════════════════════
+// ── NH: pilihan background desa (Settings → Background). Disimpan di localStorage; dipakai modul NH LIVING BACKGROUND ──
+var __NH_BG = (function () {
+    var KEY = 'nh_bg_v1', LIST = ['juubi', 'madara', 'kaguya'], NAMES = { juubi: 'Juubi', madara: 'Madara', kaguya: 'Kaguya' };
+    var api = {
+        get: function () { try { var v = sys.localStorage.getItem(KEY); return LIST.indexOf(v) >= 0 ? v : 'juubi'; } catch (e) { return 'juubi'; } },
+        set: function (v) { try { sys.localStorage.setItem(KEY, v); } catch (e) { } try { if (api.apply) api.apply(); } catch (e2) { } },
+        label: function () { return NAMES[api.get()] || 'Juubi'; },
+        cycle: function () { var i = LIST.indexOf(api.get()); api.set(LIST[(i + 1) % LIST.length]); },
+        apply: null
+    };
+    return api;
+})();
 
+var __NH_TW = (function () {
+    var KEY = 'nh_twibbon_v1', AVATAR_KEY = 'nh_avatar_v1';
+    var FRAMES = ['gold', 'crimson', 'azure', 'jade', 'violet', 'silver'];
+    var NAMES = { gold: 'Gold', crimson: 'Crimson', azure: 'Azure', jade: 'Jade', violet: 'Violet', silver: 'Silver' };
+    function read() {
+        var o = { on: false, frame: 'gold', head: '' };
+        try {
+            var v = sys.localStorage.getItem(KEY);
+            if (v) { var j = JSON.parse(v); if (j) { o.on = !!j.on; if (FRAMES.indexOf(j.frame) >= 0) o.frame = j.frame; if (typeof j.head === 'string') o.head = j.head; } }
+        } catch (e) { }
+        return o;
+    }
+    function set(part) {
+        var o = read(), k;
+        for (k in part) if (Object.prototype.hasOwnProperty.call(part, k)) o[k] = part[k];
+        try { sys.localStorage.setItem(KEY, JSON.stringify(o)); } catch (e) { }
+        return o;
+    }
+    function avatar() { try { var v = sys.localStorage.getItem(AVATAR_KEY); return v ? String(v) : ''; } catch (e) { return ''; } }
+    // { head, frame } bila twibbon aktif dan ada potret; selain itu null
+    function active() { var o = read(), h = o.head || avatar(); return (o.on && h) ? { head: h, frame: o.frame } : null; }
+    return { FRAMES: FRAMES, NAMES: NAMES, get: read, set: set, avatar: avatar, active: active };
+}());
+// ════════════════════════════════════════════════════════════════════════════
+// NH MODERN HOME UI — tampilan baru layar depan (HomeScene) ala mockup
+//
+//   • Kiri atas : badge level + pill VIP, kapsul Gold / Silver / Stamina (+), pill CP, pill hitung-mundur stamina
+//   • Kanan atas: tombol "Leave Village" + tombol hamburger -> panel "Menu" (Exchange, Daily Event, Hot Event,
+//                 Mail, Quest, Great Ninja War, Store, Recharge; Bounty/Beast ikut muncul bila aktif)
+//   • Fungsi TIDAK diubah: tombol lama tetap dipakai sebagai "hantu" (tak terlihat, hanya hit-area dipindah
+//     ke posisi tombol baru), jadi semua logika/klik/lencana bawaan tetap jalan.
+//   • Hanya layar depan (HomeScene). Isi menu / layar lain tidak disentuh. Menu "+" kanan bawah & chat tetap.
+//   • Gambar: image/hl/*.png. Matikan seluruhnya dengan NH_MODERN_HOME = false.
+// Sintaks ES5 saja (SpiderMonkey 22). Bila ada yang gagal, tampilan lama dibiarkan.
+// ════════════════════════════════════════════════════════════════════════════
 (function installModernHomeUI() {
-    var NH_MODERN_HOME = false;
+    var NH_MODERN_HOME = true;
     if (!NH_MODERN_HOME) return;
     if (typeof HomeScene === 'undefined' || typeof HomeMenu === 'undefined' || typeof UserInfor === 'undefined' ||
         !HomeScene.prototype || !HomeMenu.prototype || !UserInfor.prototype || HomeScene.prototype.__nhModern) return;
@@ -11106,6 +9399,17 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
     }
     function dots(s) { return String(s).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
     function click() { try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) { } }
+    // cek file gambar ada (resolve lewat search path dulu: file unduhan ada di folder data, bukan di APK)
+    function iconExists(p) {
+        try {
+            var fu = cc.FileUtils.getInstance();
+            if (typeof fu.fullPathForFilename === 'function') {
+                var fp = String(fu.fullPathForFilename(p));
+                if (fp.charAt(0) === '/') return !!fu.isFileExist(fp);
+            }
+            return typeof fu.isFileExist === 'function' ? !!fu.isFileExist(p) : true;
+        } catch (e) { return true; }
+    }
     function ud() { return UserData.getInstance(); }
     function hideNode(n) { try { if (n && n.setOpacity) n.setOpacity(0); } catch (e) { } }
 
@@ -11129,10 +9433,11 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
     function buildLeft(scene) {
         calcK();
         var hud = scene.userInfor, root = hud.getParent();
+        if (hud.__nhModernHud) return hud.__nhModernHud;               // sudah dibangun untuk HUD ini
         var size = GameTools.getInstance().sceneSize, H = size.height;
         function W(x, yTop) { return cc.p(x * K, H - yTop * K); }          // koordinat "satuan mockup" (kiri-atas) -> dunia
         var L = cc.Layer.create();
-        root.addChild(L, 94);                                       // di bawah HUD lama (popup info tetap di atas)
+        root.addChild(L, (hud.getZOrder ? hud.getZOrder() : 95) - 1);   // tepat di bawah HUD lama (Home: 94); popup info tetap di atas
 
         var cap = spr('hl_capsule.png'); cap.setAnchorPoint(cc.p(0, 0.5)); cap.setPosition(W(72, 27)); L.addChild(cap);
         var lvBadge = spr('hl_level.png'); lvBadge.setPosition(W(37, 35)); L.addChild(lvBadge);
@@ -11166,6 +9471,28 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         var colIc = spr('sm_col.png', 0.72); colIc.setPosition(W(91, 102)); L.addChild(colIc, 2);
         var disIc = spr('sm_chat.png', 0.72); disIc.setPosition(W(37, 102)); L.addChild(disIc, 2);
 
+        // ── Twibbon: potret hero + bingkai menggantikan lingkaran level (lihat __NH_TW) ──
+        var twNodes = [], twSig = null, twChip = null, twChipTF = null;
+        function twClear() { var q; for (q = 0; q < twNodes.length; q++) { try { L.removeChild(twNodes[q], true); } catch (e) { } } twNodes = []; twChip = null; twChipTF = null; }
+        function applyTw() {
+            var a = null;
+            try { a = __NH_TW.active(); } catch (e) { }
+            var sig = a ? (a.head + '|' + a.frame) : '';
+            if (sig === twSig) return;
+            twSig = sig; twClear();
+            if (!a) { lvBadge.setVisible(true); lvTF.setVisible(true); return; }
+            try {
+                var fr = spr('tw_frame_' + a.frame + '.png', 0.2);               // 240px * 0.2 = 48 satuan
+                var hd = cc.Sprite.create('image/iroleHead/' + a.head + '_h.png');
+                if (!fr || !hd) { twSig = null; lvBadge.setVisible(true); lvTF.setVisible(true); return; }
+                var hw = Math.max(1, hd.getContentSize().width);
+                hd.setScale((48 * 212 / 240) * K / hw); hd.setPosition(W(37, 35)); L.addChild(hd, 1); twNodes.push(hd);
+                fr.setPosition(W(37, 35)); L.addChild(fr, 2); twNodes.push(fr);
+                twChip = spr('hl_vip.png', 0.3); twChip.setPosition(W(53, 14)); L.addChild(twChip, 5); twNodes.push(twChip);
+                twChipTF = lbl('Lv.' + (ud().lv || 1), 9, cc.c3b(70, 40, 10)); twChipTF.setPosition(W(53, 14)); L.addChild(twChipTF, 6); twNodes.push(twChipTF);
+                lvBadge.setVisible(false); lvTF.setVisible(false);
+            } catch (e) { twSig = null; twClear(); lvBadge.setVisible(true); lvTF.setVisible(true); }
+        }
         var st = { L: L, hud: hud, W: W, lvTF: lvTF, vipTF: vipTF, cpTF: cpTF, segs: segs, rg: rg, rgIc: rgIc, rgTF: rgTF, disIc: disIc };
         hud.__nhModernHud = st;
 
@@ -11204,6 +9531,8 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
             try {
                 var u = ud(), k;
                 setText(lvTF, u.lv, 40);
+                applyTw();
+                if (twChipTF) setText(twChipTF, 'Lv.' + (u.lv || 1), 28);
                 setText(vipTF, 'VIP ' + (u.vipLv || 0), 52);
                 for (k = 0; k < segs.length; k++) if (segs[k].mc && segs[k].mc.txtTF) setText(segs[k].tf, segs[k].mc.txtTF.getString(), segs[k].maxW);
                 if (hud.forceMC && hud.forceMC.txtTF) setText(cpTF, dots(hud.forceMC.txtTF.getString()), 64);
@@ -11233,10 +9562,11 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         { key: 'shangBtn', ic: 'ic_store.png', lab: 'Store' },
         { key: '@recharge', ic: 'ic_recharge.png', lab: 'Recharge', act: function () { ContentView.setPageView('buyGold'); } },
         // dipindah dari menu bawah -> grid (tombol aslinya disembunyikan oleh slimBar)
-        { key: '@redeem', ic: 'ic_redeem.png', lab: 'Redeem', act: function () { PromptView.setPageView('cardCode'); } },
+        { key: '@redeem', ic: 'ic_redeem.png', lab: 'Redeem', act: function () { if (!GameConnection.nhRedeemGate || GameConnection.nhRedeemGate()) PromptView.setPageView('cardCode'); } },
         { key: '@costume', ic: 'ic_costume.png', lab: 'Costume', act: function () { ContentView.setPageView('costume'); } },
         { key: '@friends', ic: 'ic_friends.png', lab: 'Friends', act: function () { ContentView.setPageView('haoyou'); } },
-        { key: 'xuanshang', ic: 'ic_bounty.png', lab: 'Bounty', glow: 'xuanshangGuang', extra: true },
+        { key: 'xuanshang', ic: 'ic_bounty.png', lab: 'Mission', glow: 'xuanshangGuang', extra: true,       // Reward Quests: tab Daily + Weekly
+          dotFn: function () { return !!(GameConnection.nhWeeklyClaimable && GameConnection.nhWeeklyClaimable()); } },
         { key: 'wsznBtn', ic: 'ic_beast.png', lab: 'Beast', extra: true }
     ];
 
@@ -11277,31 +9607,36 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         var leaveKey = (mode === 'map') ? 'homeBtn' : 'adventure';
         if (!c || !c[leaveKey]) return null;
         calcK();
+        var MF = 0.76;                                                // panel menu dikecilkan (menyusut ke pojok kanan-atas) agar tidak menabrak menu bawah
+        function mx(v) { return 20 + (v - 20) * MF; }
+        function my(v) { return 64 + (v - 64) * MF; }
         var H = GameTools.getInstance().sceneSize.height;
         function T(fromRight, yTop) { return cc.p(-fromRight * K, H - yTop * K); }   // koordinat HomeMenu (x=0 di tepi kanan layar)
         var R = cc.Layer.create(); hm.addChild(R, 10);
 
-        var leave = spr('hl_leave.png'); leave.setPosition(T(136.5, 32)); R.addChild(leave);
-        var leaveTF = lbl(mode === 'map' ? 'Enter Village' : 'Leave Village', 13, cc.c3b(70, 40, 10)); leaveTF.setPosition(T(136.5, 32)); R.addChild(leaveTF, 1);
-        var leaveDot = spr('hl_dot.png'); leaveDot.setPosition(T(80, 18)); R.addChild(leaveDot, 2); leaveDot.setVisible(false);
+        var leave = spr(mode === 'map' ? 'map_leave.png' : 'hl_leave.png'); var LX = (mode === 'map') ? 84 : 136.5; leave.setPosition(T(LX, 32)); R.addChild(leave);
+        var leaveTF = lbl(mode === 'map' ? 'Enter Village' : 'Leave Village', 13, cc.c3b(70, 40, 10)); leaveTF.setPosition(T(LX, 32)); R.addChild(leaveTF, 1); if (mode === 'map') leaveTF.setVisible(false);   // di peta teks sudah ada di gambar tombol
+        var leaveDot = spr('hl_dot.png'); leaveDot.setPosition(T(LX - 56.5, 18)); R.addChild(leaveDot, 2); leaveDot.setVisible(false);
 
-        var burger = spr('hl_burger.png'); burger.setPosition(T(42, 32)); R.addChild(burger, 2);
+        var burger = spr(mode === 'map' ? 'map_burger.png' : 'hl_burger.png'); burger.setPosition(T(42, 32)); R.addChild(burger, 2);
         burger._ty = 'nhBurger';
         var dot = spr('hl_dot.png'); dot.setPosition(T(26, 16)); R.addChild(dot, 3); dot.setVisible(false);
 
         var panel = cc.Node.create(); panel.setVisible(false); R.addChild(panel, 1);
         var bg2 = spr('hl_panel.png'), bg3 = spr('hl_panel3.png'), bg2w = spr('hl_panel2w.png'), bg3w = spr('hl_panel3w.png');
         var bgs = [bg2, bg3, bg2w, bg3w], bi;
-        for (bi = 0; bi < bgs.length; bi++) { bgs[bi].setAnchorPoint(cc.p(1, 1)); bgs[bi].setPosition(T(20, 64)); panel.addChild(bgs[bi]); }
-        var title = lbl('Menu', 14, cc.c3b(255, 200, 70), 0, 0.5); title.setPosition(T(326, 85)); panel.addChild(title, 2);
+        for (bi = 0; bi < bgs.length; bi++) { bgs[bi].setAnchorPoint(cc.p(1, 1)); bgs[bi].setPosition(T(20, 64)); bgs[bi].setScale(bgs[bi].getScale() * MF); panel.addChild(bgs[bi]); }
+        var title = lbl('Menu', 14, cc.c3b(255, 200, 70), 0, 0.5); title.setPosition(T(mx(326), my(85))); title.setScale(MF); panel.addChild(title, 2);
 
-        var tiles = [], hitNodes = [burger], i, it;
+        if (mode === 'map') { burger.setVisible(false); dot.setVisible = function () { }; }   // di peta tidak ada tombol hamburger
+        var tiles = [], hitNodes = (mode === 'map') ? [] : [burger], i, it;
         for (i = 0; i < ITEMS.length; i++) {
             it = ITEMS[i];
-            var tile = spr('hl_tile.png'); panel.addChild(tile, 1);
-            var icn = spr(it.ic); panel.addChild(icn, 2);
-            var tf = lbl(it.lab, 12, cc.c3b(255, 255, 255)); panel.addChild(tf, 2);
-            var td = spr('hl_dot.png'); panel.addChild(td, 3); td.setVisible(false);
+            if (it.opt && !iconExists(IMG + it.ic)) continue;
+            var tile = spr('hl_tile.png'); tile.setScale(tile.getScale() * MF); panel.addChild(tile, 1);
+            var icn = spr(it.ic); icn.setScale(icn.getScale() * MF); panel.addChild(icn, 2);
+            var tf = lbl(it.lab, 12, cc.c3b(255, 255, 255)); tf.setScale(MF); panel.addChild(tf, 2);
+            var td = spr('hl_dot.png'); td.setScale(td.getScale() * MF); panel.addChild(td, 3); td.setVisible(false);
             var isAt = it.key.charAt(0) === '@';
             var node = isAt ? tile : c[it.key];
             tiles.push({ it: it, tile: tile, icn: icn, tf: tf, dot: td, node: node, shown: false, isAt: isAt });
@@ -11321,7 +9656,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
             var cols = shown.length > 8 ? 5 : 4, rows = Math.ceil(shown.length / cols);
             bg2.setVisible(cols === 4 && rows <= 2); bg3.setVisible(cols === 4 && rows > 2);
             bg2w.setVisible(cols === 5 && rows <= 2); bg3w.setVisible(cols === 5 && rows > 2);
-            title.setPosition(T(326 + (cols - 4) * 76, 85));
+            title.setPosition(T(mx(326 + (cols - 4) * 76), my(85)));
             for (k = 0; k < tiles.length; k++) {
                 t = tiles[k]; t.tile.setVisible(false); t.icn.setVisible(false); t.tf.setVisible(false);
                 if (t.isAt) t.node.setVisible(false);
@@ -11329,12 +9664,12 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
             for (k = 0; k < shown.length; k++) {
                 t = shown[k]; t.shown = true;
                 row = Math.floor(k / cols); col = k % cols;
-                cx = 296 + (cols - 4) * 76 - col * 76; cy = 149 + row * 96;            // jarak dari kanan / dari atas (satuan mockup)
+                cx = mx(296 + (cols - 4) * 76 - col * 76); cy = my(149 + row * 96);    // jarak dari kanan / dari atas (satuan mockup), sudah dikecilkan MF
                 t.cx = cx; t.cy = cy;
                 t.tile.setPosition(T(cx, cy)); t.tile.setVisible(true);
-                t.icn.setPosition(T(cx, cy - 7)); t.icn.setVisible(true);
-                t.tf.setPosition(T(cx, cy + (t.it.lab.indexOf('\n') >= 0 ? 22 : 27))); t.tf.setVisible(true);
-                t.dot.setPosition(T(cx - 24, cy - 33));
+                t.icn.setPosition(T(cx, cy - 7 * MF)); t.icn.setVisible(true);
+                t.tf.setPosition(T(cx, cy + (t.it.lab.indexOf('\n') >= 0 ? 22 : 27) * MF)); t.tf.setVisible(true);
+                t.dot.setPosition(T(cx - 24 * MF, cy - 33 * MF));
             }
         }
         st.layout = layout;
@@ -11344,12 +9679,12 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
             for (k = 0; k < tiles.length; k++) {
                 t = tiles[k];
                 if (!t.node || t.isAt) continue;
-                if (open && t.shown) { w = hm.convertToWorldSpace(T(t.cx, t.cy)); ghost(t.node, w.x, w.y, 68 * K, 86 * K); }
+                if (open && t.shown) { w = hm.convertToWorldSpace(T(t.cx, t.cy)); ghost(t.node, w.x, w.y, 68 * K * MF, 86 * K * MF); }
                 else t.node.setPosition(OFF);
             }
             if (!open) for (k = 0; k < tiles.length; k++) if (tiles[k].isAt) tiles[k].tile.setVisible(false);
             // Leave Village selalu aktif
-            var lw = hm.convertToWorldSpace(T(136.5, 32));
+            var lw = hm.convertToWorldSpace(T(LX, 32));
             ghost(c[leaveKey], lw.x, lw.y, 123 * K, 40 * K);
         }
         st.setOpen = function (open) {
@@ -11363,6 +9698,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
             for (k = 0; k < tiles.length; k++) {
                 t = tiles[k]; g = t.it.glow ? c[t.it.glow] : null;
                 var on = !!(g && g.isVisible());
+                if (!on && t.it.dotFn) { try { on = !!t.it.dotFn(); } catch (eDot) { } }
                 t.dot.setVisible(on && t.shown && st.open);
                 if (on) any = true;
             }
@@ -11405,6 +9741,28 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         return r;
     };
     HomeScene.prototype.__nhModern = true;
+
+    // Layar lain yang dulu masih memakai HUD LAMA (tombol Recharge hijau, angka CP polos, dst):
+    // Ninjutsu School, Exam, Exam New, Ramen Restaurant. Semuanya membuat UserInfor dengan pola yang sama
+    // seperti HomeScene (rootNode.addChild(userInfor); userInfor.buildUI()), jadi cukup dipasangi buildLeft
+    // sesudah initUI selesai. Tombol lama tetap hidup sebagai "hantu" (hit-area), fungsi tidak berubah.
+    function hookHudScene(C) {
+        try {
+            if (!C || !C.prototype || typeof C.prototype.initUI !== 'function') return;
+            if (Object.prototype.hasOwnProperty.call(C.prototype, '__nhModernHudScene')) return;
+            var origInit = C.prototype.initUI;
+            C.prototype.initUI = function () {
+                var r = origInit.apply(this, arguments);
+                try { if (this.userInfor && this.userInfor.getParent()) buildLeft(this); } catch (e) { }
+                return r;
+            };
+            C.prototype.__nhModernHudScene = true;
+        } catch (e) { }
+    }
+    hookHudScene(typeof NinJaSchoolScene !== 'undefined' ? NinJaSchoolScene : null);   // Ninjutsu School
+    hookHudScene(typeof ExamScene !== 'undefined' ? ExamScene : null);                 // Exam
+    hookHudScene(typeof NewExamScene !== 'undefined' ? NewExamScene : null);           // Exam New
+    hookHudScene(typeof LaMianGuanScene !== 'undefined' ? LaMianGuanScene : null);     // Ramen Restaurant
 
     // Layar PETA (AdventureScene) memakai HomeMenu yang sama tetapi dibuat lewat bindUI, bukan HomeScene.initUI,
     // jadi dulu tampil menu lama. Sekarang ikut dipasangi panel kanan modern (tombol \"Enter Village\" + hamburger).
@@ -11460,7 +9818,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
 // Sintaks ES5 saja (SpiderMonkey 22). Bila ada yang gagal, tampilan lama dibiarkan.
 // ====================================================================================================
 (function installModernBottomPill() {
-    var NH_MODERN_PILL = false;
+    var NH_MODERN_PILL = true;
     if (!NH_MODERN_PILL) return;
     if (typeof HomeScene === 'undefined' || typeof HomeMenu === 'undefined' || !HomeScene.prototype || !HomeMenu.prototype ||
         HomeScene.prototype.__nhPill) return;
@@ -11487,6 +9845,12 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
     ];
     // ukuran dalam "satuan mockup" (tinggi layar acuan 480): diameter ikon, jarak, padding, margin kanan/bawah, tinggi kapsul
     var D = 43, GAP = 9, PAD = 12, MR = 15, MB = 12, PH = 61;
+    // TOMBOL TOGGLE: ikon bulat ke-9 di ujung kanan kapsul (gaya sama dengan ikon lain). Tap -> ikon-ikon menyatu ke tombol itu
+    // dan kapsul menciut jadi satu bulatan di pojok kanan bawah; tap lagi -> melebar. Pilihan diingat di localStorage.
+    // Matikan fitur: NH_PILL_HIDE = false.
+    var NH_PILL_HIDE = true, NH_PILL_KEY = 'nh_pill_collapsed_v1';
+    if (NH_PILL_HIDE) { D = 38; GAP = 8; }   // 9 slot dalam lebar kapsul yang sama -> ikon diperkecil sedikit (43 -> 38)
+    function ic() { return 0.5 * K * (D / 43); }   // skala ikon (gambar ikon aslinya 86 px untuk slot 43)
 
     function B(fromRight, fromBottom) { return cc.p(-fromRight * K, fromBottom * K); }   // koordinat HomeMenu (x=0 di tepi kanan layar)
 
@@ -11506,23 +9870,23 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
     }
     function sprite(name) { try { return cc.Sprite.create(IMG + name); } catch (e) { return null; } }
 
-    function build(hm) {
+    function build(hm, isMap) {
         if (!hm || hm.__nhPill || !hm.controller || !hm.touchList) return null;
         calcK();
-        var n = ITEMS.length, pw = n * D + (n - 1) * GAP + 2 * PAD, i, it, o;
+        var nI = ITEMS.length, n = nI + (NH_PILL_HIDE ? 1 : 0), pw = n * D + (n - 1) * GAP + 2 * PAD, i, it, o;
         var bg = sprite('bm_pill.png');
         if (!bg) return null;                                        // aset tidak ada -> biarkan tampilan lama
         var R = cc.Layer.create(); hm.addChild(R, 9);
         bg.setScale(0.5 * K); bg.setPosition(B(MR + pw / 2, MB + PH / 2)); R.addChild(bg, 0);
 
         var st = { hm: hm, R: R, c: hm.controller, items: [], pressed: null };
-        for (i = 0; i < n; i++) {
+        for (i = 0; i < nI; i++) {
             it = ITEMS[i];
             o = { it: it, node: null, tipNode: null };
             o.pos = B(MR + PAD + D / 2 + (n - 1 - i) * (D + GAP), MB + PH / 2);
             o.icon = sprite(it.ic);
             if (!o.icon) return null;
-            o.icon.setScale(0.5 * K); o.icon.setPosition(o.pos); R.addChild(o.icon, 2);
+            o.icon.setScale(ic()); o.icon.setPosition(o.pos); R.addChild(o.icon, 2);
             o.dot = sprite('hl_dot.png');
             if (o.dot) { o.dot.setScale(0.5 * K); o.dot.setPosition(cc.p(o.pos.x + D * 0.32 * K, o.pos.y + D * 0.32 * K)); R.addChild(o.dot, 3); o.dot.setVisible(false); }
             st.items.push(o);
@@ -11549,7 +9913,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
             calcK();
             for (k = 0; k < st.items.length; k++) {
                 o2 = st.items[k]; if (!o2.node) continue;
-                w = hm.convertToWorldSpace(o2.pos);
+                w = (st.p > 0.02) ? cc.p(-99999, -99999) : hm.convertToWorldSpace(o2.pos);   // menciut -> ikon tidak bisa ditekan
                 ghost(o2.node, w.x, w.y, (D + 8) * K, (PH - 6) * K);
                 try { o2.node.setOpacity(0); } catch (e1) { }
                 try { if (o2.tipNode) o2.tipNode.setOpacity(0); } catch (e2) { }
@@ -11582,16 +9946,18 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
                     vis = o2.node.isVisible();
                     o2.icon.setVisible(vis);
                     col = o2.node.getColor(); if (col) o2.icon.setColor(col);   // abu-abu bila level belum cukup
-                    if (o2.dot) o2.dot.setVisible(!!(vis && o2.tipNode && o2.tipNode.isVisible()));
+                    o2.dotOn = !!(vis && o2.tipNode && o2.tipNode.isVisible());
+                    if (o2.dot) o2.dot.setVisible(o2.dotOn);
                 } catch (e) { }
             }
+            if (st.tDot) st.tDot.setVisible(st.p > 0.5 && st.anyDot());
         };
         st.setPressed = function (node) {
             var k, o2, on, any = null;
             st.pressed = node || null;
             for (k = 0; k < st.items.length; k++) {
                 o2 = st.items[k]; on = !!(node && o2.node === node);
-                o2.icon.setScale(0.5 * K * (on ? 1.12 : 1));
+                o2.icon.setScale(ic() * (on ? 1.12 : 1));
                 if (on) any = o2;
             }
             if (st.tipBg) {
@@ -11608,6 +9974,54 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
 
         hm.__nhPill = st;
         st.bind(hm.controller);
+        // ── TOGGLE: kapsul <-> bulatan ──
+        st.p = 0; st.target = 0; st.collapsed = false; st.bg = bg;
+        st.toggle = NH_PILL_HIDE ? sprite(isMap ? 'map_toggle.png' : 'bm_toggle.png') : null;
+        st.dotBg = NH_PILL_HIDE ? sprite(isMap ? 'map_dotbg.png' : 'bm_dot_bg.png') : null;
+        if (st.toggle && st.dotBg) {
+            st.tpos = B(MR + PAD + D / 2, MB + PH / 2);                     // slot paling kanan
+            st.dotBg.setScale(0.5 * K); st.dotBg.setPosition(st.tpos); st.dotBg.setOpacity(0); st.dotBg.setVisible(false); R.addChild(st.dotBg, 1);
+            st.toggle.setScale(ic()); st.toggle.setPosition(st.tpos); st.toggle._ty = 'nhPillToggle'; R.addChild(st.toggle, 3);
+            st.tDot = sprite('hl_dot.png');                                 // titik merah di bulatan bila ada notifikasi saat menciut
+            if (st.tDot) { st.tDot.setScale(0.5 * K); st.tDot.setPosition(cc.p(st.tpos.x + D * 0.32 * K, st.tpos.y + D * 0.32 * K)); R.addChild(st.tDot, 4); st.tDot.setVisible(false); }
+            hm.touchList = hm.touchList.concat([st.toggle]);
+            st.anyDot = function () {
+                var k; for (k = 0; k < st.items.length; k++) if (st.items[k].dotOn) return true;
+                return false;
+            };
+            st.apply = function () {                                        // p: 0 = kapsul penuh, 1 = bulatan
+                var p = st.p, op = Math.round(255 * (1 - p)), k, o2, ip;
+                st.bg.setOpacity(op);
+                st.dotBg.setOpacity(Math.round(255 * p)); st.dotBg.setVisible(p > 0.01);
+                for (k = 0; k < st.items.length; k++) {
+                    o2 = st.items[k];
+                    ip = cc.p(o2.pos.x + (st.tpos.x - o2.pos.x) * p, o2.pos.y);   // ikon meluncur menyatu ke tombol
+                    o2.icon.setOpacity(op); o2.icon.setPosition(ip);
+                    if (o2.dot) { o2.dot.setOpacity(op); o2.dot.setPosition(cc.p(ip.x + D * 0.32 * K, ip.y + D * 0.32 * K)); }
+                }
+                st.toggle.setFlipX(p > 0.5);
+                if (st.tDot) st.tDot.setVisible(p > 0.5 && st.anyDot());
+                if (p > 0.02 && st.tipBg) { st.tipBg.setVisible(false); st.tipTF.setVisible(false); }
+                st.place();
+            };
+            st.setCollapsed = function (c, instant) {
+                st.collapsed = !!c; st.target = st.collapsed ? 1 : 0;
+                if (instant) { st.p = st.target; st.apply(); }
+                try { sys.localStorage.setItem(NH_PILL_KEY, st.collapsed ? '1' : '0'); } catch (e) { }
+                try { st.setPressed(null); } catch (e) { }
+            };
+            R.schedule(function () {                                        // animasi (ease-out); hit-area ikut tiap frame
+                try {
+                    var d = st.target - st.p;
+                    if (d === 0) return;
+                    if (Math.abs(d) < 0.01) st.p = st.target; else st.p += d * 0.22;
+                    st.apply();
+                } catch (e) { }
+            }, 0);
+            var wasCol = false;
+            try { wasCol = sys.localStorage.getItem(NH_PILL_KEY) === '1'; } catch (e) { }
+            st.setCollapsed(wasCol, true);
+        }
         st.ensureOpen();
         st.refresh();
         R.schedule(function () { try { st.ensureOpen(); st.refresh(); } catch (e) { } }, 0.3);
@@ -11618,7 +10032,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
     var origBuildUI = HomeMenu.prototype.buildUI;
     if (typeof origBuildUI === 'function') HomeMenu.prototype.buildUI = function () {
         var r = origBuildUI.apply(this, arguments);
-        try { var st = this.__nhPill; if (st) { st.bind(this.controller); st.ensureOpen(); st.refresh(); } } catch (e) { }
+        try { var st = this.__nhPill; if (st) { st.bind(this.controller); if (st.toggle && this.touchList && this.touchList.indexOf(st.toggle) < 0) this.touchList.push(st.toggle); st.ensureOpen(); st.refresh(); } } catch (e) { }
         return r;
     };
 
@@ -11630,13 +10044,68 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
     };
     HomeScene.prototype.__nhPill = true;
 
+
+    // ── Bangunan tambahan di peta: "Inflasi Otsutsuki" (terkunci / Coming Soon) ──
+    var NH_INF = { x: 1050, y: 768 - 230, sc: 0.4, name: 'Inflasi Otsutsuki' };
+    function nhAddInflasi(scene) {
+        var ref = (scene.viewCtrl && scene.viewCtrl.adven_1) || scene.adven_1;
+        if (!ref || !ref.getParent) return;
+        var par = ref.getParent(); if (!par) return;
+        var old = par.getChildByTag ? par.getChildByTag(7701) : null;
+        if (old) { try { old.removeFromParent(true); } catch (e0) { } }
+        var n = cc.Sprite.create('image/hl/map_inflasi.png');
+        if (!n) return;
+        n.setScale(NH_INF.sc); n.setPosition(cc.p(NH_INF.x, NH_INF.y)); n.setTag(7701);
+        par.addChild(n, 6);
+        scene.__nhInf = n;
+    }
+    if (typeof AdventureScene !== 'undefined' && AdventureScene.prototype && !AdventureScene.prototype.__nhInfTouch) {
+        var oTB = AdventureScene.prototype.onTouchesBegan, oTE = AdventureScene.prototype.onTouchesEnded;
+        var infHit = function (sc, touches) {
+            try {
+                var n = sc.__nhInf; if (!n || !n.isVisible() || !touches || !touches[0]) return null;
+                var loc = touches[0].getLocation(), lp = n.convertToNodeSpace(loc), cs = n.getContentSize();
+                if (lp.x >= 0 && lp.y >= 0 && lp.x <= cs.width && lp.y <= cs.height) return loc;
+            } catch (e) { }
+            return null;
+        };
+        AdventureScene.prototype.onTouchesBegan = function (touches, ev) {
+            try { this.__nhInfDown = infHit(this, touches); } catch (e) { }
+            return oTB ? oTB.apply(this, arguments) : undefined;
+        };
+        AdventureScene.prototype.onTouchesEnded = function (touches, ev) {
+            try {
+                var d = this.__nhInfDown; this.__nhInfDown = null;
+                var u = d ? infHit(this, touches) : null;
+                if (d && u && Math.abs(u.x - d.x) < 20 && Math.abs(u.y - d.y) < 20) {
+                    try { PromptBox.getInstance().updataTxt(NH_INF.name + ' - Coming Soon'); } catch (eT) { }
+                }
+            } catch (e) { }
+            return oTE ? oTE.apply(this, arguments) : undefined;
+        };
+        AdventureScene.prototype.__nhInfTouch = true;
+    }
+
     // Kapsul bawah di layar PETA (AdventureScene.bindUI)
     if (typeof AdventureScene !== 'undefined' && AdventureScene.prototype && !AdventureScene.prototype.__nhPillMap &&
         typeof AdventureScene.prototype.bindUI === 'function') {
         var advBind2 = AdventureScene.prototype.bindUI;
         AdventureScene.prototype.bindUI = function () {
             var r = advBind2.apply(this, arguments);
-            try { if (this.homeMenu) build(this.homeMenu); } catch (e) { }
+            try { if (this.homeMenu) { var pst = build(this.homeMenu, true); if (pst && pst.R) { pst.R.setVisible(false);
+                pst.place = function () {   // peta: kapsul disembunyikan -> hit-area ikon JANGAN hidup (dulu masih bisa diklik di area kosong)
+                    var q, o3, ix, tl3 = this.hm.touchList, pl3 = this.hm.posList, jj = this.c ? this.c.jia : null;
+                    for (q = 0; q < this.items.length; q++) {
+                        o3 = this.items[q]; if (!o3 || !o3.node) continue;
+                        try { o3.node.setPosition(OFF); } catch (e1) { }
+                        ix = tl3 ? tl3.indexOf(o3.node) : -1;
+                        if (ix >= 0 && pl3 && ix < pl3.length) pl3[ix] = OFF;
+                    }
+                    if (jj) { try { jj.setPosition(OFF); } catch (e2) { } ix = tl3 ? tl3.indexOf(jj) : -1; if (ix >= 0 && pl3 && ix < pl3.length) pl3[ix] = OFF; }
+                };
+                try { pst.place(); } catch (eP) { }
+                if (pst.toggle) pst.toggle.setVisible(false); if (pst.toggle && this.homeMenu.touchList) { var pix = this.homeMenu.touchList.indexOf(pst.toggle); if (pix >= 0) this.homeMenu.touchList.splice(pix, 1); } } } } catch (e) { }   // peta: tanpa panah kembali
+            try { nhAddInflasi(this); } catch (eI) { }
             return r;
         };
         AdventureScene.prototype.__nhPillMap = true;
@@ -11673,8 +10142,17 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
     };
     var te2 = HomeMenu.prototype.onTouchesEnded;
     HomeMenu.prototype.onTouchesEnded = function (touches) {
-        var res = te2.apply(this, arguments);
-        try { var st = this.__nhPill; if (st) st.setPressed(null); } catch (e) { }
+        var t = this.touchTarget, res = te2.apply(this, arguments);
+        try {
+            var st = this.__nhPill;
+            if (st) {
+                st.setPressed(null);
+                if (st.toggle && t === st.toggle && t.isVisible() && GameTools.getInstance().onTouchesHit(touches[0], [t]) === t) {
+                    try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e2) { }
+                    st.setCollapsed(!st.collapsed);
+                }
+            }
+        } catch (e) { }
         return res;
     };
 }());
@@ -11698,8 +10176,9 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         HomeScene.prototype.__nhLiveBg) return;
 
     // ---- pengaturan ----
-    var FX_WAVE = true,  WAVE_AMP = 10,  WAVE_SPEED = 1.0;   // tentakel meliuk (AMP = piksel gambar, SPEED = kecepatan)
-    var FX_EYES = true;                                       // denyut mata
+    var FX_WAVE = true,  WAVE_SPEED = 1.0;    // NH_TAILS: HANYA tentakel/ekor yang meliuk, pangkalnya diam & ujungnya bergoyang (AMP = piksel gambar, SPEED = kecepatan)
+    var FX_EYES = false;                                      // denyut (riak) mata & bola merah: dimatikan, diganti mata berputar
+    var FX_EYE_SPIN = true, EYE_SPIN_DEG = 70;                // mata Juubi berputar (derajat per detik); gambar: image/ibg/nh_juubi_eye.png
     var FX_LIGHTNING = true;                                  // petir
     var FX_EMBERS = true, EMBER_COUNT = 26;                   // bara api
 
@@ -11707,10 +10186,14 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
     var AX = 1, AY = 1, AW = 1700, AH = 720;      // kotak gambar di atlas
     var WAVE_H = 470, STRIP = 8;                  // area yang digelombang (baris dari atas) & tinggi strip
     var SKY_H = 500;                              // batas bawah langit (di bawahnya siluet rumah)
-    var EYE_RED = { x: 706, y: 145, r: 100 };     // pusat mata merah (x, y dari atas)
-    var EYE_WHITE = { x: 1117, y: 202, r: 66 };   // pusat mata putih
-    var BOLT_L = { x: 205, y: 0, w: 140, h: 290 };
-    var BOLT_R = { x: 1400, y: 0, w: 160, h: 290 };
+    // Ekor: gambar dipotong jadi sel kecil (TAIL_BLOCK x TAIL_STRIP) yang digeser kiri-kanan. Bobot gerak per sel (tailWeight):
+    // 0 di badan/kepala/siluet (diam), naik halus ke arah ujung ekor, mengecil lagi di tepi gambar & dasar (supaya tidak ada sambungan yang pecah).
+    var TAIL_FRAMES = 8, TAIL_H = 500, TAIL_FPS = 7;   // gambar image/ibg/nh_juubi_tail0..7.png (1700x500), TAIL_FPS = frame per detik x WAVE_SPEED
+    var EYE_SPIN_POS = { x: 867, y: 285 };        // pusat iris mata merah (x, y dari atas)
+    var EYE_RED = { x: 868, y: 286, r: 46 };      // pusat mata merah (x, y dari atas)
+    var EYE_WHITE = { x: 862, y: 478, r: 78 };    // pusat bola merah gelap (dulu: mata putih)
+    var BOLT_L = { x: 196, y: 247, w: 105, h: 220 };
+    var BOLT_R = { x: 1409, y: 239, w: 105, h: 195 };
 
     function now() { return (new Date()).getTime() / 1000; }
     function rnd(a, b) { return a + Math.random() * (b - a); }
@@ -11734,15 +10217,26 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
 
         var strips = [], eyes = [], embers = [], i, s, y;
 
-        // 1) tentakel meliuk
+        // 1) HANYA ekor/tentakel meliuk: 8 gambar (ekor dilengkungkan halus, badan/kepala/mata diam), dicampur mulus (crossfade) -> gerak mengalir tanpa potongan
+        var tailF = [];
         if (FX_WAVE) {
-            for (y = 0; y < WAVE_H; y += STRIP) {
-                var h = Math.min(STRIP + 1, AH - y);                      // +1 piksel tumpang tindih supaya tidak ada celah
-                s = clipSprite(tex, 0, y, AW, h, cs);
-                if (!s) { strips = []; break; }
-                fx.addChild(s, 0);
-                strips.push({ n: s, y: y, w: Math.pow(Math.max(0, 1 - y / WAVE_H), 1.1) });
+            for (i = 0; i < TAIL_FRAMES; i++) {
+                try {
+                    s = cc.Sprite.create('image/ibg/nh_juubi_tail' + i + '.png');
+                    if (!s) { tailF = []; break; }
+                    s.setAnchorPoint(cc.p(0, 0)); s.setPosition(cc.p(0, cs.height - TAIL_H)); s.setVisible(false);
+                    fx.addChild(s, 0); tailF.push(s);
+                } catch (e0) { tailF = []; break; }
             }
+        }
+
+        // 1b) mata berputar: iris (lingkaran) berputar di tempat di atas gambar yang diam
+        var eyeSpin = null;
+        if (FX_EYE_SPIN) {
+            try {
+                eyeSpin = cc.Sprite.create('image/ibg/nh_juubi_eye.png');
+                if (eyeSpin) { eyeSpin.setAnchorPoint(cc.p(0.5, 0.5)); eyeSpin.setPosition(cc.p(EYE_SPIN_POS.x, cs.height - EYE_SPIN_POS.y)); fx.addChild(eyeSpin, 2); }
+            } catch (e) { eyeSpin = null; }
         }
 
         // 2) denyut mata (riak): salinan mata dibesarkan sambil memudar
@@ -11763,7 +10257,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         // 3) petir
         var flash = null, boltL = null, boltR = null;
         if (FX_LIGHTNING) {
-            flash = cc.LayerColor.create(cc.c4b(170, 120, 230, 0), AW, SKY_H);
+            flash = cc.LayerColor.create(cc.c4b(210, 120, 130, 0), AW, SKY_H);
             flash.setPosition(cc.p(0, cs.height - SKY_H));
             additive(flash); fx.addChild(flash, 3);
             boltL = clipSprite(tex, BOLT_L.x, BOLT_L.y, BOLT_L.w, BOLT_L.h, cs);
@@ -11783,17 +10277,23 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
             }
         }
 
-        var t = 0, last = now();
+        var t = 0, last = now(), tailPrev = -1;
         fx.schedule(function () {
             try {
                 var tn = now(), dt = Math.min(0.1, tn - last), k;
                 last = tn; t += dt;
 
-                for (k = 0; k < strips.length; k++) {
-                    var st = strips[k];
-                    st.n.setPositionX(WAVE_AMP * st.w * (Math.sin(t * 1.4 * WAVE_SPEED + st.y * 0.017) +
-                                                        0.5 * Math.sin(t * 2.3 * WAVE_SPEED + st.y * 0.041)));
+                if (tailF.length === TAIL_FRAMES) {
+                    var tp = (t * WAVE_SPEED * TAIL_FPS) % TAIL_FRAMES, ti = Math.floor(tp), tf = tp - ti, tj = (ti + 1) % TAIL_FRAMES;
+                    if (ti !== tailPrev) {
+                        for (k = 0; k < TAIL_FRAMES; k++) tailF[k].setVisible(k === ti || k === tj);
+                        fx.reorderChild(tailF[ti], 0); fx.reorderChild(tailF[tj], 1);
+                        tailF[ti].setOpacity(255); tailPrev = ti;
+                    }
+                    tailF[tj].setOpacity(Math.round(tf * 255));
                 }
+
+                if (eyeSpin) eyeSpin.setRotation((t * EYE_SPIN_DEG) % 360);
 
                 for (k = 0; k < eyes.length; k++) {
                     var ey = eyes[k], p = ((t + ey.phase) % ey.period) / ey.period;      // 0..1
@@ -11825,13 +10325,96 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
                     m.n.setPosition(cc.p(m.x + Math.sin(t * 0.8 + m.ph) * m.sw, cs.height - m.y));
                 }
             } catch (e) { }
-        }, 1 / 30);
+        }, 1 / 24);
     }
+
+    // ====== BACKGROUND 2 (Madara) & 3 (Kaguya): image/ibg/nh_bg2_*.png / nh_bg3_*.png (1700x720 sama seperti Juubi) ======
+    // N frame lengkung halus dicampur mulus (crossfade); api berkedip pelan; petir; bara naik. Kecepatan: BG_FPS (frame/detik), BG_FIRE (kedip api).
+    var BGS = {"madara": {"pre": "nh_bg2_", "fire": [[0, 76, 380], [1, 567, 432], [2, 1133, 380]], "bolt": [[0, 274, 98], [1, 1311, 98]], "N": 8, "FH": 520, "ember": [300, 640], "flashH": 430}, "kaguya": {"pre": "nh_bg3_", "fire": [[0, 138, 521], [1, 567, 526], [2, 1133, 520]], "bolt": [[0, 281, 142], [1, 1293, 146]], "N": 8, "FH": 560, "ember": [480, 700], "flashH": 420}};
+    var BG_FPS = 2.6, BG_FIRE = 0.55, BG_EMBER = 0.5, BG_EMBERS = 36;
+    function buildBgN(bg, key) {
+        var cf = BGS[key], cs = bg && bg.getContentSize ? bg.getContentSize() : null;
+        if (!cf || !cs || cs.width < 1000 || cs.height < 500) return;
+        var fx = cc.Node.create(), H = cs.height, i, k, s0;
+        bg.addChild(fx, 1);
+        function img(name, x, yTop, z, add) {
+            var sp = null;
+            try { sp = cc.Sprite.create('image/ibg/' + cf.pre + name); } catch (e) { sp = null; }
+            if (!sp) return null;
+            var c = sp.getContentSize();
+            sp.setAnchorPoint(cc.p(0, 0)); sp.setPosition(cc.p(x, H - yTop - c.height));
+            if (add) additive(sp);
+            fx.addChild(sp, z);
+            return sp;
+        }
+        if (!img('base.png', 0, 0, 0)) { try { fx.removeFromParent(true); } catch (e1) { } return; }   // gambar tidak ada -> biarkan background lama
+        bg.__nhMad = fx;
+        var frames = [], N = cf.N;
+        for (i = 0; i < N; i++) { s0 = img('f' + i + '.png', 0, 0, 1); if (!s0) { frames = []; break; } s0.setVisible(false); frames.push(s0); }
+        var fires = [];
+        for (i = 0; i < cf.fire.length; i++) { s0 = img('fire' + cf.fire[i][0] + '.png', cf.fire[i][1], cf.fire[i][2], 2, true); if (s0) { s0.setOpacity(150); fires.push({ n: s0, ph: i * 2.1 }); } }
+        var flash = cc.LayerColor.create(cc.c4b(185, 150, 255, 0), cs.width, cf.flashH);
+        flash.setPosition(cc.p(0, H - cf.flashH)); additive(flash); fx.addChild(flash, 3);
+        var bolts = [];
+        for (i = 0; i < cf.bolt.length; i++) { s0 = img('bolt' + cf.bolt[i][0] + '.png', cf.bolt[i][1], cf.bolt[i][2], 4, true); if (s0) { s0.setOpacity(0); bolts.push(s0); } }
+        var embers = [], e0 = cf.ember[0], e1 = cf.ember[1];
+        for (i = 0; i < BG_EMBERS; i++) {
+            var sz = rnd(2, 4), em = cc.LayerColor.create(cc.c4b(255, rnd(120, 180), 50, 255), sz, sz);
+            em.setOpacity(rnd(110, 230)); fx.addChild(em, 5);
+            embers.push({ n: em, x: rnd(0, cs.width), y: rnd(e0, e1), vy: rnd(10, 26) * BG_EMBER * 2, ph: rnd(0, 6.28), sw: rnd(8, 24) });
+        }
+        var t = 0, last = now(), prev = -1, strike = { nextAt: now() + rnd(3, 7), pattern: [], t0: 0, which: 0 };
+        fx.schedule(function () {
+            try {
+                var tn = now(), dt = Math.min(0.1, tn - last), n = frames.length;
+                last = tn; t += dt;
+                if (n === N) {
+                    var tp = (t * BG_FPS * WAVE_SPEED) % n, ti = Math.floor(tp), tf = tp - ti, tj = (ti + 1) % n;
+                    if (ti !== prev) {
+                        for (k = 0; k < n; k++) frames[k].setVisible(k === ti || k === tj);
+                        fx.reorderChild(frames[ti], 1); fx.reorderChild(frames[tj], 2);
+                        frames[ti].setOpacity(255); prev = ti;
+                    }
+                    frames[tj].setOpacity(Math.round(tf * 255));
+                }
+                var ft = t * BG_FIRE;
+                for (k = 0; k < fires.length; k++) {
+                    var f = fires[k], v = 0.55 + 0.25 * Math.sin(ft * 7.3 + f.ph) + 0.15 * Math.sin(ft * 12.1 + f.ph * 1.7) + 0.08 * Math.sin(ft * 19.7 + f.ph * 0.6);
+                    f.n.setOpacity(Math.max(0, Math.min(255, Math.round(215 * v))));
+                }
+                if (tn >= strike.nextAt && !strike.pattern.length) {
+                    strike.pattern = [0.5, 1, 0.55, 0.9, 0.3, 0.6, 0.15, 0]; strike.t0 = tn; strike.which = Math.random() < 0.5 ? 0 : 1; strike.nextAt = tn + rnd(5, 11);
+                }
+                var lv = 0;
+                if (strike.pattern.length) { var idx = Math.floor((tn - strike.t0) / 0.1); if (idx >= strike.pattern.length) strike.pattern = []; else lv = strike.pattern[idx]; }
+                flash.setOpacity(Math.round(70 * lv));
+                for (k = 0; k < bolts.length; k++) bolts[k].setOpacity(k === strike.which ? Math.round(220 * lv) : 0);
+                for (k = 0; k < embers.length; k++) {
+                    var m = embers[k];
+                    m.y -= m.vy * dt;
+                    if (m.y < e0 - 200) { m.y = rnd(e1 - 60, 720); m.x = rnd(0, cs.width); }
+                    m.n.setPosition(cc.p(m.x + Math.sin(t * 0.5 + m.ph) * m.sw, H - m.y));
+                }
+            } catch (e) { }
+        }, 1 / 24);
+    }
+
+    function applyBg(scene) {
+        var bg = scene && scene.renzheshan;
+        if (!bg || !bg.getTexture) return;
+        if (bg.__nhLive) { try { bg.__nhLive.removeFromParent(true); } catch (e) { } bg.__nhLive = null; }
+        if (bg.__nhMad) { try { bg.__nhMad.removeFromParent(true); } catch (e2) { } bg.__nhMad = null; }
+        var which = __NH_BG.get();
+        if (which === 'madara' || which === 'kaguya') buildBgN(bg, which); else build(bg);
+        try { cc.textureCache.removeUnusedTextures(); } catch (e3) { }
+    }
+    var lastScene = null;
+    __NH_BG.apply = function () { if (lastScene) applyBg(lastScene); };
 
     var origCreateBg = HomeScene.prototype.createBg;
     HomeScene.prototype.createBg = function () {
         var r = origCreateBg.apply(this, arguments);
-        try { build(this.renzheshan); } catch (e) { }
+        try { lastScene = this; applyBg(this); } catch (e) { }
         return r;
     };
     HomeScene.prototype.__nhLiveBg = true;
@@ -11840,6 +10423,394 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
 
 
 
+// ====================================================================================================
+// NH LAVA GROUND - tanah desa jadi lahar yang "hidup": bubble lahar membesar lalu pecah + muncratan tetesan,
+// cahaya lahar mengalir, dan bara naik. Dipasang dengan pola yang sama seperti NH LIVING BACKGROUND:
+// bungkus HomeScene.createBg, tambahkan efek sebagai anak node tanah, gerakkan lewat fx.schedule.
+//   * Gambar (opsional): image/ibg/nh_lava_{bubble,drop,ring,glow,ember}.png. Kalau tidak ada -> pakai kotak warna.
+//   * Tulisan status kuning permanen di atas desa (jumlah bubble/tetesan aktif). Matikan: NH_LAVA_TOAST = false.
+//   * Matikan seluruh efek: NH_LAVA_GROUND = false.
+// Sintaks ES5 saja (SpiderMonkey 22). Bila gagal, tanah dibiarkan statis.
+// ====================================================================================================
+(function installLavaGround() {
+    var NH_LAVA_GROUND = true, NH_LAVA_TOAST = true;
+    if (!NH_LAVA_GROUND) return;
+    if (typeof HomeScene === 'undefined' || !HomeScene.prototype || typeof HomeScene.prototype.createBg !== 'function' ||
+        HomeScene.prototype.__nhLavaGround) return;
+
+    var TW = 195, TH = 162;       // ukuran tile tanah dimian2.png (koordinat efek dihitung dalam ukuran ini)
+    var LAVA_TOP = 56;            // tinggi permukaan lahar dari dasar tile
+    var IMG = 'image/ibg/nh_lava_';
+    function say(m) { try { if (typeof log === 'function') log('NH_LAVA ' + m); } catch (e) { } }
+    function rnd(a, b) { return a + Math.random() * (b - a); }
+    function now() { return (new Date()).getTime() / 1000; }
+
+    // tulisan status PERMANEN di atas desa (anak rootNode, sama seperti efek langit). Matikan: NH_LAVA_TOAST = false.
+    function toast(root, text) {
+        say(text);
+        if (!NH_LAVA_TOAST || !root) return null;
+        try {
+            var l = cc.LabelTTF.create(text, 'Helvetica', 20);
+            var ws = cc.director.getWinSize();
+            l.setPosition(cc.p(ws.width / 2, ws.height - 150));
+            try { l.setColor(cc.c3b(255, 220, 80)); } catch (e0) { }
+            root.addChild(l, 99999);
+            return l;
+        } catch (e) { return null; }
+    }
+
+    // cari node tanah (induk SpriteBatchNode berisi banyak tile)
+    function findGround(n, depth) {
+        if (!n || depth > 8) return null;
+        var ch = null;
+        try { ch = n.getChildren(); } catch (e) { return null; }
+        if (!ch) return null;
+        var best = null, i;
+        for (i = 0; i < ch.length; i++) {
+            try {
+                var c = ch[i];
+                if (c && c.getTexture && c.getChildren) {
+                    var kids = c.getChildren(), t = c.getTexture();
+                    if (kids && kids.length >= 10 && t) {
+                        var s = t.getContentSize();
+                        if (s && s.width >= 60 && s.height >= 60 && (!best || kids.length > best.tiles))
+                            best = { ground: n, tiles: kids.length, tw: s.width, th: s.height };
+                    }
+                }
+            } catch (e3) { }
+        }
+        if (best) return best;
+        for (i = 0; i < ch.length; i++) { var r = findGround(ch[i], depth + 1); if (r) return r; }
+        return null;
+    }
+
+    function build(ground, tiles, tw, th, root) {
+        var fx = cc.Node.create();
+        ground.addChild(fx, 3);
+        try { fx.setScaleX(tw / TW); fx.setScaleY(th / TH); } catch (e) { }
+        var missing = 0;
+        // sprite dari gambar; kalau gambar tidak ada -> kotak warna sebagai cadangan
+        function make(name, fw, fh, r, g, b, z) {
+            var s = null;
+            try { s = cc.Sprite.create(IMG + name + '.png'); } catch (e) { s = null; }
+            if (!s) {
+                missing++;
+                s = cc.LayerColor.create(cc.c4b(r, g, b, 255), fw, fh);
+                try { s.ignoreAnchorPointForPosition(false); s.setAnchorPoint(cc.p(0.5, 0.5)); } catch (e1) { }
+            }
+            fx.addChild(s, z || 0);
+            return s;
+        }
+        var glows = [], bubbles = [], embers = [], drops = [], g, k, i;
+        for (g = 0; g < tiles; g++) {
+            for (k = 0; k < 2; k++) {
+                var gs = make('glow', 120, 40, 255, 150, 30, 0);
+                try { gs.setScaleX(2.6 + k * 0.6); gs.setScaleY(1.5 - k * 0.3); } catch (e) { }
+                gs.setOpacity(0);
+                glows.push({ s: gs, g: g, y: 12 + k * 22, sp: 0.05 + k * 0.035, ph: Math.random() });
+            }
+            for (k = 0; k < 2; k++) {
+                var bs = make('bubble', 22, 18, 255, 150, 20, 2), rs = make('ring', 40, 20, 255, 225, 110, 3);
+                bs.setVisible(false); rs.setVisible(false);
+                bubbles.push({ s: bs, r: rs, g: g, ph: 0, t: 0, wait: rnd(0, 7), x: 0, y: 0, size: 1, rt: 9, dur: 1, hold: 0.3 });
+            }
+            var es = make('ember', 4, 4, 255, 200, 60, 5);
+            es.setOpacity(0);
+            embers.push({ s: es, g: g, t: rnd(0, 4), life: 3, x: 0, y: 0, sway: 0, sp: 30 });
+        }
+        for (i = 0; i < 90; i++) {
+            var ds = make('drop', 5, 9, 255, 170, 30, 4);
+            ds.setVisible(false);
+            drops.push({ s: ds, on: false, x: 0, y: 0, vx: 0, vy: 0, t: 0, y0: 0 });
+        }
+
+        function spawnDrops(x, y, size) {
+            var n = 3 + Math.floor(Math.random() * 3), made = 0, j;
+            for (j = 0; j < drops.length && made < n; j++) {
+                var D = drops[j];
+                if (D.on) continue;
+                D.on = true; D.t = 0; D.x = x + rnd(-4, 4); D.y = y; D.y0 = y - 3;
+                D.vx = rnd(-42, 42); D.vy = rnd(150, 250) * (0.8 + 0.25 * size);
+                D.s.setVisible(true); D.s.setOpacity(255); D.s.setScale(rnd(0.7, 1.15));
+                made++;
+            }
+        }
+
+        var dbg = toast(root, 'LAVA FX v3 aktif (tile ' + tiles + ', ' + Math.round(tw) + 'x' + Math.round(th) + (missing ? ', gambar kurang ' + missing : '') + ')');
+        var T = 0, last = now(), nextDbg = 0;
+        fx.schedule(function () {
+            try {
+                var tn = now(), dt = Math.min(0.1, tn - last), o, j;
+                last = tn; if (dt <= 0) return;
+                T += dt;
+                if (dbg && T >= nextDbg) {
+                    nextDbg = T + 1;
+                    var nb = 0, nd = 0;
+                    for (j = 0; j < bubbles.length; j++) if (bubbles[j].ph !== 0) nb++;
+                    for (j = 0; j < drops.length; j++) if (drops[j].on) nd++;
+                    try { dbg.setString('LAVA FX v3 jalan | bubble ' + nb + ' | tetes ' + nd + ' | ' + Math.round(T) + 's' + (missing ? ' | gambar kurang ' + missing : '')); } catch (e5) { }
+                }
+                for (j = 0; j < glows.length; j++) {            // cahaya lahar mengalir ke kanan
+                    o = glows[j];
+                    var u = (T * o.sp + o.ph) % 1;
+                    o.s.setPosition(cc.p(o.g * TW + u * TW, o.y));
+                    o.s.setOpacity(Math.round(125 * Math.sin(Math.PI * u)));
+                }
+                for (j = 0; j < bubbles.length; j++) {          // bubble: tunggu -> membesar -> tahan -> pecah
+                    o = bubbles[j];
+                    var s = o.s;
+                    if (o.rt < 0.4) {
+                        o.rt += dt; var rk = Math.min(1, o.rt / 0.4);
+                        o.r.setScale(0.35 + rk * 1.1); o.r.setOpacity(Math.round(230 * (1 - rk)));
+                        if (rk >= 1) o.r.setVisible(false);
+                    }
+                    o.t += dt;
+                    if (o.ph === 0) {
+                        if (o.t >= o.wait) {
+                            o.ph = 1; o.t = 0; o.dur = rnd(0.8, 1.3); o.size = rnd(0.65, 1.15);
+                            o.x = o.g * TW + rnd(16, TW - 16); o.y = rnd(7, 46);
+                            s.setVisible(true); s.setScale(0.1); s.setOpacity(0); s.setPosition(cc.p(o.x, o.y));
+                        }
+                    } else if (o.ph === 1) {
+                        var kk = Math.min(1, o.t / o.dur), e = kk * kk * (3 - 2 * kk);
+                        s.setScale(o.size * (0.15 + 0.85 * e)); s.setOpacity(Math.round(255 * Math.min(1, kk * 3)));
+                        s.setPosition(cc.p(o.x, o.y + 5 * e));
+                        if (kk >= 1) { o.ph = 2; o.t = 0; o.hold = rnd(0.15, 0.45); }
+                    } else if (o.ph === 2) {
+                        s.setScale(o.size * (1 + 0.07 * Math.sin(o.t * 32)));
+                        if (o.t >= o.hold) {
+                            o.ph = 3; o.t = 0;
+                            o.r.setPosition(cc.p(o.x, o.y + 5)); o.r.setVisible(true); o.r.setScale(0.35); o.r.setOpacity(230); o.rt = 0;
+                            if (Math.random() < 0.75) spawnDrops(o.x, o.y + 8, o.size);
+                        }
+                    } else {
+                        var pk = Math.min(1, o.t / 0.18);
+                        s.setScale(o.size * (1 + 0.55 * pk)); s.setOpacity(Math.round(255 * (1 - pk)));
+                        if (pk >= 1) { s.setVisible(false); o.ph = 0; o.t = 0; o.wait = rnd(0.6, 3.2); }
+                    }
+                }
+                for (j = 0; j < drops.length; j++) {            // tetesan muncrat (gerak parabola)
+                    o = drops[j];
+                    if (!o.on) continue;
+                    o.t += dt; o.vy -= 380 * dt; o.x += o.vx * dt; o.y += o.vy * dt;
+                    o.s.setPosition(cc.p(o.x, o.y));
+                    try { o.s.setRotation(Math.atan2(o.vx, o.vy) * 57.2958); } catch (e4) { }
+                    if (o.vy < 0) o.s.setOpacity(Math.max(0, Math.round(255 * (1 - (o.t > 0.9 ? 1 : 0.35 * (-o.vy / 250))))));
+                    if (o.y < o.y0 || o.t > 1.4) { o.on = false; o.s.setVisible(false); }
+                }
+                for (j = 0; j < embers.length; j++) {           // bara naik pelan
+                    o = embers[j];
+                    o.t += dt;
+                    if (o.t >= o.life) {
+                        o.t = 0; o.life = rnd(2.4, 4.2); o.x = o.g * TW + rnd(10, TW - 10); o.y = LAVA_TOP + rnd(-6, 4);
+                        o.sway = rnd(0, 6.28); o.sp = rnd(26, 48);
+                    }
+                    var ek = o.t / o.life;
+                    o.s.setPosition(cc.p(o.x + 9 * Math.sin(o.t * 3 + o.sway), o.y + o.sp * o.t));
+                    o.s.setOpacity(Math.round(255 * Math.sin(Math.PI * ek)));
+                }
+            } catch (e) { }
+        }, 1 / 30);
+    }
+
+    var origCreateBg = HomeScene.prototype.createBg;
+    HomeScene.prototype.createBg = function () {
+        var captured = null, origBatch = null, hooked = false;
+        try {
+            if (cc.SpriteBatchNode && cc.SpriteBatchNode.create) {
+                origBatch = cc.SpriteBatchNode.create;
+                cc.SpriteBatchNode.create = function (f) {
+                    var n = origBatch.apply(this, arguments);
+                    try { if (typeof f === 'string' && f.indexOf('dimian2') >= 0) captured = n; } catch (e) { }
+                    return n;
+                };
+                hooked = true;
+            }
+        } catch (e) { hooked = false; }
+        var r;
+        try { r = origCreateBg.apply(this, arguments); }
+        finally { if (hooked) { try { cc.SpriteBatchNode.create = origBatch; } catch (e) { } } }
+        try {
+            var info = null;
+            if (captured) {
+                try {
+                    var par = captured.getParent(), t = captured.getTexture(), sz = t.getContentSize(), kids = captured.getChildren();
+                    if (par) info = { ground: par, tiles: (kids && kids.length) ? kids.length : 26, tw: sz.width, th: sz.height };
+                } catch (e) { info = null; }
+            }
+            if (!info) info = findGround(this.rootNode, 0);
+            if (info && !info.ground.__nhLava) { info.ground.__nhLava = true; build(info.ground, info.tiles, info.tw, info.th, this.rootNode); }
+            else if (!info) toast(this.rootNode, 'LAVA FX: tanah tidak ditemukan (hook ' + (hooked ? 'ok' : 'gagal') + ')');
+        } catch (e) { toast(this.rootNode, 'LAVA FX error: ' + e); }
+        return r;
+    };
+    HomeScene.prototype.__nhLavaGround = true;
+}());
+
+
+
+// ═════════════════════════════════════════════════════════════════
+// NH EMBLEM DATA — status emblem pemain + bonus stat
+//
+//   • Server mengirim paket `emblem` = { defs:[{id,itemId,name,desc,banner,bonus:{att,def,hp,agi}}], owned:[id], equipped:id|0 }
+//     (saat login & tiap beli / equip / unequip). Paket ditangkap di sini lalu DIBUANG dari pesan sebelum
+//     diteruskan ke handler bawaan (kunci tak dikenal tidak boleh sampai ke sana).
+//   • Bonus emblem yang dipakai (% ke semua ninja) ditambahkan ke CostumeData.getAttr — jalur yang sama dengan
+//     bonus costume, jadi angka "+N%" di layar Ninja, power, dan HUD ikut naik. Server menghitung hal yang sama (power.js).
+//   • UI (banner di kartu Level + tab Emblem) ada di NH PROFILE PANEL di bawah; data dibaca lewat GameConnection.__nhEmblem.
+// Sintaks ES5 saja (SpiderMonkey 22).
+// ═════════════════════════════════════════════════════════════════
+(function installEmblemData() {
+    if (typeof GameConnection === 'undefined' || GameConnection.__nhEmblem) return;
+    var state = { defs: [], owned: [], equipped: 0, rev: 0 };
+    function find(id) { var i; for (i = 0; i < state.defs.length; i++) if (Number(state.defs[i].id) === Number(id)) return state.defs[i]; return null; }
+    function has(id) { var i; for (i = 0; i < state.owned.length; i++) if (Number(state.owned[i]) === Number(id)) return true; return false; }
+    GameConnection.__nhEmblem = {
+        state: state,
+        find: find,
+        has: has,
+        current: function () { return state.equipped && has(state.equipped) ? find(state.equipped) : null; },
+        equip: function (id) { try { GameConnection.send('equipEmblem', { id: Number(id) }); } catch (e) { } },
+        unequip: function () { try { GameConnection.send('unequipEmblem', {}); } catch (e) { } }
+    };
+    function apply(e) {
+        if (!e || typeof e !== 'object') return;
+        if (Object.prototype.toString.call(e.defs) === '[object Array]') state.defs = e.defs;
+        if (Object.prototype.toString.call(e.owned) === '[object Array]') state.owned = e.owned;
+        state.equipped = Number(e.equipped) || 0;
+        state.rev++;
+    }
+    var prevReceive = GameConnection.onmessage;
+    GameConnection.onmessage = function (message) {
+        if (message && message.emblem) {
+            apply(message.emblem);
+            var rest = {}, n = 0, k;
+            for (k in message) if (Object.prototype.hasOwnProperty.call(message, k) && k !== 'emblem') { rest[k] = message[k]; n++; }
+            if (n === 0) return;
+            message = rest;
+        }
+        return prevReceive.call(this, message);
+    };
+    if (typeof CostumeData !== 'undefined' && CostumeData.prototype && !CostumeData.prototype.__nhEmblemAttr) {
+        var baseAttr = CostumeData.prototype.getAttr;
+        CostumeData.prototype.getAttr = function () {
+            var r = baseAttr.apply(this, arguments), cur = GameConnection.__nhEmblem.current(), keys = ['att', 'def', 'hp', 'agi'], i;
+            if (r && typeof r === 'object' && cur && cur.bonus)
+                for (i = 0; i < keys.length; i++) r[keys[i]] = (Number(r[keys[i]]) || 0) + (Number(cur.bonus[keys[i]]) || 0);
+            return r;
+        };
+        CostumeData.prototype.__nhEmblemAttr = true;
+    }
+}());
+
+// ═════════════════════════════════════════════════════════════════
+// NH EMBLEM RANKING — lambang emblem di daftar "Ranking list of combat power"
+//
+//   • Server menambah row[7] = id emblem yang dipakai pemain (0 = tidak ada) pada balasan topListInfo tipe 1.
+//   • Banner emblem (image/hl/emblem_banner_*.png, sama dengan banner kartu Level) jadi latar kolom nama pada baris
+//     pemain tsb, teks nama diberi warna terang. Bila banner gagal dipasang, dipakai lambang bulat kecil
+//     (emblem_icon_*.png). Baris tanpa emblem tidak berubah.
+//   • Id emblem dibaca dari row[7]; bila baris yang diteruskan ke sel sudah tidak membawanya, dipakai
+//     catatan nama → id yang ditangkap dari pesan topListInfo.
+// Sintaks ES5 saja (SpiderMonkey 22).
+// ═════════════════════════════════════════════════════════════════
+(function installEmblemRanking() {
+    var NH_EMBLEM_RANK = true;
+    if (!NH_EMBLEM_RANK || typeof GameConnection === 'undefined' || GameConnection.__nhEmblemRank) return;
+    GameConnection.__nhEmblemRank = true;
+    var byName = {};
+    var prevReceive = GameConnection.onmessage;
+    GameConnection.onmessage = function (message) {
+        try {
+            var t = message && message.topListInfo;
+            if (t && Object.prototype.toString.call(t.list) === '[object Array]') {
+                byName = {};   // tiap daftar ranking baru mengganti catatan lama (hanya tipe 1 yang membawa emblem)
+                for (var i = 0; i < t.list.length; i++) {
+                    var row = t.list[i];
+                    if (row && Number(row[7]) > 0) byName[String(row[0])] = Number(row[7]);
+                }
+            }
+        } catch (e) { }
+        return prevReceive.call(this, message);
+    };
+    // Kolom nama pada sel ranking (koordinat sel; kepala ninja di x=106, ikon power di x=406, tinggi sel ±60)
+    var COL_X1 = 138, COL_X2 = 365, COL_Y1 = 2, COL_Y2 = 58;
+    var NAME_LIGHT = cc.c3b(255, 244, 214);
+
+    function clearBanner(cell) {
+        var nm = null;
+        try { nm = cell.box.controller.nameTF2; } catch (e) { }
+        if (cell.__nhEmbBanner) { try { cell.__nhEmbBanner.removeFromParent(true); } catch (e) { } cell.__nhEmbBanner = null; }
+        if (cell.__nhEmbIcon) { try { cell.__nhEmbIcon.removeFromParent(true); } catch (e) { } cell.__nhEmbIcon = null; }
+        if (nm) {   // kembalikan warna & urutan teks nama bila sebelumnya diubah
+            try { if (cell.__nhNameColor) { nm.setColor(cell.__nhNameColor); cell.__nhNameColor = null; } } catch (e) { }
+            try { if (cell.__nhNameZ != null) { nm.getParent().reorderChild(nm, cell.__nhNameZ); cell.__nhNameZ = null; } } catch (e) { }
+        }
+    }
+
+    // Banner emblem sebagai latar kolom nama (seperti banner kartu Level di Player Profile). Bagian kanan banner
+    // (lambang) dipertahankan utuh dengan memotong sisi kiri yang polos agar tidak gepeng. Return true bila berhasil.
+    function addBanner(cell, emb) {
+        var nm = cell.box.controller.nameTF2, par = nm.getParent();
+        var sp = cc.Sprite.create('image/hl/' + String(emb.banner));
+        if (!sp || !par) return false;
+        var c = sp.getContentSize();
+        if (!(c.width > 0 && c.height > 0)) return false;
+        var p1 = par.convertToNodeSpace(cell.convertToWorldSpace(cc.p(COL_X1, COL_Y1)));
+        var p2 = par.convertToNodeSpace(cell.convertToWorldSpace(cc.p(COL_X2, COL_Y2)));
+        var w = Math.abs(p2.x - p1.x), h = Math.abs(p2.y - p1.y);
+        if (!(w > 0 && h > 0)) return false;
+        var cw = c.width, croppedOk = false;
+        try {
+            cw = Math.min(c.width, c.height * (w / h));   // lebar potongan sesuai rasio kolom nama
+            sp.setTextureRect(cc.rect(c.width - cw, 0, cw, c.height));
+            croppedOk = true;
+        } catch (e) { cw = c.width; }
+        sp.setScaleX(w / cw);
+        sp.setScaleY(h / c.height);
+        sp.setPosition(cc.p((p1.x + p2.x) / 2, (p1.y + p2.y) / 2));
+        // banner di atas latar kolom, teks nama di atas banner
+        var z = nm.getZOrder();
+        cell.__nhNameZ = z;
+        par.addChild(sp, z);
+        par.reorderChild(nm, z + 10);
+        cell.__nhNameColor = nm.getColor();
+        nm.setColor(NAME_LIGHT);
+        cell.__nhEmbBanner = sp;
+        return true;
+    }
+
+    // Cadangan bila banner gagal dipasang: lambang bulat kecil di ujung kanan kolom nama
+    function addIcon(cell, emb) {
+        if (!emb.icon) return;
+        var sp = cc.Sprite.create('image/hl/' + String(emb.icon));
+        if (!sp) return;
+        var c = sp.getContentSize();
+        if (c.width > 0) sp.setScale(30 / c.width);
+        sp.setPosition(cc.p(327, 30));
+        cell.addChild(sp, 3);
+        cell.__nhEmbIcon = sp;
+    }
+
+    if (typeof PaihangbangCell !== 'undefined' && PaihangbangCell.prototype && !PaihangbangCell.prototype.__nhEmblemRank) {
+        var baseUpdata = PaihangbangCell.prototype.updata;
+        PaihangbangCell.prototype.updata = function (row) {
+            var result = baseUpdata.apply(this, arguments);
+            try {
+                clearBanner(this);
+                var id = row ? (Number(row[7]) || byName[String(row[0])] || 0) : 0;
+                var emb = id && GameConnection.__nhEmblem ? GameConnection.__nhEmblem.find(id) : null;
+                if (emb) {
+                    var ok = false;
+                    try { ok = !!(emb.banner && addBanner(this, emb)); } catch (e) { ok = false; }
+                    if (!ok) { clearBanner(this); addIcon(this, emb); }
+                }
+            } catch (e) { }
+            return result;
+        };
+        PaihangbangCell.prototype.__nhEmblemRank = true;
+    }
+}());
 
 // ═════════════════════════════════════════════════════════════════
 // NH PROFILE PANEL — layar penuh saat badge level (mis. "150") diklik
@@ -11862,7 +10833,8 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
     var Z_PANEL = 9000;
     var GOLD = cc.c3b(255, 214, 100), CREAM = cc.c3b(255, 244, 214), WHITE = cc.c3b(255, 255, 255),
         GREY = cc.c3b(160, 176, 214), DARKBR = cc.c3b(70, 40, 10);
-    var panel = null, tab = 'info', hudRef = null, picking = false, pickPage = 0;
+    var panel = null, tab = 'info', hudRef = null, picking = false, pickPage = 0, embPage = 0;
+    var embView = 'emblems', pickTarget = 'avatar';   // embView: sub-tab Emblem ('emblems' | 'twibbon'); pickTarget: 'avatar' (foto profil) | 'tw' (potret twibbon)
     // Foto profil = kepala ninja bawaan game. Pilihan disimpan HANYA di perangkat ini (localStorage), tidak dikirim ke server.
     var AVATAR_KEY = 'nh_avatar_v1';
     var HEADS = ["afei","ai","amado","anbu1","anbu2","aocyborgmode","aomoyi","ashuraotsusuki","asima","bai","ban","banzang","baryonnaruto","bawei","bingzuleitong","boren","boro","boruto","borutotimeskip","buzhihuoxuanjian","byakugankaguya","celestialmonk","changshilang","chinobasemode","chitongkai","chocoakimichi","chojuromizukage","chozaakimichi","chuanmu","chutian","cilangfang","code","codenolimiter","cyberotsutsuki","daemon","dahe","daitu","daluyi","darkmoonemperor","dashedou","dashewan","dayemu","demonravenking","denkikaminarimon","deruta","didala","dingci","dou","duoyouye","eida","erdaishuiying","erweirenzhuli","feiduan","feijian","fengyingwoailuo","forestguardian","frozenempress","fukasaku","gaarashinobicommander","gangshou","garajinchuriki","garo","guijiao","guitongwan","guoxinjushi","guren","hamuraotsutsuki","hanabihyuga","hashiramasagemode","hidan","hidarishinju","hikariuchiha","himawaritimeskip","himawariuzumaki","hinatauzumaki","hiruzensarutobiwarmode","hongdou","huibisi","huiye","humancloning","indraotsusuki","infernalshogun","itachiedotensei","jianmeicheng","jiaodu","jigen","jigenkarmamode","jingye","jingyin","jinjiao","jirobocursed","jiuwei","jiuweimingren","jue","junmalv","jurashinju","kai","kaibamen","kakashidoublesharingan","kakashihokage","kakaxi","kakuzu4heart","kanjiulang","karuyi","kawakikarma","kidomarucursed","kimimarocursed","kisameshark","konanangel","konohamarusarutobi","kurotsuchi","kushinauzumaki","liudaoban","liudaodaitu","liuweirenzhuli","luwan","madarasusanoo","madarauchihasusanoomode","magicalidol","maji","mamushishinju","mangekyousarada","matsurishinju","mechabaryonnaruto","mechauchihasasuke","menmauzumaki","merz","metallee","mightduy","minatokyuubi","mingren","mingrenzhonglizi","mitsuki","mitsukitimeskip","muyeshaobing","muyeshouwei","muyewan","nagatoedotensei","nanashiuchiha","narutoashuramode","narutohokage","narutokyuubimode","neoninjastreetwear","ningci","nobody","otsutsukihagoromo","otsutsukikinshiki","otsutsukimomoshiki","otsutsukiurashiki","paintendo","peien","primehagoromo","primekaguya","primelsshiki","primesakura","qiandaipopo","qilabi","qing","qiweirenzhuli","quanzhongya","retokazekage","ryushinju","sagejiraiya","sageofspacetime","sagesakura","sakedeng","sakonukoncursed","sakumohatake","sandaihuoying","sandaileiying","sanweirenzhuli","sasukeakatsuki","sasukeindramode","sasukewanderer","shadowrogue","shanchengqingye","shayinshaobing","shayinshouwei","shenzuo","shikadainara","shikakunara","shikamaruhokage","shinki","shisuiuchiha","shouju","shuimen","shuimu","shuiyue","sidaifengying","siweirenzhuli","siyue","stormrider","sumirekakei","summerhinata","summerkonan","summersakura","summertsunade","taoshi","tayuyacursed","tentailsmadara","tentailsobito","thelastsasuke","tiantian","tobiramaedotensei","toneri","toneritenseigan","tsunadesage","tuanzang","tuosizhen","uchihashin","urashikikarma","uzumakiashina","victor","wanhuatongzuozhu","whitemaskobito","woailuo","wu","wuweirenzhuli","wuyinshaobing","wuyinshouwei","xianglin","xianrenmingren","xiaoli","xiaonan","xiaoying","xie","xirihong","yibixi","yiluka","yinjiao","yishi","yiwei","yiweishouhe","you","yueguangjifeng","yushouxihongdou","zaibuzhan","zhaomeiming","zhinai","zhongwu","zhouyinzuozhu","zhujian","zilaiye","zuojing","zuojinyoujin","zuoliangna","zuozhu","zuozhulunhuiyan"];
@@ -11959,7 +10931,8 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         return NOTICE_TEXT[i];
     }
     function noticeOn(i) { try { return !!NoticeDataCtl.getInstance().getNoticeStatus(i); } catch (e) { return false; } }
-    function soundOn() { try { var a = AudioEngine.getInstance(); return a ? !a.getBgSound() : true; } catch (e) { return true; } }
+    function soundOn() { try { return !!AudioEngine.getInstance().getBgSound(); } catch (e) { return true; } }
+    function nightOn() { try { return typeof __nhNightOn === 'function' ? !!__nhNightOn() : false; } catch (e) { return false; } }   // mode malam (lihat __nhNight* di recovered-runtime.js)
     function recruitState() { try { return (typeof GameConnection !== 'undefined' && GameConnection.__nhGetRecruitPopup) ? !!GameConnection.__nhGetRecruitPopup() : null; } catch (e) { return null; } }
     var loginTarget = {
         onTip_Login: function () {                         // sama persis dengan SetUpScene.onTip_Login
@@ -11996,23 +10969,22 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         hideRow('Hide Box pulls', function () { return f.box; }, function (v) { f.box = v; });
         return rows;
     }
+    function LG(x) { try { return __NH_LANG_API ? __NH_LANG_API.ui(x) : x; } catch (e) { return x; } }
+    function langName() { try { return __NH_LANG_API ? __NH_LANG_API.get() : 'en'; } catch (e) { return 'en'; } }
     function settingRows() {
         return [
-            { t: 'Voice', toggle: true, on: soundOn(),
-              fn: function () {
-                  try {
-                      var a = AudioEngine.getInstance();
-                      if (a) {
-                          var currentlyMuted = !!a.getBgSound();
-                          a.sendBgSound(!currentlyMuted);
-                      }
-                  } catch (e) { }
-                  render();
-              } },
-            { t: 'Change Account', btn: 'Switch',
+            { t: LG('Language'), btn: (function () { try { return __NH_LANG_API.label(); } catch (e) { return 'English'; } })(),
+              fn: function () { try { __NH_LANG_API.cycle(); } catch (e) { } render(); } },
+            { t: LG('Voice'), toggle: true, on: soundOn(),
+              fn: function () { try { var a = AudioEngine.getInstance(); a.sendBgSound(!a.getBgSound()); } catch (e) { } render(); } },
+            { t: LG('Background'), btn: (function () { try { return __NH_BG.label(); } catch (e) { return 'Juubi'; } })(),
+              fn: function () { try { __NH_BG.cycle(); } catch (e) { } render(); } },
+            { t: LG('Night Mode'), toggle: true, on: nightOn(),
+              fn: function () { try { __nhNightToggle(); } catch (e) { } render(); } },
+            { t: LG('Change Account'), btn: LG('Switch'),
               fn: function () { openThen(function () { PromptView.setPageView('tip', { tid: 1047, target: loginTarget, fun: 'onTip_Login', closeBoon: true, cancelBoon: true }); }); } },
-            { t: 'Redeem Code', btn: 'Open',
-              fn: function () { openThen(function () { PromptView.setPageView('cardCode'); }); } }
+            { t: LG('Redeem Code'), btn: LG('Open'),
+              fn: function () { openThen(function () { if (!GameConnection.nhRedeemGate || GameConnection.nhRedeemGate()) PromptView.setPageView('cardCode'); }); } }
         ];
     }
     function noticeRows() {
@@ -12023,12 +10995,13 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         })(i);
         return rows;
     }
-    function signature() { return [tab, picking, pickPage, getAvatar(), soundOn(), noticeOn(0), noticeOn(1), noticeOn(2), noticeOn(3), recruitState(), JSON.stringify(pullFilter())].join('|'); }
+    function embRev() { try { return GameConnection.__nhEmblem ? GameConnection.__nhEmblem.state.rev : 0; } catch (e) { return 0; } }
+    function signature() { return [tab, picking, pickPage, embPage, embRev(), embView, pickTarget, JSON.stringify(__NH_TW.get()), getAvatar(), soundOn(), nightOn(), langName(), (function () { try { return __NH_BG.get(); } catch (e) { return ''; } })(), noticeOn(0), noticeOn(1), noticeOn(2), noticeOn(3), recruitState(), JSON.stringify(pullFilter())].join('|'); }
 
     // ── pemilih foto profil (kepala ninja) ──
     function renderPicker(L, rx, rw, top, bot, k, lcx) {
-        var cur = getAvatar(), i, s, cell = 50 * k, gap = 8 * k, btnH = 46 * k;
-        L.addChild(lbl('Choose Profile Picture', 20 * k, CREAM, rx + 4 * k, top - 16 * k, 0, 0.5, rw - 8 * k), 7);
+        var isTw = pickTarget === 'tw', cur = isTw ? (__NH_TW.get().head || '') : getAvatar(), i, s, cell = 50 * k, gap = 8 * k, btnH = 46 * k;
+        L.addChild(lbl(isTw ? 'Choose Twibbon Hero' : 'Choose Profile Picture', 20 * k, CREAM, rx + 4 * k, top - 16 * k, 0, 0.5, rw - 8 * k), 7);
         var gTop = top - 40 * k, ctrlH = 38 * k, gBot = bot + btnH + 14 * k + ctrlH + 6 * k;
         var cols = Math.max(1, Math.floor((rw + gap) / (cell + gap))), rows = Math.max(1, Math.floor((gTop - gBot + gap) / (cell + gap)));
         var per = cols * rows, pages = Math.max(1, Math.ceil(HEADS.length / per));
@@ -12043,7 +11016,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
                 if (h) { var cs = h.getContentSize(); h.setScale(cell / Math.max(1, cs.width)); h.setPosition(cc.p(x + cell / 2, y + cell / 2)); L.addChild(h, 5); }
                 if (name === cur) border(L, x - 2 * k, y - 2 * k, cell + 4 * k, cell + 4 * k, Math.max(2, Math.round(2.5 * k)), 255, 214, 100, 255, 8);
                 else border(L, x, y, cell, cell, 1, 214, 170, 70, 150, 6);
-                L.btns.push({ x: x, y: y, w: cell, h: cell, fn: function () { setAvatar(name); picking = false; render(); } });
+                L.btns.push({ x: x, y: y, w: cell, h: cell, fn: function () { if (isTw) __NH_TW.set({ head: name, on: true }); else setAvatar(name); picking = false; render(); } });
             })(HEADS[idx]);
         }
         // kontrol halaman + reset
@@ -12058,9 +11031,49 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         pageBtn('>', mid + 70 * k, function () { pickPage = (pickPage + 1) % pages; render(); });
         var rw2 = 110 * k, rcx = rx + rw - rw2 / 2, rb = spr('pf_btn_gold.png');
         if (rb) { fitTo(rb, rw2, 32 * k); rb.setPosition(cc.p(rcx, cy)); L.addChild(rb, 6); }
-        L.addChild(lbl('Use Letter', 13 * k, DARKBR, rcx, cy, 0.5, 0.5, rw2 - 10 * k), 7);
-        L.btns.push({ x: rcx - rw2 / 2, y: cy - 20 * k, w: rw2, h: 40 * k, fn: function () { setAvatar(''); picking = false; render(); } });
+        L.addChild(lbl(isTw ? 'Use Profile' : 'Use Letter', 13 * k, DARKBR, rcx, cy, 0.5, 0.5, rw2 - 10 * k), 7);
+        L.btns.push({ x: rcx - rw2 / 2, y: cy - 20 * k, w: rw2, h: 40 * k, fn: function () { if (isTw) __NH_TW.set({ head: '' }); else setAvatar(''); picking = false; render(); } });
         button(L, 'Back', rx + rw / 2, bot + btnH / 2, Math.min(200 * k, rw / 2), btnH, false, function () { picking = false; render(); }, 20 * k);
+    }
+
+    // ── tab Emblem → Twibbon: potret hero + bingkai pada badge level HUD ──
+    function renderTwibbon(L, rx, rw, top, bot, k) {
+        var tw = __NH_TW.get(), head = tw.head || __NH_TW.avatar(), h = top - bot, i;
+        card(L, rx, bot, rw, h, k, 4);
+        // pratinjau
+        var P = Math.min(150 * k, h - 40 * k), px = rx + 18 * k, pcy = bot + h / 2 + 8 * k;
+        L.addChild(box(12, 30, 84, 255, P * 212 / 240, P * 212 / 240, px + P / 2 - P * 212 / 480, pcy - P * 212 / 480), 5);
+        var hs = head ? headSpr(head) : null;
+        if (hs) { var hc = hs.getContentSize(); hs.setScale((P * 212 / 240) / Math.max(1, hc.width)); hs.setPosition(cc.p(px + P / 2, pcy)); L.addChild(hs, 6); }
+        else L.addChild(lbl('No hero', 16 * k, GREY, px + P / 2, pcy, 0.5, 0.5, P - 16 * k), 6);
+        var fs = spr('tw_frame_' + tw.frame + '.png') || spr('pf_avatar_sq.png');
+        if (fs) { fs.setScale(P / 240); fs.setPosition(cc.p(px + P / 2, pcy)); L.addChild(fs, 7); }
+        L.addChild(lbl(__NH_TW.NAMES[tw.frame] || 'Gold', 13 * k, GOLD, px + P / 2, pcy - P / 2 - 14 * k, 0.5, 0.5, P), 7);
+        // kontrol kanan
+        var x0 = px + P + 26 * k, wr = rx + rw - 14 * k - x0, y = top - 30 * k;
+        L.addChild(lbl('Show on Level badge', 17 * k, CREAM, x0, y, 0, 0.5, wr - 80 * k), 7);
+        var on = !!tw.on, tg = spr(on ? 'pf_tog_on.png' : 'pf_tog_off.png');
+        if (tg) { tg.setScale(0.6 * k); tg.setPosition(cc.p(x0 + wr - 38 * k * 0.98, y)); L.addChild(tg, 8); }
+        L.btns.push({ x: x0 + wr - 80 * k, y: y - 22 * k, w: 80 * k, h: 44 * k, fn: function () {
+            if (!on && !head) { picking = true; pickTarget = 'tw'; pickPage = 0; render(); return; }
+            __NH_TW.set({ on: !on }); render();
+        } });
+        y -= 48 * k;
+        L.addChild(lbl('Frame', 17 * k, CREAM, x0, y, 0, 0.5, wr), 7);
+        var gap = 8 * k, n = __NH_TW.FRAMES.length, sw = Math.min(46 * k, (wr - gap * (n - 1)) / n), sy = y - 18 * k - sw;
+        for (i = 0; i < n; i++) {
+            (function (name, idx) {
+                var sx = x0 + idx * (sw + gap);
+                L.addChild(box(12, 30, 84, 255, sw * 212 / 240, sw * 212 / 240, sx + sw / 2 - sw * 212 / 480, sy + sw / 2 - sw * 212 / 480), 5);
+                var f = spr('tw_frame_' + name + '.png');
+                if (f) { f.setScale(sw / 240); f.setPosition(cc.p(sx + sw / 2, sy + sw / 2)); L.addChild(f, 6); }
+                if (name === tw.frame) border(L, sx - 3 * k, sy - 3 * k, sw + 6 * k, sw + 6 * k, Math.max(2, Math.round(2 * k)), 255, 255, 255, 255, 8);
+                L.btns.push({ x: sx, y: sy, w: sw, h: sw, fn: function () { __NH_TW.set({ frame: name }); render(); } });
+            })(__NH_TW.FRAMES[i], i);
+        }
+        var bwid = Math.min(220 * k, wr), bht = 40 * k, bcy = sy - 18 * k - bht / 2;
+        button(L, head ? 'Change Hero' : 'Choose Hero', x0 + bwid / 2, bcy, bwid, bht, true, function () { picking = true; pickTarget = 'tw'; pickPage = 0; render(); }, 18 * k);
+        L.addChild(wrapLbl('Hero portrait replaces the level number. Level moves to a small tag. Saved on this device.', 12 * k, GREY, x0, Math.max(bot + 22 * k, bcy - 40 * k), wr), 7);
     }
 
     // ── render ──
@@ -12109,7 +11122,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         if (s) { s.setScale(av / 240); s.setPosition(cc.p(lcx, ay)); L.addChild(s, 7); }
         s = spr('pf_edit.png');
         if (s) { s.setScale(34 * k / 64); s.setPosition(cc.p(lcx + av / 2 - 8 * k, ay - av / 2 + 8 * k)); L.addChild(s, 9); }
-        L.btns.push({ x: lcx - av / 2, y: ay - av / 2, w: av, h: av, fn: function () { picking = true; pickPage = 0; render(); } });
+        L.btns.push({ x: lcx - av / 2, y: ay - av / 2, w: av, h: av, fn: function () { picking = true; pickTarget = 'avatar'; pickPage = 0; render(); } });
         L.addChild(lbl(d.name, 22 * k, CREAM, lcx, ay - 92 * k, 0.5, 0.5, lw - 20 * k), 7);
         s = spr('hl_vip.png');
         if (s) { s.setScale(0.62 * k); s.setPosition(cc.p(lcx, ay - 128 * k)); L.addChild(s, 7); }
@@ -12118,9 +11131,9 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
         L.addChild(lbl('ID: ' + d.id, 13 * k, GREY, lcx, ly + 22 * k, 0.5, 0.5, lw - 20 * k), 7);
 
         // ── kanan ──
-        var rx = lx + lw + pad, rw = W - m - pad - rx, tabH = 38 * k, tabW = Math.min(132 * k, (rw - 30 * k) / 4);
+        var rx = lx + lw + pad, rw = W - m - pad - rx, tabH = 38 * k, tabW = Math.min(132 * k, (rw - 40 * k) / 5);
         if (picking) { renderPicker(L, rx, rw, top, bot, k, lcx); root.btns.push({ x: 0, y: 0, w: sz.width, h: sz.height, fn: closePanel }); root.btns.push({ x: ox, y: oy, w: W, h: H, fn: function () { } }); for (i = 0; i < L.btns.length; i++) { var pb = L.btns[i]; root.btns.push({ x: pb.x + ox, y: pb.y + oy, w: pb.w, h: pb.h, fn: pb.fn }); } return; }
-        var tabs = [['info', 'Info'], ['settings', 'Settings'], ['notices', 'Notices'], ['pulls', 'Pulls']];
+        var tabs = [['info', 'Info'], ['emblem', 'Emblem'], ['settings', 'Settings'], ['notices', 'Notices'], ['pulls', 'Pulls']];
         for (i = 0; i < tabs.length; i++) {
             (function (key, text, idx) {
                 var cx = rx + tabW / 2 + idx * (tabW + 10 * k), cy = top - tabH / 2, on = (tab === key);
@@ -12137,10 +11150,18 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
             // kartu level + bar EXP
             var lh2 = 84 * k, ly2 = bodyTop - lh2;
             card(L, rx, ly2, rw, lh2, k, 4);
+            // emblem yang dipakai: gambarnya menjadi banner kartu Level (di atas latar kartu, di bawah bingkai & teks)
+            var curEmb = null, embBanner = null;
+            try { curEmb = GameConnection.__nhEmblem ? GameConnection.__nhEmblem.current() : null; } catch (e) { curEmb = null; }
+            if (curEmb && curEmb.banner) {
+                embBanner = spr(String(curEmb.banner));
+                if (embBanner) { var bt = Math.max(1, Math.round(1.5 * k)); fitTo(embBanner, rw - 2 * bt, lh2 - 2 * bt); embBanner.setPosition(cc.p(rx + rw / 2, ly2 + lh2 / 2)); L.addChild(embBanner, 4); }
+            }
             L.addChild(lbl('Level ' + d.lv, 22 * k, GOLD, rx + 16 * k, ly2 + lh2 - 24 * k, 0, 0.5, rw * 0.4), 7);
             var expTxt = d.need > 0 ? ('EXP  ' + dots(d.exp) + ' / ' + dots(d.need)) : ('EXP  ' + dots(d.exp) + '  (MAX)');
-            L.addChild(lbl(expTxt, 17 * k, WHITE, rx + rw - 16 * k, ly2 + lh2 - 24 * k, 1, 0.5, rw * 0.55), 7);
-            var barW = rw - 32 * k, barH = 22 * k, bx = rx + 16 * k, by = ly2 + 14 * k, pct = d.need > 0 ? Math.max(0, Math.min(1, d.exp / d.need)) : 1;
+            var embReserve = embBanner ? rw * 0.17 : 0;      // sisi kanan dikosongkan untuk lambang emblem pada banner
+            L.addChild(lbl(expTxt, 17 * k, WHITE, rx + rw - 16 * k - embReserve, ly2 + lh2 - 24 * k, 1, 0.5, rw * 0.50 - embReserve), 7);
+            var barW = rw - 32 * k - embReserve, barH = 22 * k, bx = rx + 16 * k, by = ly2 + 14 * k, pct = d.need > 0 ? Math.max(0, Math.min(1, d.exp / d.need)) : 1;
             s = spr('pf_bar_bg.png');
             if (s) { s.setAnchorPoint(cc.p(0, 0)); fitTo(s, barW, barH); s.setPosition(cc.p(bx, by)); L.addChild(s, 6); }
             s = spr('pf_bar_fill.png');
@@ -12171,6 +11192,69 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
                     if (s) { s.setScale(Math.min(0.9 * k, gh * 0.7 / 44)); s.setPosition(cc.p(gx + gw - 28 * k, gy + gh / 2)); L.addChild(s, 7); }
                 }
             }
+        } else if (tab === 'emblem') {
+            // tab Emblem: daftar emblem (banner, bonus, tombol Equip / Unequip). Emblem dibeli di Shop (halaman 4).
+            // sub-tab: Emblems | Twibbon
+            (function () {
+                var sh = 32 * k, sw = Math.min(150 * k, (rw - 10 * k) / 2), sy = bodyTop - sh, names = [['emblems', 'Emblems'], ['twibbon', 'Twibbon']], q;
+                for (q = 0; q < 2; q++) {
+                    (function (key, text, idx) {
+                        var cx = rx + sw / 2 + idx * (sw + 8 * k), on = embView === key, b = spr(on ? 'pf_btn_gold.png' : 'pf_btn_tab_off.png');
+                        if (b) { fitTo(b, sw, sh); b.setPosition(cc.p(cx, sy + sh / 2)); L.addChild(b, 6); }
+                        L.addChild(lbl(text, 16 * k, on ? DARKBR : GREY, cx, sy + sh / 2, 0.5, 0.5, sw - 10 * k), 7);
+                        L.btns.push({ x: cx - sw / 2, y: sy, w: sw, h: sh, fn: function () { if (embView !== key) { embView = key; render(); } } });
+                    })(names[q][0], names[q][1], q);
+                }
+                bodyTop = sy - 8 * k;
+            })();
+            if (embView === 'twibbon') renderTwibbon(L, rx, rw, bodyTop, bodyBot, k);
+            else {
+            var EM = GameConnection.__nhEmblem, defs = EM ? EM.state.defs : [], eGap = 10 * k, eHint = 22 * k;
+            L.addChild(lbl('Buy emblems in the Shop. The equipped emblem boosts all ninjas and shows as your Level banner.', 12 * k, GREY, rx + 4 * k, bodyTop - 8 * k, 0, 0.5, rw - 8 * k), 7);
+            var eTop = bodyTop - eHint, eRH = Math.min(112 * k, eTop - bodyBot), eNeedPager = false;
+            var ePer = Math.max(1, Math.floor((eTop - bodyBot + eGap) / (eRH + eGap)));
+            if (defs.length > ePer) { eNeedPager = true; ePer = Math.max(1, Math.floor((eTop - bodyBot - 36 * k + eGap) / (eRH + eGap))); }
+            var ePages = Math.max(1, Math.ceil(defs.length / ePer));
+            if (embPage >= ePages) embPage = ePages - 1; if (embPage < 0) embPage = 0;
+            if (!defs.length) L.addChild(lbl('No emblems available yet.', 16 * k, GREY, rx + rw / 2, (eTop + bodyBot) / 2, 0.5, 0.5, rw - 20 * k), 7);
+            for (i = 0; i < ePer; i++) {
+                var eIdx = embPage * ePer + i; if (eIdx >= defs.length) break;
+                (function (def, row) {
+                    var ey = eTop - (row + 1) * eRH - row * eGap, owned = EM.has(def.id), worn = owned && Number(EM.state.equipped) === Number(def.id);
+                    card(L, rx, ey, rw, eRH, k, 4);
+                    if (worn) border(L, rx + 2 * k, ey + 2 * k, rw - 4 * k, eRH - 4 * k, Math.max(1, Math.round(1.5 * k)), 255, 214, 100, 255, 6);
+                    var tw = rw * 0.44, th = tw / 5.2, tx = rx + 10 * k, ty = ey + eRH - 12 * k - th;
+                    var tb = def.banner ? spr(String(def.banner)) : null;
+                    if (tb) { fitTo(tb, tw, th); tb.setPosition(cc.p(tx + tw / 2, ty + th / 2)); L.addChild(tb, 6); }
+                    else L.addChild(box(12, 30, 84, 255, tw, th, tx, ty), 6);
+                    if (!owned) L.addChild(box(0, 0, 0, 120, tw, th, tx, ty), 7);
+                    L.addChild(lbl(worn ? 'Equipped' : (owned ? 'Owned' : 'Not owned'), 13 * k, worn ? GOLD : (owned ? CREAM : GREY), tx + tw / 2, ty - 16 * k, 0.5, 0.5, tw), 7);
+                    var x0 = tx + tw + 14 * k, wr = rx + rw - 12 * k - x0, bn = def.bonus || {};
+                    L.addChild(lbl(String(def.name || 'Emblem'), 20 * k, GOLD, x0, ey + eRH - 24 * k, 0, 0.5, wr), 7);
+                    var bt2 = 'ATK +' + (Number(bn.att) || 0) + '%   DEF +' + (Number(bn.def) || 0) + '%   HP +' + (Number(bn.hp) || 0) + '%   AGI +' + (Number(bn.agi) || 0) + '%';
+                    L.addChild(lbl(bt2, 13 * k, CREAM, x0, ey + eRH - 50 * k, 0, 0.5, wr), 7);
+                    var bw2 = Math.min(130 * k, wr), bh2 = 36 * k, bcx2 = x0 + wr - bw2 / 2, bcy2 = ey + 10 * k + bh2 / 2;
+                    if (owned) button(L, worn ? 'Unequip' : 'Equip', bcx2, bcy2, bw2, bh2, !worn, function () { if (worn) EM.unequip(); else EM.equip(def.id); }, 17 * k);
+                    else {
+                        var nb = spr('pf_btn_navy.png');
+                        if (nb) { fitTo(nb, bw2, bh2); nb.setPosition(cc.p(bcx2, bcy2)); L.addChild(nb, 20); }
+                        L.addChild(lbl('Shop', 16 * k, GREY, bcx2, bcy2, 0.5, 0.5, bw2 - 16), 21);
+                    }
+                })(defs[eIdx], i);
+            }
+            if (eNeedPager) {
+                var pcy = bodyBot + 16 * k, pmid = rx + rw / 2, ppw = 44 * k;
+                (function () {
+                    function eBtn(txt, cx, fn) {
+                        var b = spr('pf_btn_navy.png'); if (b) { fitTo(b, ppw, 30 * k); b.setPosition(cc.p(cx, pcy)); L.addChild(b, 6); }
+                        L.addChild(lbl(txt, 18 * k, CREAM, cx, pcy, 0.5, 0.5), 7); L.btns.push({ x: cx - ppw / 2, y: pcy - 18 * k, w: ppw, h: 36 * k, fn: fn });
+                    }
+                    eBtn('<', pmid - 70 * k, function () { embPage = (embPage + ePages - 1) % ePages; render(); });
+                    L.addChild(lbl((embPage + 1) + ' / ' + ePages, 15 * k, CREAM, pmid, pcy, 0.5, 0.5), 7);
+                    eBtn('>', pmid + 70 * k, function () { embPage = (embPage + 1) % ePages; render(); });
+                }());
+            }
+            }
         } else {
             // tab Settings / Notices / Pulls: daftar baris dengan toggle atau tombol
             var rowsDef = tab === 'notices' ? noticeRows() : (tab === 'pulls' ? pullRows() : settingRows());
@@ -12179,7 +11263,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
                 L.addChild(lbl("Hide notices of other players' pulls (popup and System Channel).", 12 * k, GREY, rx + 4 * k, bodyTop - 8 * k, 0, 0.5, rw - 8 * k), 7);
                 listTop = bodyTop - 22 * k;
             }
-            var cols = rowsDef.length <= 3 ? 1 : 2, rgap = 10 * k, nrows = Math.ceil(rowsDef.length / cols);
+            var cols = (rowsDef.length <= 3 || (tab !== 'notices' && tab !== 'pulls' && rowsDef.length <= 4)) ? 1 : 2, rgap = 10 * k, nrows = Math.ceil(rowsDef.length / cols);
             var cw = (rw - rgap * (cols - 1)) / cols, rh = Math.min(62 * k, (listTop - bodyBot - rgap * (nrows - 1)) / nrows);
             for (i = 0; i < rowsDef.length; i++) {
                 (function (r, idx) {
@@ -12210,7 +11294,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
 
     function openPanel(hud) {
         var sc = scene(); if (!sc) return false;
-        hudRef = hud; tab = 'info'; picking = false; pickPage = 0;
+        hudRef = hud; tab = 'info'; picking = false; pickPage = 0; embPage = 0;
         closePanel();
         panel = newLayer();
         sc.addChild(panel, Z_PANEL);
@@ -12238,6 +11322,343 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
     };
     UserInfor.prototype.__nhProfilePanel = true;
     try { pullFilter(); } catch (e) { }                  // muat pilihan filter tersimpan sejak game dibuka
+}());
+
+// ====================================================================================================
+// NH INVENTORY SKIN -- tampilan Inventory / Warehouse (BeiBaoScene) disamakan dengan Player Profile
+//
+//   o Hanya mengganti TAMPILAN. Panel abu-abu lama diganti bingkai navy + emas (pf_bg, pf_corner, pf_close),
+//     judul "Inventory", tab All / Equipment / Item / Material bergaya tab Profile (aktif = emas),
+//     kartu navy di belakang grid, dan slot item di-tint jadi navy. Pager "1 / 18" dipindah ke baris tab
+//     (sisi kanan) supaya bingkai muat di bawah HUD.
+//   o Logika TIDAK diubah: grid 10x4 (AccPageView), paging (LRMenu), ganti tab (showBtn), sentuhan item,
+//     dan tombol close tetap milik scene lama. Tombol lama (4 tab + close) hanya disembunyikan; area
+//     sentuhnya dipindah persis ke tombol baru, jadi alur klik bawaan jalan seperti biasa.
+//   o Gambar: image/hl/pf_*.png (sama dengan Player Profile), tidak ada aset baru.
+//   o Matikan seluruhnya dengan NH_INVENTORY_SKIN = false. Ukuran bingkai: KS (1.0 ringkas ... 1.2 = Profile).
+// Sintaks ES5 saja (SpiderMonkey 22). Semua dibungkus try/catch: kalau ada yang gagal, tampilan lama
+// dikembalikan utuh.
+// ====================================================================================================
+(function installInventorySkin() {
+    var NH_INVENTORY_SKIN = true;
+    if (!NH_INVENTORY_SKIN) return;
+    if (typeof cc === 'undefined' || typeof BeiBaoScene === 'undefined' || !BeiBaoScene.prototype ||
+        BeiBaoScene.prototype.__nhInvSkin) return;
+    var proto = BeiBaoScene.prototype;
+    if (typeof proto.initUI !== 'function' || typeof proto.showBtn !== 'function') return;
+
+    var IMG = 'image/hl/';
+    var TITLE = 'Inventory';
+    // urutan = indeks showBtn() scene lama; [nama tombol lama, teks tab baru]
+    var TABS = [['allBtn', 'All'], ['accBtn', 'Equipment'], ['itemBtn', 'Item'], ['imatBtn', 'Material']];
+    var KS = 1.15;                        // skala ukuran bingkai (margin, judul, tab) - dibuat selapang menu Player Profile
+    var SLOT_TINT = [52, 84, 176];        // tint slot: bg_item1 (abu-abu) -> navy
+    var AVAIL_TOP_GAP = 0.075;            // margin atas  = pecahan tinggi layar (Player Profile: ~7%)
+    var AVAIL_BOTTOM = 0.075;             // margin bawah = pecahan tinggi layar (sama dengan atas -> bingkai di tengah layar)
+    var GOLD = cc.c3b(255, 214, 100), CREAM = cc.c3b(255, 244, 214), WHITE = cc.c3b(255, 255, 255),
+        GREY = cc.c3b(160, 176, 214), DARKBR = cc.c3b(70, 40, 10);
+
+    function log(m) { try { if (typeof console !== 'undefined' && console.log) console.log(m); } catch (e) { } }
+    function font() { return (typeof pFont1 !== 'undefined' && pFont1) ? pFont1 : ((typeof pFont0 !== 'undefined' && pFont0) ? pFont0 : 'Arial'); }
+    function spr(file) {
+        try { var s = cc.Sprite.create(IMG + file); return (s && s.getContentSize().width > 0) ? s : null; } catch (e) { return null; }
+    }
+    function box(r, g, b, a, w, h, x, y) { var n = cc.LayerColor.create(cc.c4b(r, g, b, a), w, h); n.setPosition(cc.p(x, y)); return n; }
+    function lbl(text, size, color, x, y, ax, ay, maxW) {
+        var t = cc.LabelTTF.create(String(text), font(), size);
+        t.setAnchorPoint(cc.p(ax == null ? 0.5 : ax, ay == null ? 0.5 : ay));
+        t.setColor(color || WHITE);
+        t.setPosition(cc.p(x, y));
+        if (maxW) { var w = t.getContentSize().width; if (w > maxW && w > 0) t.setScale(maxW / w); }
+        return t;
+    }
+    function fitTo(s, w, h) { var c = s.getContentSize(); if (c.width > 0 && c.height > 0) { s.setScaleX(w / c.width); s.setScaleY(h / c.height); } }
+    function border(L, x, y, w, h, t, r, g, b, a, z) {
+        L.addChild(box(r, g, b, a, w, t, x, y), z); L.addChild(box(r, g, b, a, w, t, x, y + h - t), z);
+        L.addChild(box(r, g, b, a, t, h, x, y), z); L.addChild(box(r, g, b, a, t, h, x + w - t, y), z);
+    }
+    function card(L, x, y, w, h, k, z) {
+        L.addChild(box(8, 20, 58, 235, w, h, x, y), z);
+        border(L, x, y, w, h, Math.max(1, Math.round(1.5 * k)), 214, 170, 70, 210, z + 1);
+    }
+    function removeAll(n) { try { n.removeAllChildren(true); } catch (e) { try { n.removeAllChildrenWithCleanup(true); } catch (e2) { } } }
+
+    // -- geometri ------------------------------------------------------------------------------------
+    // kotak grid slot (koordinat bgContainer), dari posisi 40 ItemBox di AccPageView (pos ItemBox = pusat sel)
+    function gridRect(apv) {
+        var list = apv.boxList || [], i, b, p, cs, w, h, x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+        for (i = 0; i < list.length; i++) {
+            b = list[i]; if (!b) continue;
+            p = b.getPosition(); cs = b.getContentSize(); w = cs.width || 73; h = cs.height || 73;
+            if (p.x - w / 2 < x0) x0 = p.x - w / 2; if (p.y - h / 2 < y0) y0 = p.y - h / 2;
+            if (p.x + w / 2 > x1) x1 = p.x + w / 2; if (p.y + h / 2 > y1) y1 = p.y + h / 2;
+        }
+        if (!(x1 > x0 && y1 > y0)) { x0 = 0; y0 = 0; x1 = Number(apv.maxW) || 830; y1 = Number(apv.maxH) || 332; }
+        var ap = apv.getPosition();
+        return { x: ap.x + x0, y: ap.y + y0, w: x1 - x0, h: y1 - y0 };
+    }
+    // kotak pager (LRMenu) dalam koordinat bgContainer; null bila tidak bisa dihitung
+    function collectLeaves(node, cont, out, depth) {
+        if (!node || depth > 6) return;
+        try { if (node.isVisible && !node.isVisible()) return; } catch (e) { }
+        var cs = node.getContentSize ? node.getContentSize() : null, kids = node.getChildren ? node.getChildren() : null;
+        if (cs && cs.width > 2 && cs.height > 2 && cs.width < 400 && cs.height < 120 && (!kids || !kids.length || node.getTexture)) {
+            var a = cont.convertToNodeSpace(node.convertToWorldSpace(cc.p(0, 0)));
+            var b = cont.convertToNodeSpace(node.convertToWorldSpace(cc.p(cs.width, cs.height)));
+            out.push({ x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) });
+        }
+        if (kids) for (var i = 0; i < kids.length; i++) collectLeaves(kids[i], cont, out, depth + 1);
+    }
+    function pagerBox(scene, cont) {
+        var menu = scene.lr_Menu;
+        if (!menu || menu.getParent() !== cont) return null;
+        var leaves = [], i, x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+        collectLeaves(menu, cont, leaves, 0);
+        if (!leaves.length) return null;
+        for (i = 0; i < leaves.length; i++) {
+            x0 = Math.min(x0, leaves[i].x0); y0 = Math.min(y0, leaves[i].y0);
+            x1 = Math.max(x1, leaves[i].x1); y1 = Math.max(y1, leaves[i].y1);
+        }
+        if (!(x1 - x0 > 8 && y1 - y0 > 8) || x1 - x0 > 420) return null;
+        return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    }
+    // tata letak bingkai (koordinat lokal bingkai: origin kiri-bawah). footer > 0 bila pager tetap di bawah grid.
+    function layout(scene, footer) {
+        var apv = scene.accPageView, G = gridRect(apv), k = KS, m = 12 * k, pad = 16 * k, cp = 10, L = { k: k, m: m, pad: pad, cp: cp, G: G };
+        L.cardX = m + pad; L.cardY = m + 10 * k + (footer || 0);
+        L.cw = G.w + 2 * cp; L.ch = G.h + 2 * cp;
+        L.W = L.cw + 2 * (m + pad);
+        // urutan seperti Player Profile (bawah -> atas): footer pager | kartu grid | baris tab | garis | judul + close
+        L.tabH = 38 * k; L.tabY = L.cardY + L.ch + 10 * k; L.tabCy = L.tabY + L.tabH / 2;
+        L.sepY = L.tabY + L.tabH + 14 * k; L.titleCy = L.sepY + 28 * k;
+        L.H = L.sepY + 48 * k + m;
+        L.fx = G.x - cp - L.cardX; L.fy = G.y - cp - L.cardY;
+        return L;
+    }
+    function tabRect(L, i) {   // 4 tab memenuhi selebar kartu grid (seperti 5 tab di Player Profile)
+        var gap = 12 * L.k, w = (L.cw - 3 * gap) / 4;
+        return { x: L.cardX + i * (w + gap), y: L.tabY, w: w, h: L.tabH };
+    }
+    function closeRect(L) { var s = 46 * L.k; return { x: L.W - L.m - 34 * L.k - s / 2, y: L.titleCy - s / 2, w: s, h: s }; }
+    // geser vertikal (satuan lokal bgContainer) agar bingkai berada di tengah ruang antara HUD dan tepi bawah layar.
+    // Dihitung lewat koordinat dunia, jadi tetap benar walau bgContainer tidak di (0,0) / punya skala.
+    function centerShift(cont, L) {
+        try {
+            var ws = cc.Director.getInstance().getWinSize();
+            var p0 = cont.convertToWorldSpace(cc.p(L.fx, L.fy));
+            var p1 = cont.convertToWorldSpace(cc.p(L.fx, L.fy + L.H));
+            var hW = Math.abs(p1.y - p0.y), botW = Math.min(p0.y, p1.y);
+            var top = ws.height * (1 - AVAIL_TOP_GAP), bot = ws.height * AVAIL_BOTTOM;
+            var want = bot + (top - bot - hW) / 2, dW = want - botW;
+            var a = cont.convertToNodeSpace(cc.p(p0.x, p0.y)), b = cont.convertToNodeSpace(cc.p(p0.x, p0.y + dW));
+            var d = b.y - a.y;
+            return isFinite(d) ? d : 0;
+        } catch (e) { return 0; }
+    }
+    // sembunyikan sisa panel lama (sprite / layer warna / lapisan dalam Scale9 abu-abu) yang masih jadi anak langsung
+    // node `parent`, kecuali node yang ada di daftar `keep` (grid, pager, tombol lama, bingkai baru, dsb).
+    function hideOldPanels(parent, keep, saved, depth) {
+        var kids = null, i, j, c, skip, big, cs, n = 0;
+        depth = depth || 0; if (depth > 3) return 0;
+        try { kids = parent.getChildren(); } catch (e) { }
+        if (!kids) return 0;
+        kids = kids.slice ? kids.slice(0) : kids;
+        for (i = 0; i < kids.length; i++) {
+            c = kids[i]; skip = !c;
+            for (j = 0; !skip && j < keep.length; j++) if (keep[j] === c) skip = true;
+            if (skip) continue;
+            try {
+                big = (c.getTexture || c.setBlendFunc || (typeof cc.LayerColor !== 'undefined' && c instanceof cc.LayerColor)) ? true : false;
+                cs = c.getContentSize ? c.getContentSize() : null;
+                // hanya node bergambar/berwarna; node wadah (mis. RoleLevelUp, efek panduan) dibiarkan
+                if (!big) { n += hideOldPanels(c, keep, saved, depth + 1); continue; }   // wadah: telusuri anaknya
+                if (c.isVisible && !c.isVisible()) continue;
+                saved.push(snapshot(c)); c.setVisible(false); n++;
+            } catch (e2) { }
+        }
+        return n;
+    }
+    function nearOrigin(cont) {
+        try {
+            var wp = cont.convertToWorldSpace(cc.p(0, 0));
+            return Math.abs(wp.x) < 60 && Math.abs(wp.y) < 60 && Math.abs(cont.getScaleX() - 1) < 0.01 && Math.abs(cont.getScaleY() - 1) < 0.01;
+        } catch (e) { return false; }
+    }
+
+    // -- gambar --------------------------------------------------------------------------------------
+    function buildFrame(L) {
+        var k = L.k, m = L.m, W = L.W, H = L.H, i, s, S = cc.Node.create();
+        S.setPosition(cc.p(L.fx, L.fy));
+        S.addChild(box(8, 20, 60, 255, W, H, 0, 0), 0);
+        s = spr('pf_bg.png');
+        if (s) { fitTo(s, W, H); s.setPosition(cc.p(W / 2, H / 2)); S.addChild(s, 0); }
+        border(S, m, m, W - 2 * m, H - 2 * m, Math.max(2, Math.round(3 * k)), 255, 214, 100, 255, 2);
+        border(S, m + 5 * k, m + 5 * k, W - 2 * m - 10 * k, H - 2 * m - 10 * k, Math.max(1, Math.round(1.5 * k)), 255, 214, 100, 110, 2);
+        var cs = 52 * k, corners = [[m, H - m, false, false], [W - m, H - m, true, false], [m, m, false, true], [W - m, m, true, true]];
+        for (i = 0; i < 4; i++) {
+            s = spr('pf_corner.png');
+            if (!s) continue;
+            s.setScale(cs / 120); s.setFlipX(corners[i][2]); s.setFlipY(corners[i][3]);
+            s.setAnchorPoint(cc.p(corners[i][2] ? 1 : 0, corners[i][3] ? 0 : 1));
+            s.setPosition(cc.p(corners[i][0], corners[i][1])); S.addChild(s, 3);
+        }
+        // judul + garis + close
+        S.addChild(lbl(TITLE, 26 * k, CREAM, m + 34 * k, L.titleCy, 0, 0.5, W * 0.5), 5);
+        S.addChild(box(255, 214, 100, 120, W - 2 * m - 60 * k, Math.max(1, Math.round(1.5 * k)), m + 30 * k, L.sepY), 4);
+        var cr = closeRect(L);
+        s = spr('pf_close.png');
+        if (s) { fitTo(s, 42 * k, 42 * k); s.setPosition(cc.p(cr.x + cr.w / 2, cr.y + cr.h / 2)); S.addChild(s, 10); }
+        // kartu navy di belakang grid
+        card(S, L.cardX, L.cardY, L.cw, L.ch, k, 4);
+        return S;
+    }
+    function drawTabs(scene) {
+        var st = scene.__nhInv; if (!st || !st.tabs) return;
+        var L = st.L, T = st.tabs, i, s, on, r, cx, cy;
+        removeAll(T);
+        for (i = 0; i < TABS.length; i++) {
+            r = tabRect(L, i); on = (Number(scene.__nhTab) === i);
+            cx = r.x + r.w / 2; cy = r.y + r.h / 2;
+            s = spr(on ? 'pf_btn_gold.png' : 'pf_btn_tab_off.png');
+            if (s) { fitTo(s, r.w, r.h); s.setPosition(cc.p(cx, cy)); T.addChild(s, 6); }
+            else T.addChild(box(on ? 255 : 20, on ? 214 : 36, on ? 100 : 86, 255, r.w, r.h, r.x, r.y), 6);
+            T.addChild(lbl(TABS[i][1], 17 * L.k, on ? DARKBR : GREY, cx, cy, 0.5, 0.5, r.w - 10 * L.k), 7);
+        }
+    }
+    function tintSlots(scene) {
+        var list = scene.accPageView && scene.accPageView.boxList, i, bg;
+        if (!list) return;
+        for (i = 0; i < list.length; i++) {
+            try {
+                bg = list[i] && list[i].getChildByTag(1);        // ItemBox.buildUI: addChild(bg_item1, 1, tag 1)
+                if (bg && bg.setColor) bg.setColor(cc.c3b(SLOT_TINT[0], SLOT_TINT[1], SLOT_TINT[2]));
+            } catch (e) { }
+        }
+    }
+
+    // -- tombol lama: sembunyikan + pindahkan area sentuh ke tombol baru -------------------------------
+    function snapshot(node) {
+        var s = { n: node }, p;
+        try { p = node.getPosition(); s.x = p.x; s.y = p.y; } catch (e) { }
+        try { s.sx = node.getScaleX(); s.sy = node.getScaleY(); } catch (e2) { }
+        try { s.op = node.getOpacity(); } catch (e3) { }
+        try { s.vis = node.isVisible(); } catch (e4) { }
+        return s;
+    }
+    function restore(s) {
+        try { if (s.x != null) s.n.setPosition(cc.p(s.x, s.y)); } catch (e) { }
+        try { if (s.sx != null) { s.n.setScaleX(s.sx); s.n.setScaleY(s.sy); } } catch (e2) { }
+        try { if (s.op != null) s.n.setOpacity(s.op); } catch (e3) { }
+        try { if (s.vis != null) s.n.setVisible(s.vis); } catch (e4) { }
+    }
+    // r = kotak target dalam koordinat bgContainer. Hit-test bawaan memakai posisi dunia + contentSize + anchor + scale node.
+    function fitHit(node, cont, r) {
+        var cs = node.getContentSize(), ap = node.getAnchorPoint();
+        if (!(cs.width > 0 && cs.height > 0)) return;
+        node.setScaleX(r.w / cs.width); node.setScaleY(r.h / cs.height);
+        var wp = cont.convertToWorldSpace(cc.p(r.x + ap.x * r.w, r.y + ap.y * r.h)), par = node.getParent();
+        node.setPosition(par ? par.convertToNodeSpace(wp) : wp);
+        try { node.setOpacity(0); } catch (e) { }
+    }
+
+    // -- pasang ke satu scene ------------------------------------------------------------------------
+    function skin(scene) {
+        var cont = scene.bgContainer, apv = scene.accPageView, menu = scene.lr_Menu;
+        if (!cont || !apv || !menu || scene.__nhInv) return;
+        var saved = [], menuSaved = false, S = null, T = null, L, pb, i;
+        try {
+            // 1) letak: pusatkan bingkai secara vertikal di bawah HUD, lalu pindahkan pager ke baris tab
+            pb = pagerBox(scene, cont);
+            var foot = pb ? Math.max(40, Math.ceil(pb.h + 12)) : 48;
+            L = layout(scene, foot);
+            var dy = centerShift(cont, L);
+            if (Math.abs(dy) >= 1) {
+                saved.push(snapshot(apv), snapshot(menu)); menuSaved = true;
+                apv.setPositionY(apv.getPositionY() + dy); menu.setPositionY(menu.getPositionY() + dy);
+                pb = pagerBox(scene, cont) || pb; L = layout(scene, foot);
+            }
+            if (pb) {
+                if (!menuSaved) saved.push(snapshot(menu));
+                var tx = L.fx + L.W / 2, ty = L.fy + (L.m + 5 * L.k + L.cardY) / 2;     // bawah-tengah, di bawah grid
+                var mp = menu.getPosition();
+                menu.setPosition(cc.p(mp.x + (tx - (pb.x + pb.w / 2)), mp.y + (ty - (pb.y + pb.h / 2))));
+            }
+            // 2) gambar bingkai (di atas bg lama, di bawah grid)
+            S = buildFrame(L);
+            T = cc.Node.create(); S.addChild(T, 8);
+            scene.__nhInv = { S: S, tabs: T, L: L, ok: false };
+            if (apv.getParent() === cont) cont.reorderChild(apv, 1);
+            if (menu.getParent() === cont) cont.reorderChild(menu, 1);
+            // menyatukan: area panel abu-abu lama (= ukuran bgContainer) ditutup latar navy yang sama dengan bingkai.
+            // Digambar sebelum bingkai (z sama, ditambahkan lebih dulu) tapi setelah gambar bgContainer sendiri.
+            try {
+                var cs0 = cont.getContentSize(), ws0 = cc.Director.getInstance().getWinSize();
+                if (cs0.width > 100 && cs0.height > 100 && cs0.width * cs0.height < ws0.width * ws0.height * 0.97) {
+                    var cover = box(8, 20, 60, 255, cs0.width, cs0.height, 0, 0);
+                    cont.addChild(cover, 0);
+                    scene.__nhInv.cover = cover;
+                }
+            } catch (e5) { }
+            cont.addChild(S, 0);
+            if (scene.RoleLevelUp && scene.RoleLevelUp.getParent && scene.RoleLevelUp.getParent() === cont) cont.reorderChild(scene.RoleLevelUp, 2);
+            if (scene.__nhTab == null) scene.__nhTab = 0;
+            drawTabs(scene);
+            // 3) efek samping ke node lama paling akhir (semua bisa dibatalkan)
+            // panel abu-abu lama = bgContainer itu sendiri (CCScale9Sprite RGB_cccccc_03): transparankan miliknya saja,
+            // anak-anaknya (bingkai baru, grid, pager, tombol) tidak ikut karena cascade opacity dimatikan.
+            saved.push(snapshot(cont));
+            try { if (cont.setCascadeOpacityEnabled) cont.setCascadeOpacityEnabled(false); } catch (e0) { }
+            try { cont.setOpacity(0); } catch (e1) { }
+            // jaga-jaga: panel abu-abu bisa berupa anak bgContainer (atau lapisan dalam Scale9-nya) / saudara bgContainer
+            var keepSet = [S, scene.__nhInv && scene.__nhInv.cover, apv, menu, scene.RoleLevelUp, scene.closeBtn, scene.viewBg, cont], kk, nm2;
+            for (kk = 0; kk < TABS.length; kk++) { keepSet.push(scene[TABS[kk][0]]); keepSet.push(scene[TABS[kk][0] + '0']); }
+            var hn = hideOldPanels(cont, keepSet, saved);
+            try { if (cont.getParent && cont.getParent() && cont.getParent() !== scene) hn += hideOldPanels(cont.getParent(), keepSet, saved); } catch (e3) { }
+            try { hn += hideOldPanels(scene, keepSet, saved); } catch (e4) { }
+            log('NH_INV_SKIN hidden old nodes: ' + hn);
+            var hide = [scene.viewBg], names = [], n, r;
+            for (i = 0; i < hide.length; i++) if (hide[i]) { saved.push(snapshot(hide[i])); hide[i].setVisible(false); }
+            for (i = 0; i < TABS.length; i++) {
+                r = tabRect(L, i); r = { x: L.fx + r.x, y: L.fy + r.y, w: r.w, h: r.h };
+                names = [TABS[i][0], TABS[i][0] + '0'];
+                for (var j = 0; j < names.length; j++) { n = scene[names[j]]; if (n) { saved.push(snapshot(n)); fitHit(n, cont, r); } }
+            }
+            if (scene.closeBtn) {
+                r = closeRect(L); r = { x: L.fx + r.x, y: L.fy + r.y, w: r.w, h: r.h };
+                saved.push(snapshot(scene.closeBtn)); fitHit(scene.closeBtn, cont, r);
+            }
+            scene.__nhInv.ok = true;
+            tintSlots(scene);
+        } catch (e) {
+            log('NH_INV_SKIN_FAILED ' + e);
+            for (i = saved.length - 1; i >= 0; i--) restore(saved[i]);      // kembalikan tampilan lama utuh
+            try { if (S && S.getParent()) S.removeFromParent(true); } catch (e2) { }
+            try { var cv = scene.__nhInv && scene.__nhInv.cover; if (cv && cv.getParent()) cv.removeFromParent(true); } catch (e6) { }
+            scene.__nhInv = null; scene.__nhInvFailed = true;
+        }
+    }
+
+    // -- kait ----------------------------------------------------------------------------------------
+    var initUI = proto.initUI, showBtn = proto.showBtn, changeItems = proto.onChangeItemListData;
+    proto.initUI = function () {
+        var r = initUI.apply(this, arguments);
+        try { skin(this); } catch (e) { log('NH_INV_SKIN_FAILED ' + e); }
+        return r;
+    };
+    proto.showBtn = function (idx) {
+        var r = showBtn.apply(this, arguments);
+        try {
+            this.__nhTab = parseInt(idx, 10) || 0;
+            if (this.__nhInv && this.__nhInv.ok) { drawTabs(this); tintSlots(this); }
+        } catch (e) { log('NH_INV_SKIN_TAB_FAILED ' + e); }
+        return r;
+    };
+    if (typeof changeItems === 'function') proto.onChangeItemListData = function () {
+        var r = changeItems.apply(this, arguments);
+        try { if (this.__nhInv && this.__nhInv.ok) tintSlots(this); } catch (e) { }
+        return r;
+    };
+    proto.__nhInvSkin = true;
 }());
 
 // ═════════════════════════════════════════════════════════════════
@@ -12397,4 +11818,5003 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
     hook(typeof InputCardCodeLayer !== 'undefined' ? InputCardCodeLayer : undefined, skinRedeem);
 }());
 
+// ═════════════════════════════════════════════════════════════════════
+// NH SMOOTH MOTION — transisi halaman, pop-in popup, dan penjaga "lompatan" animasi
+//
+// Melengkapi __NH_SMOOTH_LOADING / __NH_PIN_ATLASES (yang mengurangi stall saat memuat aset).
+// Semua bagian berdiri sendiri, dibungkus try/catch, dan kalau gagal tampilan asli tetap dipakai.
+// Matikan semuanya dengan NH_SMOOTH_OFF = true, atau per bagian lewat CFG di bawah.
+//
+//  1. Frame interval dikunci 1/60 dan overlay statistik dimatikan.
+//  2. Pindah halaman (MainView.setPageView): fade-in singkat, bukan potong langsung.
+//  3. Popup / panel (PromptView, PromptLayer, ContentView): zoom-in halus (ease-out) dari 94% ke 100%.
+//  4. Penjaga hitch: setelah operasi sinkron yang lambat (muat CCB, texture, armature, bangun halaman)
+//     delta-time frame berikutnya dinolkan (setNextDeltaTimeZero). Tanpa ini semua action/animasi
+//     "melompat" sebesar lamanya stall, itu yang terlihat seperti patah-patah.
+// ═════════════════════════════════════════════════════════════════════
+(function __NH_SMOOTH_MOTION() {
+    'use strict';
+    if (typeof NH_SMOOTH_OFF !== 'undefined' && NH_SMOOTH_OFF) return;
+    if (typeof cc === 'undefined' || !cc.Director || typeof cc.Director.getInstance !== 'function') return;
+
+    var CFG = {
+        frame: true,        // kunci 1/60 dtk, matikan display stats
+        fade: true,         // fade-in saat pindah halaman utama
+        fadeStart: 150,     // opasitas awal overlay hitam (0-255); makin kecil makin halus
+        fadeSec: 0.20,      // durasi fade
+        pop: true,          // zoom-in popup/panel
+        popFrom: 0.94,      // skala awal
+        popSec: 0.18,       // durasi pop-in
+        guard: true,        // nolkan delta-time setelah operasi lambat
+        walk: true,         // easing gerak lari ninja di pertarungan (durasi TETAP, hanya kurva kecepatan)
+        walkEase: 'SineInOut', // SineInOut | SineOut | SineIn
+        fxGuard: true,      // penjaga hitch saat efek/skill dibuat
+        slowMs: 24          // operasi >= ini dianggap hitch
+    };
+    var OVERLAY_Z = 99999, overlay = null;
+
+    function say(m) { try { if (typeof log === 'function') log('NH_SMOOTH ' + m); } catch (e) { } }
+    function now() { return Date.now(); }
+    function dir() { try { return cc.Director.getInstance(); } catch (e) { return null; } }
+
+    // ── 1. frame ───────────────────────────────────────────────────
+    function setupFrame() {
+        var d = dir(); if (!d) return;
+        try { if (typeof d.setAnimationInterval === 'function') d.setAnimationInterval(1 / 60); } catch (e) { }
+        try { if (typeof d.setDisplayStats === 'function') d.setDisplayStats(false); } catch (e) { }
+    }
+
+    // ── 4. penjaga hitch ───────────────────────────────────────────
+    function skipDt() {
+        try { var d = dir(); if (d && typeof d.setNextDeltaTimeZero === 'function') d.setNextDeltaTimeZero(true); } catch (e) { }
+    }
+    function timed(fn, ctx, args) {
+        var t = now(), r;
+        try { r = fn.apply(ctx, args); }
+        finally { if (CFG.guard && now() - t >= CFG.slowMs) skipDt(); }
+        return r;
+    }
+    function wrapStatic(obj, name) {
+        try {
+            if (!obj || typeof obj[name] !== 'function' || obj[name].__nhDt) return;
+            var orig = obj[name];
+            obj[name] = function () { return timed(orig, this, arguments); };
+            obj[name].__nhDt = true;
+        } catch (e) { }
+    }
+    function wrapInstanceMethods(cls, names) {
+        try {
+            if (!cls || cls.__nhDtGI || typeof cls.getInstance !== 'function') return;
+            var gi = cls.getInstance;
+            cls.getInstance = function () {
+                var inst = gi.apply(this, arguments);
+                try {
+                    if (inst && !inst.__nhDt) {
+                        names.forEach(function (n) { wrapStatic(inst, n); });
+                        inst.__nhDt = true;
+                    }
+                } catch (e) { }
+                return inst;
+            };
+            cls.__nhDtGI = true;
+        } catch (e) { }
+    }
+
+    // ── 2. fade antar halaman ──────────────────────────────────────
+    function fadeIn() {
+        if (!CFG.fade) return;
+        try {
+            var d = dir(), sc = d && d.getRunningScene && d.getRunningScene();
+            if (!sc || typeof cc.LayerColor === 'undefined' || typeof cc.FadeTo === 'undefined') return;
+            var ws = d.getWinSize();
+            if (overlay && overlay.getParent && overlay.getParent() === sc) {
+                overlay.stopAllActions();               // halaman berganti lagi saat fade masih jalan: ulang dari awal
+                overlay.setOpacity(CFG.fadeStart);
+            } else {
+                overlay = cc.LayerColor.create(cc.c4b(0, 0, 0, CFG.fadeStart), ws.width, ws.height);
+                sc.addChild(overlay, OVERLAY_Z);
+            }
+            var mine = overlay;
+            mine.runAction(cc.Sequence.create(
+                cc.FadeTo.create(CFG.fadeSec, 0),
+                cc.CallFunc.create(function () {
+                    try { if (mine.getParent()) mine.removeFromParent(true); } catch (e) { }
+                    if (overlay === mine) overlay = null;
+                }, mine)));
+        } catch (e) { say('fade gagal: ' + (e && e.message)); try { overlay = null; } catch (e2) { } }
+    }
+
+    // ── 3. pop-in popup / panel ────────────────────────────────────
+    function popIn(node) {
+        if (!CFG.pop || !node || node.__nhPop) return;
+        try {
+            if (typeof node.runAction !== 'function' || typeof node.getContentSize !== 'function') return;
+            var cs = node.getContentSize();
+            if (!(cs.width > 0 && cs.height > 0)) return;
+            var ign = typeof node.isIgnoreAnchorPointForPosition === 'function' && node.isIgnoreAnchorPointForPosition();
+            var ap = node.getAnchorPoint();
+            if (!ign && (Math.abs(ap.x) > 1e-3 || Math.abs(ap.y) > 1e-3)) return;   // hanya yang berjangkar kiri-bawah
+            var sx = node.getScaleX(), sy = node.getScaleY(), p = node.getPosition();
+            if (Math.abs(sx - 1) > 1e-3 || Math.abs(sy - 1) > 1e-3) return;          // node yang sudah di-skala: biarkan
+            if (!isFinite(p.x) || !isFinite(p.y)) return;
+            var s = CFG.popFrom, ox = p.x, oy = p.y;
+            node.__nhPop = true;
+            node.setScale(s);
+            node.setPosition(cc.p(ox + cs.width * (1 - s) / 2, oy + cs.height * (1 - s) / 2));   // skala terhadap titik tengah
+            var done = function () { try { node.setScale(1); node.setPosition(cc.p(ox, oy)); } catch (e) { } node.__nhPop = false; };
+            var scale = cc.ScaleTo.create(CFG.popSec, 1, 1), move = cc.MoveTo.create(CFG.popSec, cc.p(ox, oy));
+            node.runAction(cc.Sequence.create(cc.EaseOut.create(scale, 2.0), cc.CallFunc.create(done, node)));
+            // aksi gerak jalan berdampingan dengan skala; keduanya berdurasi sama, lalu done() memastikan keadaan akhir persis
+            node.runAction(cc.EaseOut.create(move, 2.0));
+        } catch (e) {
+            say('pop gagal: ' + (e && e.message));
+            try { node.setScale(1); node.__nhPop = false; } catch (e2) { }
+        }
+    }
+
+    // ── pasang ke objek halaman ────────────────────────────────────
+    function hookPages(name, opts) {
+        var obj; try { obj = eval(name); } catch (e) { return; }
+        if (!obj || typeof obj.setPageView !== 'function' || obj.__nhSmoothPages) return;
+        var orig = obj.setPageView;
+        obj.setPageView = function (page) {
+            var before = obj.currentPage, t = now(), r;
+            try { r = orig.apply(this, arguments); }
+            finally {
+                if (CFG.guard && now() - t >= CFG.slowMs) skipDt();
+                try {
+                    var cur = obj.currentPage;
+                    // hanya saat halaman benar-benar baru (bukan refresh halaman yang sama / penutupan)
+                    if (page != null && cur && cur !== before && page !== 'loading') {
+                        if (opts.fade) fadeIn();
+                        if (opts.pop) popIn(cur);
+                    }
+                } catch (e) { }
+            }
+            return r;
+        };
+        obj.__nhSmoothPages = true;
+    }
+
+    // ── 5. gerak lari ninja (ArmatureContainer.walk) ───────────────
+    // Aslinya cc.MoveTo linear: start & berhenti mendadak. Selama walk() dipanggil, MoveTo.create
+    // dibungkus Ease. Durasi tidak berubah, jadi walkComplete / sinkron giliran tetap sama.
+    function hookWalk() {
+        if (!CFG.walk) return;
+        var AC; try { AC = ArmatureContainer; } catch (e) { return; }
+        if (!AC || !AC.prototype || typeof AC.prototype.walk !== 'function' || AC.prototype.__nhWalk) return;
+        var orig = AC.prototype.walk;
+        AC.prototype.walk = function () {
+            var M = cc.MoveTo, E = cc['Ease' + CFG.walkEase];
+            if (!M || typeof M.create !== 'function' || !E || typeof E.create !== 'function')
+                return orig.apply(this, arguments);
+            var create = M.create, patched = function () {
+                var m = create.apply(this, arguments);
+                try { return E.create(m); } catch (e) { return m; }
+            }, ok = false;
+            try { M.create = patched; ok = (M.create === patched); } catch (e) { }
+            try { return orig.apply(this, arguments); }
+            finally { if (ok) { try { M.create = create; } catch (e) { } } }
+        };
+        AC.prototype.__nhWalk = true;
+    }
+
+    // ── 6. penjaga hitch saat efek / skill dibuat ──────────────────
+    function hookFx() {
+        if (!CFG.fxGuard) return;
+        [['ArmatureContainer', ['addEffect', 'addBufEffect', 'addRunEffect', 'playBuf']],
+         ['EffectArmatureContainer', ['buildUI']], ['SceneEffectContainer', ['buildUI']],
+         ['BufArmatureContainer', ['buildUI']], ['ArmaturePlayOne', ['buildUI']]].forEach(function (e) {
+            var cls; try { cls = eval(e[0]); } catch (x) { return; }
+            if (!cls || !cls.prototype) return;
+            e[1].forEach(function (n) { wrapStatic(cls.prototype, n); });
+        });
+    }
+
+    function install() {
+        if (CFG.frame) { setupFrame(); if (typeof setTimeout === 'function') setTimeout(setupFrame, 1500); }
+        if (CFG.guard) {
+            try { if (cc.BuilderReader) { wrapStatic(cc.BuilderReader, 'load'); wrapStatic(cc.BuilderReader, 'loadAsScene'); } } catch (e) { }
+            try { wrapInstanceMethods(cc.TextureCache, ['addImage']); } catch (e) { }
+            try { wrapInstanceMethods(cc.SpriteFrameCache, ['addSpriteFrames']); } catch (e) { }
+            try { if (typeof ccs !== 'undefined') wrapInstanceMethods(ccs.ArmatureDataManager, ['addArmatureFileInfo']); } catch (e) { }
+        }
+        hookWalk(); hookFx();
+        hookPages('MainView', { fade: true, pop: false });                 // pindah halaman utama
+        hookPages('PromptView', { fade: false, pop: true });               // popup
+        hookPages('PromptLayer', { fade: false, pop: true });
+        hookPages('ContentView', { fade: false, pop: true });              // panel konten
+        say('aktif');
+    }
+    try { install(); } catch (e) { say('install gagal: ' + (e && e.message)); }
+}());
+// ════════════════════════════════════════════════════════════════════════════
+// NH SORT EQUIP — tombol "Sort" di tab Equipment layar Ninja (ZhuangBeiScene)
+//
+// Satu sentuhan merapikan seluruh tas equipment (semua halaman, mis. 1/24): GameConnection.send('sortBag', {c:1}).
+// Server (commands/modules/equipment.js -> sortBag) memadatkan slot dari 0 tanpa celah, urut kualitas tertinggi
+// dulu, lalu id, lalu level tempa tertinggi. Balasan server sama dengan moveItem (delta inventory.itemList +
+// operResult {type:0,res:0}), jadi grid ter-refresh oleh jalur yang sama dengan drag & drop.
+//
+// Posisi: di sebelah kiri pager "1 / 24" (LRMenu), dihitung saat runtime dari posisi pager. Kalau letaknya kurang
+// pas, ubah NUDGE_X / NUDGE_Y / BTN_W / BTN_H di bawah. Matikan seluruhnya dengan NH_SORT_EQUIP = false.
+// Sintaks ES5 saja (SpiderMonkey 22). Semua dibungkus try/catch: kalau gagal, layar Ninja tetap normal.
+// ════════════════════════════════════════════════════════════════════════════
+(function () {
+    'use strict';
+    var NH_SORT_EQUIP = true;
+    if (!NH_SORT_EQUIP) return;
+    if (typeof ZhuangBeiScene === 'undefined' || !ZhuangBeiScene.prototype || ZhuangBeiScene.prototype.__nhSortEquip ||
+        typeof cc === 'undefined')
+        return;
+
+    var BTN_W = 78, BTN_H = 30;          // ukuran tombol (unit layar game)
+    var GAP = 10;                        // jarak tombol ke tepi kiri pager
+    var NUDGE_X = 0, NUDGE_Y = 0;        // geser manual: + kanan / + atas
+    var COOLDOWN = 1200;                 // ms, cegah tekan beruntun
+    var FRAME = 'image/ibutton/btn_huangse.png';   // tombol oranye yang sama dengan Refine / Enhance
+
+    var proto = ZhuangBeiScene.prototype;
+    var initUI = proto.initUI, showBtn = proto.showBtn, touchEnded = proto.onTouchesEnded,
+        changeItems = proto.onChangeItemListData, removeMe = proto.onRemoveMe;
+    var lastSend = 0, pendingAt = 0;
+
+    function log(msg) { try { if (typeof console !== 'undefined' && console.log) console.log(msg); } catch (e) { } }
+    function toast(msg) { try { PromptBox.getInstance().updataTxt(msg); } catch (e) { } }
+    function click() { try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) { } }
+
+    function shown(node) {               // node dan semua induknya terlihat
+        while (node) {
+            if (node.isVisible && !node.isVisible()) return false;
+            node = node.getParent ? node.getParent() : null;
+        }
+        return true;
+    }
+    function inside(node, touch, w, h) {
+        if (!node || !touch || !touch.getLocation) return false;
+        var p = node.convertToNodeSpace(touch.getLocation());
+        return p.x >= 0 && p.y >= 0 && p.x <= w && p.y <= h;
+    }
+
+    // ── geometri pager (LRMenu) dalam koordinat accContainer ────────────────
+    function collectLeaves(node, cont, out, depth) {
+        if (!node || depth > 6) return;
+        var cs = node.getContentSize ? node.getContentSize() : null, kids = node.getChildren ? node.getChildren() : null;
+        if (cs && cs.width > 2 && cs.height > 2 && (!kids || !kids.length || node.getTexture)) {
+            var a = cont.convertToNodeSpace(node.convertToWorldSpace(cc.p(0, 0)));
+            var b = cont.convertToNodeSpace(node.convertToWorldSpace(cc.p(cs.width, cs.height)));
+            out.push({ l: Math.min(a.x, b.x), r: Math.max(a.x, b.x), cy: (a.y + b.y) / 2 });
+        }
+        if (kids) for (var i = 0; i < kids.length; i++) collectLeaves(kids[i], cont, out, depth + 1);
+    }
+    function pagerGeometry(scene) {
+        var cont = scene.accContainer, menu = scene.lr_Menu;
+        if (!cont || !menu || menu.getParent() !== cont) return null;
+        var leaves = [];
+        collectLeaves(menu, cont, leaves, 0);
+        if (!leaves.length) return null;
+        var minX = leaves[0].l, maxX = leaves[0].r, ys = [], i;
+        for (i = 0; i < leaves.length; i++) { if (leaves[i].l < minX) minX = leaves[i].l; if (leaves[i].r > maxX) maxX = leaves[i].r; ys.push(leaves[i].cy); }
+        ys.sort(function (p, q) { return p - q; });
+        return { left: minX, right: maxX, cy: ys[Math.floor(ys.length / 2)] };
+    }
+
+    // ── tombol ──────────────────────────────────────────────────────────────
+    function makeButton() {
+        var root = cc.Node.create();
+        root.setContentSize(cc.size(BTN_W, BTN_H));
+        var bg = null;
+        try { bg = cc.Sprite.create('image/ibg/nh_sort_btn.png'); } catch (e) { bg = null; }          // gambar khusus (148x54)
+        if (!bg || !(bg.getContentSize().width > 0)) {
+            try { bg = cc.Sprite.createWithSpriteFrameName(FRAME); } catch (e2) { bg = null; }       // gambar bawaan game
+        }
+        if (bg && bg.getContentSize().width > 0) {
+            var cs = bg.getContentSize();
+            bg.setScaleX(BTN_W / cs.width);
+            bg.setScaleY(BTN_H / cs.height);
+            bg.setPosition(cc.p(BTN_W / 2, BTN_H / 2));
+            root.addChild(bg, 0);
+        } else {                          // cadangan kalau frame tidak ada
+            root.addChild(cc.LayerColor.create(cc.c4b(200, 120, 30, 255), BTN_W, BTN_H), 0);
+        }
+        var l = cc.LabelTTF.create('Sort', 'Helvetica', 16);
+        l.setAnchorPoint(cc.p(0.5, 0.5));
+        l.setPosition(cc.p(BTN_W / 2, BTN_H / 2));
+        l.setColor(cc.c3b(255, 255, 255));
+        root.addChild(l, 1);
+        return root;
+    }
+    function ensureButton(scene) {
+        var cont = scene && scene.accContainer;
+        if (!cont || scene.__nhSortDead) return;
+        var st = scene.__nhSort;
+        if (!st || !st.node || st.node.getParent() !== cont) {
+            st = scene.__nhSort = { node: makeButton(), placed: false };
+            st.node.setVisible(false);       // sembunyi sampai posisi pager diketahui
+            cont.addChild(st.node, 50);
+        }
+        if (!st.placed) {
+            var g = pagerGeometry(scene);
+            if (g) {
+                // NINJAUI_V8_SORT: [Sort][gap][pager] = satu baris, dipusatkan di panel grid (accBg)
+                try {
+                    var bb = scene.accBg && scene.accBg.getBoundingBox(), menu = scene.lr_Menu;
+                    if (bb && bb.width > 0 && menu && g.right > g.left) {
+                        var blockW = BTN_W + GAP + (g.right - g.left);
+                        var dx = Math.round(bb.x + bb.width / 2 - blockW / 2 + BTN_W + GAP - g.left);
+                        menu.setPositionX(menu.getPositionX() + dx);
+                        g.left += dx;
+                    }
+                } catch (eC) { log('NH_SORT_CENTER_FAILED ' + eC); }
+                st.node.setPosition(cc.p(Math.round(g.left - GAP - BTN_W + NUDGE_X), Math.round(g.cy - BTN_H / 2 + NUDGE_Y)));
+                st.node.setVisible(true);
+                st.placed = true;
+            }
+        }
+    }
+    function safeEnsure(scene) { try { ensureButton(scene); } catch (e) { log('NH_SORT_BUTTON_FAILED ' + e); } }
+
+    // ── kirim perintah (meniru InventoryData.sendItem untuk moveItem) ───────
+    function sendSort() {
+        var now = Date.now();
+        if (now - lastSend < COOLDOWN) return;
+        lastSend = now; pendingAt = now;
+        try {
+            var inv = InventoryData.getInstance();
+            inv.loadingShow = true;
+            if (!inv.piliangType) PromptView.setPageView('loading');
+        } catch (e) { }
+        GameConnection.send('sortBag', { c: 1 });
+        setTimeout(function () {              // jaga-jaga kalau balasan hilang: jangan biarkan loading menggantung
+            try { if (pendingAt === now) { pendingAt = 0; if (PromptView.page === 'loading') PromptView.setPageView(null); } } catch (e) { }
+        }, 8000);
+    }
+
+    // ── pasang ke ZhuangBeiScene ────────────────────────────────────────────
+    proto.initUI = function () {
+        var r = initUI.apply(this, arguments);
+        safeEnsure(this);
+        return r;
+    };
+    proto.showBtn = function () {
+        var r = showBtn.apply(this, arguments);
+        safeEnsure(this);
+        return r;
+    };
+    if (changeItems) proto.onChangeItemListData = function () {
+        var r = changeItems.apply(this, arguments);
+        safeEnsure(this);
+        return r;
+    };
+    proto.onTouchesEnded = function (touches) {
+        var st = this.__nhSort, t = touches && touches[0];
+        if (st && st.placed && st.node && !this.__nhSortDead) {
+            try {
+                if (shown(st.node) && inside(st.node, t, BTN_W, BTN_H)) { click(); sendSort(); return; }
+            } catch (e) { log('NH_SORT_TOUCH_FAILED ' + e); }
+        }
+        return touchEnded.apply(this, arguments);
+    };
+    proto.onRemoveMe = function () {
+        this.__nhSortDead = true;
+        return removeMe.apply(this, arguments);
+    };
+
+    // ── balasan server: operResult {type:0,res:0} sama seperti moveItem ─────
+    var dispatch = GameConnection.handleGameCommand;
+    GameConnection.handleGameCommand = function (key, value) {
+        var result = dispatch.apply(this, arguments);
+        try {
+            if (key === 'operResult' && pendingAt && value && Number(value.type) === 0) {
+                var fresh = Date.now() - pendingAt < 8000;
+                pendingAt = 0;
+                if (fresh) toast(Number(value.res) === 0 ? 'Equipment sorted.' : 'Sort failed.');
+            }
+        } catch (e) { log('NH_SORT_RESULT_FAILED ' + e); }
+        return result;
+    };
+    proto.__nhSortEquip = true;
+}());
+
+// ════════════════════════════════════════════════════════════════════════════
+// NH FIT SCREEN  (NINJAUI_V9_FIT) - window layar Ninja & Info Pemain lebar 1100 unit (pas HP 16:9 ~1136 unit).
+// Layar lebih sempit (tablet 3:2 ~960 unit) -> kepotong, tombol close hilang. Area tampil SEBENARNYA dihitung dari
+// visible size/origin Director + rasio layar fisik (EGLView.getFrameSize), lalu window diskalakan seragam dan DIPUSATKAN
+// di area itu (dihitung lewat koordinat dunia, jadi benar walau area tampil tidak simetris). Layar lebar: tidak berubah.
+// Matikan: NH_FIT_SCREEN = false. Paksa lebar area tampil (unit): NH_FORCE_VISIBLE_W = 960 (0 = otomatis).
+var NH_FIT_SCREEN = true, NH_FORCE_VISIBLE_W = 0;
+function __nhVisibleRect() {
+    var d = cc.Director.getInstance(), ws = d.getWinSize(), L = 0, W = ws.width, a, vs, vo, fs;
+    try { vs = d.getVisibleSize(); vo = d.getVisibleOrigin(); if (vs && vs.width > 0) { L = (vo && vo.x) || 0; W = Math.min(W, vs.width); } } catch (e1) { }
+    try { fs = cc.EGLView.getInstance().getFrameSize(); if (fs && fs.width > 0 && fs.height > 0) { a = ws.height * fs.width / fs.height; if (a > 0 && a < W - 1) W = a; } } catch (e2) { }
+    if (NH_FORCE_VISIBLE_W > 0) { W = NH_FORCE_VISIBLE_W; if (L + W > ws.width) L = Math.max(0, ws.width - W); }
+    return { left: L, width: W, height: ws.height };
+}
+// skala `node` (anak `parent`) sebesar s berporos di posisinya, lalu geser horizontal supaya kolom tengahnya (x lokal 0)
+// jatuh di tengah area tampil `vr`. yShift: tambahan geser vertikal (satuan parent).
+function __nhFitNode(node, s, vr, yShift) {
+    var par = node.getParent(), p = node.getPosition(), w0, tgt, a, b;
+    node.setScale(s);
+    w0 = node.convertToWorldSpace(cc.p(0, 0));
+    tgt = vr.left + vr.width / 2;
+    a = par.convertToNodeSpace(cc.p(w0.x, w0.y)); b = par.convertToNodeSpace(cc.p(tgt, w0.y));
+    node.setPosition(cc.p(p.x + (b.x - a.x), p.y + (yShift || 0)));
+}
+(function () {
+    'use strict';
+    if (!NH_FIT_SCREEN || typeof cc === 'undefined') return;
+    // ---- layar Ninja (ZhuangBeiScene): bgContainer = window 1100 x 594 (tengah y=299.5, atas y=599)
+    if (typeof ZhuangBeiScene !== 'undefined' && ZhuangBeiScene.prototype && !ZhuangBeiScene.prototype.__nhFitW) {
+        ZhuangBeiScene.prototype.__nhFitW = true;
+        var pz = ZhuangBeiScene.prototype, initZ = pz.initUI;
+        pz.initUI = function () {
+            var r = initZ.apply(this, arguments), bg = this.bgContainer;
+            try {
+                if (bg && !this.__nhFitDone) {
+                    this.__nhFitDone = true;
+                    var vr = __nhVisibleRect(), s = Math.min(1, (vr.width - 16) / 1100, (vr.height - 6) / 599);
+                    var ap = bg.getAnchorPoint(), cs = bg.getContentSize(), offY = ap.y * cs.height;
+                    var needMove = Math.abs(vr.left + vr.width / 2 - bg.convertToWorldSpace(cc.p(0, 0)).x) > 1.5;
+                    if (s < 0.999 || needMove) __nhFitNode(bg, Math.min(1, s), vr, (1 - Math.min(1, s)) * (299.5 - offY));
+                }
+            } catch (e) { /* layar Ninja tetap normal */ }
+            return r;
+        };
+    }
+    // ---- layar Info Pemain (InforUserScene): scene = layer berisi window+daftar+panel, plus overlay gelap penuh-layar
+    if (typeof InforUserScene !== 'undefined' && InforUserScene.prototype && !InforUserScene.prototype.__nhFitI) {
+        InforUserScene.prototype.__nhFitI = true;
+        var pi = InforUserScene.prototype, initI = pi.initUI;
+        pi.initUI = function () {
+            var r = initI.apply(this, arguments);
+            try {
+                var vr = __nhVisibleRect(), s = Math.min(1, (vr.width - 16) / 1100, (vr.height - 6) / 600);
+                var y0 = this.getPositionY(), ny = y0 + (1 - s) * vr.height / 2, ch = this.getChildren(), i, c, ov = null;
+                for (i = 0; i < ch.length; i++)
+                    if (ch[i] instanceof cc.LayerColor && ch[i].getContentSize().width >= vr.width * 0.9) { ov = ch[i]; break; }
+                var ovW = ov ? ov.convertToWorldSpace(cc.p(0, 0)) : null;
+                if (s < 0.999 || Math.abs(vr.left + vr.width / 2 - this.convertToWorldSpace(cc.p(0, 0)).x) > 1.5) {
+                    __nhFitNode(this, Math.min(1, s), vr, ny - y0);
+                    if (ov) {   // overlay tetap menutup seluruh layar (kompensasi skala & geser parent)
+                        var ws = cc.Director.getInstance().getWinSize(), k = this.getScale();
+                        ov.setScale(1 / k);
+                        var o = this.convertToNodeSpace(cc.p(0, 0));
+                        ov.setPosition(cc.p(o.x, o.y));
+                        ov.setContentSize(cc.size(ws.width + 2 * Math.abs(vr.left), ws.height));
+                    }
+                }
+            } catch (e) { /* layar tetap normal */ }
+            return r;
+        };
+    }
+})();
+
+// NH LAB RANK FILL — pemilih rank di Laboratory (ShiYanShiScene, tab "Combine")
+//
+// Di bawah tombol Combine oranye ada pager:   [<]  [ S ]  [>]   dan teks "S: 37 free".
+//   * Panah kiri / kanan  = ganti rank (D C B A S SS SSS UR) dan LANGSUNG mengisi kolom sumber
+//                           (ninja di tabung + 9 kolom "+" = maksimal 10) dengan ninja rank itu.
+//   * Sentuh kotak rank   = isi ulang kolom sumber dengan rank yang sama (mis. setelah selesai Combine).
+// Tidak ada yang diproses otomatis: setelah kolom terisi, tekan tombol Combine bawaan seperti biasa.
+//
+// Ninja yang dilewati: Target itu sendiri, ninja dengan role sama dengan Target (itu untuk Soul Fusion),
+// ninja di formasi / yang memakai equipment / yang sedang di ring, clan, ninja war, practice, dan -- bila Target
+// sudah dipilih -- ninja yang kualitasnya LEBIH TINGGI dari Target (aturan bawaan klien: ditolak game).
+//
+// Mengisi lewat jalur bawaan: ShiYanShiEvent.list lalu dispatchEvents(EVENT_CHANGE), jadi gambar kolom, EXP, dan
+// poin bintang di layar ikut ter-update seperti biasa. Matikan seluruhnya dengan NH_LAB_RANK = false.
+// Sintaks ES5 saja (SpiderMonkey 22). Semua dibungkus try/catch: kalau gagal, Lab tetap normal.
+// ════════════════════════════════════════════════════════════════════════════
+(function () {
+    'use strict';
+    var NH_LAB_RANK = true;
+    if (!NH_LAB_RANK) return;
+    if (typeof ShiYanShiScene === 'undefined' || !ShiYanShiScene.prototype || ShiYanShiScene.prototype.__nhLabRank ||
+        typeof cc === 'undefined')
+        return;
+
+    var MAX_SRC = 10;                     // = ShiYanShiEvent.leng = laboratoryRules.maximumDonors di server
+    var RANKS = ['D', 'C', 'B', 'A', 'S', 'SS', 'SSS', 'UR'];          // kualitas 1..8
+    var QCOL = [[170, 170, 170], [90, 180, 90], [70, 130, 220], [160, 90, 220], [230, 140, 30], [220, 70, 60], [220, 190, 40], [230, 90, 190]];
+
+    var proto = ShiYanShiScene.prototype;
+    var touchEnded = proto.onTouchesEnded, removeMe = proto.onRemoveMe;
+    var lastIdx = 0;                      // rank terakhir dipilih, diingat antar pembukaan Lab
+
+    function log(msg) { try { if (typeof console !== 'undefined' && console.log) console.log(msg); } catch (e) { } }
+    function toast(msg) { try { PromptBox.getInstance().updataTxt(msg); } catch (e) { } }
+    function click() { try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) { } }
+    function inside(node, touch, w, h) {
+        if (!node || !touch || !touch.getLocation) return false;
+        var p = node.convertToNodeSpace(touch.getLocation());
+        return p.x >= 0 && p.y >= 0 && p.x <= w && p.y <= h;
+    }
+    function shown(node) {
+        while (node) {
+            if (node.isVisible && !node.isVisible()) return false;
+            node = node.getParent ? node.getParent() : null;
+        }
+        return true;
+    }
+    function onCombineTab() {            // setIdx belum terisi (NaN) = tab Combine yang baru dibuka
+        try { var i = Number(ExchangeData.getInstance().setIdx); return i === 0 || i !== i; } catch (e) { return true; }
+    }
+
+    // ── data donor ──────────────────────────────────────────────────────────
+    function inList(list, key) {
+        if (!list) return false;
+        var k = String(key);
+        for (var i = 0; i < list.length; i++) if (list[i] != null && list[i] !== '' && String(list[i]) === k) return true;
+        return false;
+    }
+    function inLineup(roles, key) {
+        var army = [];
+        try { army = roles.getArmyHeroList() || []; } catch (e) { army = []; }
+        return inList(roles.mars, key) || inList(roles.rings, key) || inList(roles.aids, key) || inList(army, key);
+    }
+    function wearsEquip(hero) {
+        var eq = hero && hero.equip;
+        if (!eq) return false;
+        for (var i = 0; i < eq.length; i++) if (eq[i] && eq[i].id) return true;
+        return false;
+    }
+    function busyElsewhere(ev, key) {     // ring / clan / ninja war / practice (pemeriksaan bawaan klien)
+        var fns = ['checkHeroIsInRing', 'checkHeroIsInClan', 'checkHeroIsInNinJiaWar', 'checkHeroIsInPrac'];
+        for (var i = 0; i < fns.length; i++) {
+            try { if (typeof ev[fns[i]] === 'function' && ev[fns[i]]([key])) return true; } catch (e) { }
+        }
+        return false;
+    }
+    function qualityOfRole(rid) {
+        var def = Config.getInstance().roleObject[rid];
+        return parseInt(def && def.quality, 10) || 0;
+    }
+    function targetOf(scene) {
+        var roles = RoleData.getInstance(), tar = scene.tarId;
+        if (!(Number(tar) > 0) || !roles.heros || !roles.heros[tar]) return null;
+        return tar;
+    }
+    // hasil: { list: [kunci...], skippedHigher: n }
+    function donorsFor(scene, q) {
+        var roles = RoleData.getInstance(), ev = ShiYanShiEvent.getInstance(), tar = targetOf(scene);
+        var res = { list: [], skippedHigher: 0 };
+        var tarRid = tar === null ? null : roles.getRoleID(tar), tarQ = tar === null ? 0 : qualityOfRole(tarRid);
+        var keys = roles.heros ? Object.keys(roles.heros) : [];
+        for (var i = 0; i < keys.length; i++) {
+            var key = keys[i], hero = roles.heros[key];
+            if (!hero || (tar !== null && String(key) === String(tar))) continue;
+            var rid = roles.getRoleID(key);
+            if (qualityOfRole(rid) !== q || (tarRid !== null && rid === tarRid)) continue;
+            if (inLineup(roles, key) || wearsEquip(hero) || busyElsewhere(ev, key)) continue;
+            if (tar !== null && q > tarQ) { res.skippedHigher++; continue; }
+            res.list.push(key);
+        }
+        res.list.sort(function (a, b) { return (Number(roles.heros[a].lv) || 0) - (Number(roles.heros[b].lv) || 0) || Number(a) - Number(b); });
+        return res;
+    }
+
+    // ── UI: [<] [rank] [>] di bawah tombol Combine oranye (scene.btn0) ──────
+    function anchorOf(scene) {
+        var names = ['btn0', 'btn1', 'btn2'], i;
+        for (i = 0; i < names.length; i++) { var n = scene[names[i]]; if (n && n.getParent && n.getParent()) return n; }
+        return null;
+    }
+    function spriteOrNull(path) {
+        var s = null;
+        try { s = cc.Sprite.create(path); } catch (e) { s = null; }
+        return (s && s.getContentSize().width > 0) ? s : null;
+    }
+    function fitSprite(s, w, h) {
+        var cs = s.getContentSize();
+        s.setScaleX(w / cs.width); s.setScaleY(h / cs.height);
+        s.setPosition(cc.p(w / 2, h / 2));
+    }
+    function box(w, h) { var n = cc.Node.create(); n.setContentSize(cc.size(w, h)); return n; }
+    function colorFace(w, h, col, text, size) {      // cadangan kalau gambar tidak ada
+        var n = cc.Node.create();
+        n.addChild(cc.LayerColor.create(cc.c4b(40, 30, 20, 255), w, h), 0);
+        var inner = cc.LayerColor.create(cc.c4b(col[0], col[1], col[2], 255), w - 4, h - 4);
+        inner.setPosition(cc.p(2, 2));
+        n.addChild(inner, 1);
+        var l = cc.LabelTTF.create(text, 'Helvetica', size);
+        l.setAnchorPoint(cc.p(0.5, 0.5));
+        l.setPosition(cc.p(w / 2, h / 2));
+        l.setColor(cc.c3b(255, 255, 255));
+        n.addChild(l, 2);
+        return n;
+    }
+    function arrowNode(dir, w, h) {
+        var b = box(w, h), img = spriteOrNull('image/ibg/nh_lab_arrow_' + dir + '.png');
+        if (img) { fitSprite(img, w, h); b.addChild(img, 0); }
+        else b.addChild(colorFace(w, h, [60, 110, 170], dir === 'L' ? '<' : '>', Math.max(12, Math.round(h * 0.6))), 0);
+        return b;
+    }
+    function buildRow(scene) {
+        var anchor = anchorOf(scene), par = anchor && anchor.getParent();
+        if (!anchor || !par) return;      // belum siap: dicoba lagi di hook berikutnya
+        var bb = anchor.getBoundingBox(), cs = anchor.getContentSize();
+        var aw = bb.width > 10 ? bb.width : (cs.width > 10 ? cs.width : 120), ah = bb.height > 10 ? bb.height : (cs.height > 10 ? cs.height : 36);
+        var cx = bb.width > 10 ? bb.x + bb.width / 2 : anchor.getPosition().x, top = bb.height > 10 ? bb.y : anchor.getPosition().y - ah / 2;
+        var bh = Math.max(20, Math.round(ah * 0.62)), aWd = bh, rWd = Math.round(bh * 1.8), gap = Math.max(3, Math.round(aw * 0.03));
+        var total = aWd * 2 + rWd + gap * 2, x0 = Math.round(cx - total / 2), y0 = Math.round(top - ah * 0.2 - bh), i;
+
+        var row = cc.Node.create();
+        var left = arrowNode('L', aWd, bh), right = arrowNode('R', aWd, bh), badge = box(rWd, bh), faces = [];
+        left.setPosition(cc.p(x0, y0));
+        badge.setPosition(cc.p(x0 + aWd + gap, y0));
+        right.setPosition(cc.p(x0 + aWd + gap + rWd + gap, y0));
+        for (i = 0; i < RANKS.length; i++) {
+            var f = box(rWd, bh), img = spriteOrNull('image/ibg/nh_lab_rank_' + RANKS[i] + '.png');
+            if (img) { fitSprite(img, rWd, bh); f.addChild(img, 0); }
+            else f.addChild(colorFace(rWd, bh, QCOL[i], RANKS[i], Math.max(11, Math.round(bh * 0.55))), 0);
+            f.setVisible(false);
+            badge.addChild(f, 0);
+            faces.push(f);
+        }
+        row.addChild(left, 0); row.addChild(badge, 0); row.addChild(right, 0);
+        var cap = cc.LabelTTF.create(' ', 'Helvetica', Math.max(10, Math.round(bh * 0.42)));
+        cap.setAnchorPoint(cc.p(0.5, 1));
+        cap.setPosition(cc.p(Math.round(cx), y0 - 1));
+        cap.setColor(cc.c3b(16, 58, 99));
+        row.addChild(cap, 0);
+        par.addChild(row, (anchor.getZOrder ? anchor.getZOrder() : 0) + 5);
+        scene.__nhRank = { row: row, anchor: anchor, faces: faces, cap: cap, idx: lastIdx,
+            hits: [{ node: left, w: aWd, h: bh, act: 'prev' }, { node: badge, w: rWd, h: bh, act: 'fill' }, { node: right, w: aWd, h: bh, act: 'next' }] };
+        showRank(scene);
+    }
+    function safeBuild(scene) {
+        try { if (!scene.__nhRank && !scene.__nhRankDead) buildRow(scene); }
+        catch (e) { scene.__nhRank = null; log('NH_LAB_RANK_BUILD_FAILED ' + e); }
+    }
+    function showRank(scene) {            // tampilkan kotak rank terpilih + jumlah ninja bebas
+        var st = scene.__nhRank;
+        if (!st) return;
+        try { for (var i = 0; i < st.faces.length; i++) st.faces[i].setVisible(i === st.idx); }
+        catch (eDead) { try { st.scene = null; } catch (e0) { } return; }   // scene sudah ditutup (native object tidak valid)
+        var n = 0;
+        try { n = donorsFor(scene, st.idx + 1).list.length; } catch (e) { n = 0; }
+        try { st.cap.setString(RANKS[st.idx] + ': ' + n + ' free'); } catch (e2) { }
+    }
+    function refreshRow(scene) {
+        var st = scene.__nhRank;
+        if (!st || !st.row) return;
+        try { st.row.setVisible(!scene.__nhRankDead && onCombineTab() && shown(st.anchor)); } catch (e) { }
+    }
+
+    // ── isi kolom sumber ────────────────────────────────────────────────────
+    function fill(scene) {
+        var st = scene.__nhRank;
+        if (!st) return;
+        var q = st.idx + 1, res = donorsFor(scene, q);
+        if (!res.list.length) {
+            toast(res.skippedHigher ? RANKS[st.idx] + ' ninja are higher than the Target. Choose a Target of equal or higher rank.'
+                : 'No free ' + RANKS[st.idx] + ' ninja (in team / equipped / same ninja are skipped).');
+            return;
+        }
+        var pick = res.list.slice(0, MAX_SRC), ev = ShiYanShiEvent.getInstance();
+        ev.list = pick;
+        var done = false;
+        try { ev.dispatchEvents(EventType.EVENT_CHANGE); done = true; } catch (e) { done = false; }
+        if (!done) { try { scene.onChangeShiYanShiEvent(); } catch (e2) { log('NH_LAB_RANK_REDRAW_FAILED ' + e2); } }
+        toast('Filled ' + pick.length + ' ' + RANKS[st.idx] + ' ninja' + (res.list.length > pick.length ? ' (' + (res.list.length - pick.length) + ' more)' : '') + '. Press Combine.');
+    }
+    function step(scene, d) {
+        var st = scene.__nhRank;
+        if (!st) return;
+        st.idx = (st.idx + d + RANKS.length) % RANKS.length;
+        lastIdx = st.idx;
+        showRank(scene);
+        fill(scene);
+    }
+
+    // ── pasang ke ShiYanShiScene ────────────────────────────────────────────
+    function hookEnsure(name) {            // bangun baris di beberapa titik siklus scene, mana pun yang berjalan
+        var orig = proto[name];
+        if (typeof orig !== 'function') return;
+        proto[name] = function () {
+            var r = orig.apply(this, arguments);
+            safeBuild(this); refreshRow(this);
+            if (name === 'onChangeRoleData' || name === 'showSelectRole') { try { showRank(this); } catch (e) { } }
+            return r;
+        };
+    }
+    hookEnsure('initUI'); hookEnsure('createMenu'); hookEnsure('showButton'); hookEnsure('onChangeRoleData');
+    hookEnsure('showSelectRole'); hookEnsure('onChangeShiYanShiEvent'); hookEnsure('setEnabledAll');
+
+    proto.onTouchesEnded = function (touches) {
+        var st = this.__nhRank, t = touches && touches[0], hit = null;
+        if (!st) safeBuild(this);
+        st = this.__nhRank;
+        if (st && st.row && !this.__nhRankDead) {
+            try {
+                refreshRow(this);
+                if (shown(st.row) && onCombineTab()) {
+                    for (var i = 0; i < st.hits.length; i++)
+                        if (inside(st.hits[i].node, t, st.hits[i].w, st.hits[i].h)) { hit = st.hits[i]; break; }
+                }
+            } catch (e) { log('NH_LAB_RANK_TOUCH_FAILED ' + e); hit = null; }
+            if (hit) {
+                click();
+                try {
+                    if (hit.act === 'prev') step(this, -1);
+                    else if (hit.act === 'next') step(this, 1);
+                    else fill(this);
+                } catch (e2) { log('NH_LAB_RANK_ACTION_FAILED ' + e2); }
+                return;
+            }
+        }
+        var r = touchEnded.apply(this, arguments);
+        try { var self = this; refreshRow(self); showRank(self); setTimeout(function () { refreshRow(self); showRank(self); }, 150); } catch (e3) { }
+        return r;
+    };
+    proto.onRemoveMe = function () {
+        this.__nhRankDead = true;
+        return removeMe.apply(this, arguments);
+    };
+    proto.__nhLabRank = true;
+}());
+// NH SKILL SR -- tier skill ke-9 "SR" setelah UR (hanya skill; ninja/hero tidak berubah)
+(function installSkillSR() {
+    'use strict';
+    var MAXQ = 9;
+    // biaya SP naik bintang di kualitas 9 (harus sama dengan QualityRef id 9 di server)
+    var SR_SPV = '8000|12000|16000|20000';
+    // Pastikan frame 'image/iicon/quality_skill_SR.png' SELALU ada di sprite cache (tanpa ini, gambar yang hilang
+    // membuat Sprite null dan seluruh baris skill gagal dirender). Urutan: file PNG SR -> kalau gagal, pakai frame UR.
+    var frameDone = {}, gtMiss = null;
+    var frameFb = {}, fbTries = {};
+    // engine ini (cocos2d-x JSB 2.2.6) memakai getInstance(); cc.spriteFrameCache / cc.textureCache TIDAK ada
+    function sfcache() { return cc.spriteFrameCache || (cc.SpriteFrameCache && cc.SpriteFrameCache.getInstance && cc.SpriteFrameCache.getInstance()); }
+    function texcache() { return cc.textureCache || (cc.TextureCache && cc.TextureCache.getInstance && cc.TextureCache.getInstance()); }
+    var loadLogged = {};
+    function loadLog(name, msg) { if (loadLogged[name] === msg) return; loadLogged[name] = msg; try { if (typeof log === 'function') log('NH_FRAME_LOAD ' + name + ' ' + msg); } catch (e) { } }
+    // buat SpriteFrame dari file PNG; beberapa cara karena binding JSB engine ini tidak sama dengan cocos2d-js biasa
+    function loadFrameFromFile(name) {
+        var fr = null, w = 0, h = 0, how = '', fu = null, exist = '?';
+        try { fu = cc.FileUtils.getInstance(); exist = fu.isFileExist(name) ? 'ada' : 'TIDAK ADA'; } catch (e0) {}
+        try {
+            var tex = texcache().addImage(name);
+            if (tex) {
+                try { w = tex.getPixelsWide ? tex.getPixelsWide() : 0; h = tex.getPixelsHigh ? tex.getPixelsHigh() : 0; } catch (e1) {}
+                if (!(w > 0 && h > 0)) { try { var cs = tex.getContentSize(); w = cs.width; h = cs.height; } catch (e2) {} }
+                if (w > 0 && h > 0) {
+                    try { fr = cc.SpriteFrame.create(tex, cc.rect(0, 0, w, h)); how = 'create(tex)'; } catch (e3) {}
+                    if (!fr) try { fr = cc.SpriteFrame.createWithTexture(tex, cc.rect(0, 0, w, h)); how = 'createWithTexture'; } catch (e3b) {}
+                    if (!fr) try { fr = new cc.SpriteFrame(tex, cc.rect(0, 0, w, h)); how = 'new(tex)'; } catch (e4) {}
+                }
+            }
+        } catch (e5) {}
+        if (!fr) try {
+            var sp = cc.Sprite.create(name);
+            if (sp) {
+                var sz = sp.getContentSize(); w = sz.width; h = sz.height;
+                if (w > 0 && h > 0) {
+                    try { fr = cc.SpriteFrame.create(name, cc.rect(0, 0, w, h)); how = 'create(file)'; } catch (e6) {}
+                    if (!fr) try { fr = sp.displayFrame ? sp.displayFrame() : (sp.getDisplayFrame ? sp.getDisplayFrame() : null); how = 'displayFrame'; } catch (e7) {}
+                }
+            }
+        } catch (e8) {}
+        loadLog(name, fr ? ('OK ' + how + ' ' + w + 'x' + h) : ('GAGAL file=' + exist + ' ' + w + 'x' + h));
+        return fr;
+    }
+    function ensureFrame(name, fallbackName, tryFile) {
+        try {
+            var cache = sfcache();
+            var baseOf = function (n) { return String(n).replace(/^.*\//, ''); };
+            var existing = cache.getSpriteFrame(name);
+            if (existing && !frameFb[name]) { if (tryFile) loadLog(name, 'SUDAH ADA di cache (dipakai apa adanya)'); frameDone[name] = true; return; }
+            if (frameDone[name] && !frameFb[name]) return;
+            var frame = null, fromFile = false;
+            // file asli dicoba dulu; kalau sebelumnya hanya frame pengganti, coba lagi (maks 30x) sampai file bisa dimuat
+            // file asli dicoba terus (jeda minimal 250 ms antar percobaan gagal), tanpa batas jumlah
+            var nowT = Date.now();
+            if (tryFile && (!fbTries[name] || nowT - fbTries[name] >= 250)) {
+                frame = loadFrameFromFile(name);
+                if (frame) { fromFile = true; fbTries[name] = 0; } else { fbTries[name] = nowT; }
+            }
+            if (!frame && existing) return;   // sudah ada frame pengganti, file belum bisa dimuat
+            // frame yang punya file asli (skill SR, bintang): JANGAN pasang pengganti UR; tunggu sampai file bisa dimuat (perilaku awal)
+            if (!frame && tryFile) return;
+            // atlas (plist) menyimpan nama frame TANPA folder ('quality_merge_UR.png'), jadi coba juga nama dasarnya
+            if (!frame) frame = cache.getSpriteFrame(fallbackName) || cache.getSpriteFrame(baseOf(fallbackName));
+            if (frame) {
+                if (existing) { try { cache.removeSpriteFrameByName(name); } catch (e4) {} }
+                cache.addSpriteFrame(frame, name);
+                try { if (!cache.getSpriteFrame(baseOf(name))) cache.addSpriteFrame(frame, baseOf(name)); } catch (e3) {}
+                if (fromFile) { frameDone[name] = true; frameFb[name] = false; } else if (tryFile) { frameFb[name] = true; } else { frameDone[name] = true; }
+            }
+        } catch (e) { loadLog(name, 'ERROR ' + e); }
+    }
+    // semua nama frame bertingkat kualitas yang dipakai client; SR (9) memakai frame UR (8) sebagai cadangan
+    var SR_FRAMES = [
+        ['image/iicon/quality_skill_SR.png', 'image/iicon/quality_skill_UR.png', true],
+        ['image/iicon/quality_xx_9.png', 'image/iicon/quality_xx_8.png', true],
+        ['image/iicon/quality_merge_SR.png', 'image/iicon/quality_merge_UR.png'],
+        ['image/iicon/quality_item_SR.png', 'image/iicon/quality_item_UR.png'],
+        ['image/iicon/quality_equip_SR.png', 'image/iicon/quality_equip_UR.png'],
+        ['image/iicon/quality_equip_premium_SR.png', 'image/iicon/quality_equip_premium_UR.png'],
+        ['image/iicon/quality_skill_premium_SR.png', 'image/iicon/quality_skill_premium_UR.png'],
+        ['image/iicon/q_SR.png', 'image/iicon/q_UR.png'],
+        ['image/iRGB32/quality_bar_9.png', 'image/iRGB32/quality_bar_8.png']
+    ];
+    function ensureSRFrame() {
+        for (var i = 0; i < SR_FRAMES.length; i++) ensureFrame(SR_FRAMES[i][0], SR_FRAMES[i][1], SR_FRAMES[i][2]);
+    }
+    function ensureList() {
+        try {
+            // layar skill membaca qualityIconlist[kualitas] langsung dan memakai length-1 sebagai kualitas maksimum -> SR harus ada di list
+            if (typeof qualityIconlist !== 'undefined' && qualityIconlist.indexOf('SR') < 0) qualityIconlist.push('SR');
+        } catch (e) {}
+        // warna teks per kualitas (indeks 9 sebelumnya undefined -> setColor(undefined) = 'Error processing arguments')
+        try {
+            var gold = cc.c3b(255, 105, 60);   // oranye-merah (SR, teks)
+            if (typeof qualityTipCol !== 'undefined' && !qualityTipCol[9]) qualityTipCol[9] = gold;
+            if (typeof qualityCol !== 'undefined' && !qualityCol[9]) qualityCol[9] = gold;
+        } catch (e2) {}
+        ensureSRFrame();
+        try {
+            var cp = Config.prototype, ogq = cp.getQualityIcon;
+            if (ogq && !cp.__nhSRq) {
+                cp.__nhSRq = true;
+                cp.getQualityIcon = function (q) {
+                    if (parseInt(q, 10) === 9) return 'SR';
+                    return ogq.apply(this, arguments);
+                };
+            }
+        } catch (e4) {}
+    }
+    function ensureRef() {
+        try {
+            var o = Config.getInstance().qualityRefObject;
+            if (o) for (var qi = 1; qi <= 9; qi++) { var qe = o[qi]; if (qe && qe.mergeShow === undefined) qe.mergeShow = 0; if (qe && qe.mergeRate === undefined) qe.mergeRate = 0; }
+            if (o && !o[9] && o[8]) {
+                var c = {}, k;
+                for (k in o[8]) c[k] = o[8][k];
+                c.id = 9; c.spV = SR_SPV.split('|'); c.sp = SR_SPV.split('|');  // client memakai ARRAY (hasil split '|'), bukan string
+                // non-enumerable: Object.keys(qualityRefObject).length = jumlah kualitas dipakai loop Merging/Costume
+                Object.defineProperty(o, 9, { value: c, enumerable: false, writable: true, configurable: true });
+            }
+        } catch (e) {}
+    }
+    try {
+        ensureList(); ensureRef();
+        // baris SR harus ada SEGERA setelah tabel QualityRef dimuat (semua layar skill membaca qualityRefObject[9] langsung)
+        try {
+            var cpp = Config.prototype, opq = cpp.processQualityRef;
+            if (opq && !cpp.__nhSRp) {
+                cpp.__nhSRp = true;
+                cpp.processQualityRef = function () {
+                    var r = opq.apply(this, arguments);
+                    ensureRef();
+                    return r;
+                };
+            }
+        } catch (e5) {}
+        try {
+            var gtp = GameTools.prototype, ogsf = gtp.getSpriteFrame;
+            if (ogsf && !gtp.__nhSR) {
+                gtp.__nhSR = true;
+                gtp.getSpriteFrame = function (name) {
+                    if (typeof name === 'string' && /quality_(skill|xx)_(SR|9)\.png$/.test(name)) {
+                        for (var fk in frameFb) if (frameFb[fk]) { ensureSRFrame(); break; }
+                    }
+                    var f = ogsf.apply(this, arguments);
+                    if (!f && typeof name === 'string' && /_SR\.png$|quality_xx_9\.png$|quality_bar_9\.png$/.test(name)) {
+                        ensureSRFrame();
+                        f = ogsf.apply(this, arguments);
+                        if (!f) {
+                            // frame UR dipinjam lewat fungsi game sendiri supaya pemanggil TIDAK PERNAH menerima null (halaman Merging/Costume gagal bila null)
+                            var alt = name.replace(/_SR\.png$/, '_UR.png').replace(/quality_xx_9\.png$/, 'quality_xx_8.png').replace(/quality_bar_9\.png$/, 'quality_bar_8.png');
+                            f = ogsf.call(this, alt);
+                            // hanya gambar yang TIDAK punya file asli yang disimpan permanen; skill SR & bintang dicoba lagi tiap diminta
+                            if (f && !/quality_skill_SR\.png$|quality_xx_9\.png$/.test(name)) { try { sfcache().addSpriteFrame(f, name); } catch (e6) {} }
+                        }
+                    }
+                    if (!f && typeof name === 'string' && /quality|merge|costume/i.test(name)) {
+                        gtMiss = gtMiss || {};
+                        if (!gtMiss[name] && Object.keys(gtMiss).length < 30) { gtMiss[name] = 1; try { if (typeof log === 'function') log('NH_FRAME_MISS ' + name); } catch (e7) {} }
+                    }
+                    return f;
+                };
+            }
+        } catch (e3) {}
+        if (typeof RoleData === 'undefined' || !RoleData.prototype || !RoleData.prototype.getNinSkillQualityAndStar) return;
+        var orig = RoleData.prototype.getNinSkillQualityAndStar;
+        RoleData.prototype.getNinSkillQualityAndStar = function (hid, type, idx) {
+            ensureList(); ensureRef();
+            var r = orig.apply(this, arguments);
+            try {
+                if (!r || r.quality !== 8) return r;
+                var hero = this.heros && this.heros[hid];
+                var key = type + '-' + idx;
+                var steps = (hero && hero.sstar && hero.sstar[key]) || 0;
+                var sid = this.getSkillId(hid, type, idx);
+                var sk = Config.getInstance().skillObject[sid];
+                if (!sk) return r;
+                var q = parseInt(sk.quality + steps / 4);
+                if (q > MAXQ) q = MAXQ;
+                if (q <= 8) return r;
+                return { quality: q, star: steps % 4 };
+            } catch (e) { return r; }
+        };
+    } catch (e) { try { cc.log('skillSR ' + e); } catch (_) {} }
+})();
+
+
+// ═════════════════════════════════════════════════════════════════
+// NH RANK PODIUM — daftar ranking gaya podium (Option B)
+//   • 3 pemain teratas tampil sebagai kartu podium (juara 1 paling tinggi di tengah) di atas daftar.
+//   • Daftar di bawah dimulai dari peringkat 4 (nomor peringkat tetap benar).
+//   • Berlaku untuk keempat tab (Combat power / Stage / Senior ninja Trial / Level).
+//   • Semua dibungkus try/catch: bila gagal, daftar kembali normal.
+// Sintaks ES5 saja (SpiderMonkey 22).
+// ═════════════════════════════════════════════════════════════════
+(function installRankPodium() {
+    var NH_RANK_PODIUM = true;
+    if (!NH_RANK_PODIUM || typeof PaihangbangScene === 'undefined' || typeof TableViewLabel === 'undefined' ||
+        typeof PaihangbangCell === 'undefined' || PaihangbangScene.prototype.__nhPodium) return;
+    PaihangbangScene.prototype.__nhPodium = true;
+
+    var PODH = 208;                       // tinggi area podium
+    var HEIGHTS = [202, 188, 174];        // tinggi kartu: juara 1, 2, 3
+    var ACCENT = [[255, 196, 48], [160, 178, 202], [205, 136, 84]];
+    var NAVY = cc.c3b(15, 47, 92);
+    var LINE = [126, 176, 226], FILL = [233, 244, 252];
+    var EDGE = [[232, 178, 56], [150, 168, 194], [196, 128, 78]];
+    var PLATE = [[255, 221, 120], [214, 223, 236], [238, 183, 138]];
+
+    function podiumCount(vl) {
+        var n = vl && vl.list && vl.list.length ? vl.list.length : 0;
+        return n > 3 ? 3 : n;
+    }
+
+    function layer(parent, rgb, x, y, w, h, z) {
+        var l = cc.LayerColor.create(cc.c4b(rgb[0], rgb[1], rgb[2], 255), w, h);
+        l.setPosition(cc.p(x, y));
+        parent.addChild(l, z || 0);
+        return l;
+    }
+
+    // sprite PNG @2x (anchor kiri-bawah, skala 0.5); false bila file tidak ada
+    function sprite(parent, file, x, y, z) {
+        try {
+            var sp = cc.Sprite.create('image/hl/' + file);
+            if (!sp || !(sp.getContentSize().width > 0)) return false;
+            sp.setAnchorPoint(cc.p(0, 0));
+            sp.setScale(0.5);
+            sp.setPosition(cc.p(x, y));
+            parent.addChild(sp, z);
+            return true;
+        } catch (e) { return false; }
+    }
+
+    function buildCard(vl, holder, row, rankIdx, cx, cw, h) {
+        var card = cc.Node.create();
+        card.setPosition(cc.p(cx - cw / 2, 0));
+        holder.addChild(card, 1);
+        var a = ACCENT[rankIdx];
+        if (!sprite(card, 'rank_card_' + (rankIdx + 1) + '.png', 0, 0, 0)) {
+            layer(card, EDGE[rankIdx], 0, 0, cw, h, 0);
+            layer(card, FILL, 2, 2, cw - 4, h - 4, 1);
+            layer(card, a, 2, h - 8, cw - 4, 6, 2);
+        }
+
+        var c = new PaihangbangCell();
+        c.buildUI();
+        try { c.target = vl.target; } catch (e) { }
+        c.updata(row, rankIdx);
+        card.addChild(c, 5);
+        try { (vl.__nhCards = vl.__nhCards || []).push({ c: c, card: card, w: cw, h: h }); } catch (e) { }
+        var box = c.box, ctl = box && box.controller;
+        var nm = ctl && ctl.nameTF2, tl = ctl && ctl.tal2;
+
+        // sembunyikan latar/garis pemisah bawaan baris
+        var ch = box.getChildren ? box.getChildren() : [];
+        for (var i = 0; i < ch.length; i++) {
+            var k = ch[i];
+            if (k === nm || k === tl || k === c.__nhEmbBanner) continue;
+            try { k.setVisible(false); } catch (e) { }
+        }
+        var mid = cw / 2;
+        if (c.idxImg) { try { c.idxImg.setVisible(false); } catch (e) { } }
+        try {   // medali baru (emas / perak / perunggu) di sudut kiri atas kartu
+            var md = cc.Sprite.create('image/hl/rank_medal_' + (rankIdx + 1) + '.png');
+            if (md && md.getContentSize().width > 0) {
+                md.setScale(0.62);
+                md.setPosition(cc.p(36, h - 36));
+                card.addChild(md, 8);
+            }
+        } catch (e) { }
+        if (c.roleHeadBox) { c.roleHeadBox.setPosition(cc.p(mid, h - 66)); c.roleHeadBox.setScale(1); }
+        var ny = h - 118;
+        if (nm) {
+            nm.setAnchorPoint(cc.p(0.5, 0.5));
+            nm.setPosition(cc.p(mid - 8, ny));
+            nm.setScale(1);
+            var nw = nm.getContentSize().width, maxw = cw - 64;
+            if (nw > maxw) nm.setScale(maxw / nw);
+            nm.setColor(NAVY);
+            if (c.__nhEmbBanner) { try { c.__nhEmbBanner.setVisible(false); } catch (e) { } }
+            if (c.__nhEmbIcon) { try { c.__nhEmbIcon.setVisible(false); } catch (e) { } }
+            if (!sprite(card, 'rank_plate_' + (rankIdx + 1) + '.png', 7, ny - 16, 3)) layer(card, PLATE[rankIdx], 7, ny - 16, cw - 14, 32, 3);
+            try {   // emblem juara (mahkota / bintang / perisai) di ujung kanan pelat nama
+                var ic = cc.Sprite.create('image/hl/rank_emblem_' + (rankIdx + 1) + '.png');
+                if (ic && ic.getContentSize().width > 0) {
+                    ic.setScale(26 / ic.getContentSize().width);
+                    ic.setPosition(cc.p(cw - 7 - 17, ny));
+                    card.addChild(ic, 6);
+                }
+            } catch (e) { }
+        }
+        if (tl) {
+            tl.setAnchorPoint(cc.p(0.5, 0.5));
+            tl.setScale(0.82);
+            var tw = tl.getContentSize().width * 0.82, lw = c.logoImage ? 29 : 0, gp = 6;
+            if (tw + lw + gp > cw - 14) tl.setScale(0.82 * (cw - 14 - lw - gp) / tw);
+            var sw = tw * tl.getScale() / 0.82, vy = h - 152 < 20 ? 20 : h - 152;
+            var start = mid - (lw + gp + sw) / 2;
+            tl.setPosition(cc.p(start + lw + gp + sw / 2, vy));
+            if (c.logoImage) {
+                c.logoImage.setScale(0.6);
+                c.logoImage.setPosition(cc.p(start + lw / 2, vy));
+            }
+        }
+    }
+
+    function rebuild(vl) {
+        var scene = vl.__nhScene, parent = vl.getParent();
+        if (!parent || !vl.__nhBase) return;
+        if (vl.__nhHolder) { try { vl.__nhHolder.removeFromParent(true); } catch (e) { } vl.__nhHolder = null; }
+        vl.__nhCards = [];
+        var n = podiumCount(vl);
+        if (n <= 0) return;
+        var W = 568, H = vl.__nhBase.h;
+        var holder = cc.Node.create();
+        holder.setPosition(cc.p(vl.getPositionX(), vl.getPositionY() + H - PODH));
+        parent.addChild(holder, vl.getZOrder() + 1);
+        vl.__nhHolder = holder;
+        var cw = Math.floor((W - 16) / 3), gap = 8;
+        var cxs = [W / 2, W / 2 - cw - gap, W / 2 + cw + gap];   // juara 1 tengah, 2 kiri, 3 kanan
+        for (var i = 0; i < n; i++) {
+            try { buildCard(vl, holder, vl.list[i], i, cxs[i], cw, HEIGHTS[i]); } catch (e) { try { cc.log('podium ' + e); } catch (_) { } }
+        }
+    }
+
+    function hook(scene) {
+        var vl = scene.viewLabel;
+        if (!vl || vl.__nhPodium) return;
+        var tv = vl.tableView;
+        if (!tv) return;
+        vl.__nhPodium = true;
+        vl.__nhScene = scene;
+        var origSet = tv.setViewSize;
+        tv.setViewSize = function (sz) {
+            vl.__nhBase = { w: sz.width, h: sz.height };
+            return origSet.call(tv, cc.size(sz.width, sz.height - PODH));
+        };
+        try {
+            var cur = tv.getViewSize();
+            if (cur && cur.width > 0) tv.setViewSize(cur);
+        } catch (e) { }
+        vl.numberOfCellsInTableView = function () {
+            var len = vl.list && vl.list.length ? vl.list.length : 0;
+            var skip = podiumCount(vl);
+            return len > skip ? len - skip : 0;
+        };
+        var origCell = TableViewLabel.prototype.tableCellAtIndex;
+        vl.tableCellAtIndex = function (table, idx) {
+            return origCell.call(vl, table, idx + podiumCount(vl));
+        };
+        var origRefresh = TableViewLabel.prototype.refresh;
+        vl.refresh = function () {
+            var r = origRefresh.apply(vl, arguments);
+            try { rebuild(vl); } catch (e) { try { cc.log('podium rebuild ' + e); } catch (_) { } }
+            return r;
+        };
+    }
+
+    // Kartu podium bukan sel tabel -> klik tidak otomatis membuka info pemain. Sambungkan manual:
+    // ketukan (bukan geser) di atas kartu memanggil callback baris yang sama (table_call_fun(key)).
+    var oTB = PaihangbangScene.prototype.onTouchesBegan, oTE = PaihangbangScene.prototype.onTouchesEnded;
+    function podHit(scene, p) {
+        var vl = scene.viewLabel, cs = vl && vl.__nhCards, i, o, a, b;
+        if (!cs) return null;
+        for (i = 0; i < cs.length; i++) {
+            o = cs[i];
+            try {
+                a = o.card.convertToWorldSpace(cc.p(0, 0)); b = o.card.convertToWorldSpace(cc.p(o.w, o.h));
+                if (p.x >= Math.min(a.x, b.x) && p.x <= Math.max(a.x, b.x) && p.y >= Math.min(a.y, b.y) && p.y <= Math.max(a.y, b.y)) return o;
+            } catch (e) { }
+        }
+        return null;
+    }
+    if (typeof oTB === 'function') PaihangbangScene.prototype.onTouchesBegan = function (touches) {
+        try { var t = touches && touches[0]; if (t) this.__nhPodDown = t.getLocation(); } catch (e) { }
+        return oTB.apply(this, arguments);
+    };
+    if (typeof oTE === 'function') PaihangbangScene.prototype.onTouchesEnded = function (touches) {
+        var r = oTE.apply(this, arguments);
+        try {
+            var t = touches && touches[0], d = this.__nhPodDown;
+            this.__nhPodDown = null;
+            if (t && d) {
+                var p = t.getLocation();
+                if (Math.abs(p.x - d.x) < 12 && Math.abs(p.y - d.y) < 12) {
+                    var o = podHit(this, p);
+                    if (o && o.c && o.c.key && typeof this.table_call_fun === 'function') this.table_call_fun(o.c.key);
+                }
+            }
+        } catch (e) { try { cc.log('podium tap ' + e); } catch (_) { } }
+        return r;
+    };
+
+    var baseCreate = PaihangbangScene.prototype.createTable;
+    PaihangbangScene.prototype.createTable = function () {
+        var r = baseCreate.apply(this, arguments);
+        try { hook(this); } catch (e) { try { cc.log('podium hook ' + e); } catch (_) { } }
+        return r;
+    };
+}());
+
+
+// ═════════════════════════════════════════════════════════════════
+// NH TEAM POWER — angka combat power pada panel Team memakai teks navy (cocok dengan pill terang)
+// Sintaks ES5 saja (SpiderMonkey 22).
+// ═════════════════════════════════════════════════════════════════
+(function installTeamPowerLabel() {
+    if (typeof BuZhenScene === 'undefined' || !BuZhenScene.prototype || BuZhenScene.prototype.__nhTeamPower) return;
+    BuZhenScene.prototype.__nhTeamPower = true;
+    var base = BuZhenScene.prototype.updatePower;
+    BuZhenScene.prototype.updatePower = function () {
+        var r = base.apply(this, arguments);
+        try {
+            if (this.powerImg) this.powerImg.setVisible(false);
+            var v = RoleData.getInstance().getAllPower();
+            var bg = this.powerBg, par = bg && bg.getParent();
+            if (!par) return r;
+            if (!this.__nhPowerLbl) {
+                var lbl = cc.LabelTTF.create(String(v), 'Helvetica', 36);
+                lbl.setColor(cc.c3b(15, 47, 92));
+                par.addChild(lbl, 20);
+                this.__nhPowerLbl = lbl;
+            } else {
+                this.__nhPowerLbl.setString(String(v));
+            }
+            var p = bg.getPosition();
+            this.__nhPowerLbl.setPosition(cc.p(p.x + 28, p.y));
+        } catch (e) { try { cc.log('teamPower ' + e); } catch (_) { } }
+        return r;
+    };
+}());
+
+// ===== Info bonus rate gacha di panel upgrade Ninja Hut (id 1) & Special Claw Crane (id 17) =====
+// Mengganti baris "Duration" dengan "Gacha Bonus: +X%". Angka harus SAMA dengan levelBonus di server
+// (config/gacha.levelBonus, default perLevel 0.03 / maxMult 1.6). Ubah di sini kalau di server diubah.
+(function () {
+    var PER_LEVEL = 0.03, MAX_MULT = 1.6, GACHA_BUILDINGS = { 1: true, 17: true };
+    function bonusPct(lv) {
+        var m = Math.min(MAX_MULT, 1 + PER_LEVEL * Math.max(0, lv - 1));
+        return Math.round((m - 1) * 100);
+    }
+    if (typeof UpgradeInterface === 'undefined' || !UpgradeInterface.prototype.onChangeBuildData ||
+        UpgradeInterface.prototype.__nhGachaInfo) return;
+    var orig = UpgradeInterface.prototype.onChangeBuildData;
+    UpgradeInterface.prototype.onChangeBuildData = function (a) {
+        var r = orig.apply(this, arguments);
+        try {
+            if (GACHA_BUILDINGS[this.buildingID] && this.cTF1 && this.uTF1) {
+                var lv = parseInt(BuildData.getInstance().getLv(this.buildingID), 10) || 1;
+                this.cTF1.setString('Gacha Bonus: +' + bonusPct(lv) + '%');
+                this.uTF1.setString(a === -1 ? 'Gacha Bonus: MAX' : 'Gacha Bonus: +' + bonusPct(lv + 1) + '%');
+                this.cTF1.setVisible(true);
+                this.uTF1.setVisible(true);
+            }
+        } catch (e) { try { cc.log('gachaInfo ' + e); } catch (_) { } }
+        return r;
+    };
+    UpgradeInterface.prototype.__nhGachaInfo = true;
+}());
+
+// ===== Perbaikan layar Laboratory (Skill Transfer): getFuncCost tidak boleh undefined =====
+// Log: recovered-runtime.js:328867 TypeError: __v2 is undefined (membaca .count dari getFuncCost). Error ini memutus refresh
+// layar sehingga kolom skill donor hanya terisi 1 & tabung donor pucat. Index di luar daftar -> pakai entri terakhir / 0.
+(function () {
+    if (typeof BuildData === 'undefined' || !BuildData.prototype.getFuncCost || BuildData.prototype.__nhFuncCostFix) return;
+    var orig = BuildData.prototype.getFuncCost, warned = {};
+    BuildData.prototype.getFuncCost = function (id, i) {
+        var r;
+        try { r = orig.apply(this, arguments); } catch (e) { r = undefined; }
+        if (r) return r;
+        var tag = id + ':' + i;
+        if (!warned[tag]) { warned[tag] = true; try { cc.log('NH_LABFIX getFuncCost kosong id=' + id + ' idx=' + i); } catch (_) { } }
+        var list = null;
+        try { var b = Config.getInstance().buildingObject[id]; list = b && b.funcCost; } catch (e2) { }
+        if (list && list.length) {
+            var k = Math.min(Math.max(0, parseInt(i, 10) || 0), list.length - 1);
+            return list[k] || list[list.length - 1];
+        }
+        return { count: 0 };
+    };
+    BuildData.prototype.__nhFuncCostFix = true;
+}());
+// ===== Background layar login/pilih server: dikunci ke tengah di SEMUA scene (LoginScene & MainScene) =====
+// Hasil analisis video: scene login muncul dengan background tergeser ~128px ke kiri (0.8 dtk), lalu melompat ke tengah.
+// Di sini sprite background besar (>=1100x640) dicari di scene dan posisi X-nya dikunci ke tengah layar tiap 0.05 dtk.
+(function () {
+    var NUDGE = 0.015;   // fraksi lebar layar; geser kecil ke kiri supaya judul tidak mepet panel server (0 = tepat tengah)
+    function findBg(node, depth) {
+        var best = null, bw = 0;
+        try {
+            var kids = node.getChildren();
+            for (var i = 0; i < kids.length; i++) {
+                var k = kids[i], sz = k.getContentSize ? k.getContentSize() : null;
+                if (sz && typeof k.getTexture === 'function' && sz.width >= 1100 && sz.height >= 640 && sz.width > bw) { best = k; bw = sz.width; }
+                if (depth > 0) { var c = findBg(k, depth - 1); if (c && c.getContentSize().width > bw) { best = c; bw = c.getContentSize().width; } }
+            }
+        } catch (e) { }
+        return best;
+    }
+    function center(spr) {
+        try {
+            var p = spr.getParent(); if (!p) return;
+            var ws = cc.director.getWinSize(), ap = spr.getAnchorPoint(), w = spr.getContentSize().width * spr.getScaleX();
+            var tx = p.convertToNodeSpace(cc.p(ws.width * (0.5 - NUDGE), 0)).x + (ap.x - 0.5) * w;
+            if (Math.abs(spr.getPositionX() - tx) > 0.5) spr.setPositionX(tx);
+        } catch (e) { }
+    }
+    function install(cls, name) {
+        if (typeof cls === 'undefined' || !cls.prototype || !cls.prototype.onDidLoadFromCCB || cls.prototype.__nhBgCenter2) return;
+        var orig = cls.prototype.onDidLoadFromCCB;
+        cls.prototype.onDidLoadFromCCB = function () {
+            var r = orig.apply(this, arguments);
+            try {
+                var self = this, tick = function () { var s = findBg(self, 4); if (s) center(s); };
+                tick();
+                this.schedule(tick, 0.05);
+            } catch (e) { try { cc.log('NH_BGCENTER ' + name + ' ' + e); } catch (_) { } }
+            return r;
+        };
+        cls.prototype.__nhBgCenter2 = true;
+    }
+    install(typeof LoginScene !== 'undefined' ? LoginScene : undefined, 'LoginScene');
+    install(typeof MainScene !== 'undefined' ? MainScene : undefined, 'MainScene');
+}());
+
+// ═════════════════════════════════════════════════════════════════════════════
+// WEEKLY MISSIONS — Misi Mingguan (3 misi), kotak "Weekly" di menu hamburger + panel.
+//   • Masuk lewat menu hamburger (kotak "Weekly" setelah Bounty; ikon image/hl/ic_weekly.png). Bila ikon belum ada -> tombol melayang cadangan.
+//   • Server (weekly.js) menyimpan progres & hadiah; klien hanya menampilkan.
+//   • Kirim:  weeklyOpen {}  (muat data)   weeklyClaim { id }  (klaim hadiah misi)
+//   • Terima: key `weekly` { resetIn, items:[{id,cur,target,gold,claimed}] }   `weeklyResult` { res, msg }
+// Seluruh UI digambar lewat kode (tanpa file gambar). Sintaks ES5 saja (SpiderMonkey 22), semua dibungkus try/catch.
+// Matikan fitur: ubah NH_WEEKLY_ON jadi false.
+// ═════════════════════════════════════════════════════════════════════════════
+(function installWeeklyMissions() {
+    'use strict';
+    var NH_WEEKLY_ON = true;
+    if (!NH_WEEKLY_ON || typeof HomeScene === 'undefined' || !HomeScene.prototype || HomeScene.prototype.__nhWeekly ||
+        typeof GameConnection === 'undefined') return;
+
+    var Z_BTN = 99990, Z_PANEL = 99995;
+    var TITLES = {
+        village: ['Village Adventure', 'Clear Adventure stages (sweeps count)'],
+        login:   ['Weekly Login', 'Stay online, minutes add up over the week'],
+        beast:   ['Beast Hunter', 'Join Tailed Beast events (counts once per event)']
+    };
+    var UNITS = { login: ' min' };
+    var ORDER = ['village', 'login', 'beast'];
+    var S = { data: null, got: 0, panel: null, btn: null, claiming: {}, down: null };
+
+    function dir() { return cc.Director.getInstance(); }
+    function WS() { return dir().getWinSize(); }
+    function scene() { try { return dir().getRunningScene(); } catch (e) { return null; } }
+    function toast(t) { try { PromptBox.getInstance().updataTxt(t); } catch (e) { } }
+    function click() { try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) { } }
+    function K() { var k = WS().height / 640; return k < 0.8 ? 0.8 : (k > 2 ? 2 : k); }
+    function box(r, g, b, a, w, h, x, y) {                       // x,y = pojok kiri-bawah
+        var n = cc.LayerColor.create(cc.c4b(r, g, b, a), w, h); n.setPosition(cc.p(x, y)); return n;
+    }
+    function lbl(txt, size, col, x, y, ax, ay) {
+        var l = cc.LabelTTF.create(String(txt), 'Arial', Math.round(size * K()));
+        l.setColor(col || cc.c3b(255, 255, 255)); l.setAnchorPoint(cc.p(ax == null ? 0.5 : ax, ay == null ? 0.5 : ay)); l.setPosition(cc.p(x, y));
+        return l;
+    }
+    function num(n) { n = Math.floor(Number(n) || 0); var s = String(n), o = ''; while (s.length > 3) { o = ',' + s.slice(-3) + o; s = s.slice(0, -3); } return s + o; }
+    function left(sec) {
+        sec = Math.max(0, Math.floor(Number(sec) || 0));
+        var d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+        return d > 0 ? d + 'd ' + h + 'h' : (h > 0 ? h + 'h ' + m + 'm' : m + 'm');
+    }
+    function claimable() {
+        var it = S.data && S.data.items;
+        if (!it) return false;
+        for (var i = 0; i < it.length; i++) if (!it[i].claimed && it[i].cur >= it[i].target) return true;
+        return false;
+    }
+    function ask() { try { GameConnection.send('weeklyOpen', {}); } catch (e) { } }
+
+    // ── jawaban server ───────────────────────────────────────────────────────
+    var prevHandle = GameConnection.handleGameCommand;
+    if (typeof prevHandle === 'function') {
+        GameConnection.handleGameCommand = function (key, value) {
+            if (key === 'weekly') {
+                try {
+                    S.data = value; S.got = Date.now();
+                    paintDot();
+                    try { if (GameConnection.nhWeeklyChanged) GameConnection.nhWeeklyChanged(); } catch (e) { }
+                    if (S.panel && S.panel.getParent()) render();
+                } catch (e) { try { log('NH_WEEKLY handle ' + e); } catch (_) { } }
+                return;
+            }
+            if (key === 'weeklyResult') {
+                try { S.claiming = {}; if (value && value.msg) toast(value.msg); } catch (e) { }
+                return;
+            }
+            return prevHandle.apply(this, arguments);
+        };
+    }
+
+    // ── tombol di desa ───────────────────────────────────────────────────────
+    function menuIconOk() { return true; }                          // tile Weekly sudah digabung ke Mission -> tombol melayang tidak dipakai
+    GameConnection.nhWeeklyClaimable = function () { return claimable(); };
+    function btnSize() { var w = WS(); return { w: Math.round(w.width * 0.095), h: Math.round(w.height * 0.058) }; }
+    function paintDot() {
+        try {
+            if (!S.btn || !S.btn.getParent()) return;
+            if (S.btn.__dot) S.btn.__dot.setVisible(claimable());
+        } catch (e) { }
+    }
+    var C = { dark: [58, 32, 12], wood: [146, 92, 42], woodHi: [172, 112, 56], green: [38, 88, 50], gold: [255, 226, 130], goldLine: [250, 200, 80],
+        parch: [230, 206, 150], ink: [74, 46, 20], inkSoft: [128, 92, 52], cream: [255, 240, 205], orange: [232, 96, 40], orangeHi: [250, 156, 76],
+        grey: [150, 134, 108], done: [106, 160, 84], red: [200, 60, 50] };
+    function rgb(a) { return cc.c3b(a[0], a[1], a[2]); }
+    function fill(L, a, al, w, h, x, y, z) { L.addChild(box(a[0], a[1], a[2], al, w, h, x, y), z); }
+    function frame(L, x, y, w, h, border, inner, z) { fill(L, border, 255, w, h, x, y, z); fill(L, inner, 255, w - 4, h - 4, x + 2, y + 2, z + 1); }
+    function shadow(L, txt, size, col, x, y, ax, ay, z) {            // teks dengan bayangan hitam tipis
+        L.addChild(lbl(txt, size, cc.c3b(0, 0, 0), x + 1, y - 1, ax, ay), z);
+        L.addChild(lbl(txt, size, rgb(col), x, y, ax, ay), z + 1);
+    }
+    function buildButton(host) {
+        var ws = WS(), sz = btnSize(), n = cc.Node.create();
+        n.setPosition(cc.p(ws.width * 0.052, ws.height * 0.64));
+        var x = -sz.w / 2, y = -sz.h / 2;
+        n.addChild(box(0, 0, 0, 110, sz.w + 6, sz.h + 6, x - 3, y - 3), 0);
+        n.addChild(box(C.goldLine[0], C.goldLine[1], C.goldLine[2], 255, sz.w + 2, sz.h + 2, x - 1, y - 1), 1);
+        n.addChild(box(C.dark[0], C.dark[1], C.dark[2], 255, sz.w, sz.h, x, y), 2);
+        n.addChild(box(C.wood[0], C.wood[1], C.wood[2], 255, sz.w - 4, sz.h - 4, x + 2, y + 2), 3);
+        n.addChild(box(255, 255, 255, 40, sz.w - 4, Math.round((sz.h - 4) * 0.45), x + 2, y + 2 + Math.round((sz.h - 4) * 0.55)), 4);
+        n.addChild(lbl('WEEKLY', 17, cc.c3b(0, 0, 0), 1, -1), 5);
+        n.addChild(lbl('WEEKLY', 17, rgb(C.cream), 0, 0), 6);
+        var ds = Math.round(sz.h * 0.34);
+        var dot = box(C.red[0], C.red[1], C.red[2], 255, ds, ds, sz.w / 2 - Math.round(ds * 0.7), sz.h / 2 - Math.round(ds * 0.7));
+        dot.setVisible(false); n.addChild(dot, 7);
+        n.__dot = dot; n.__sz = sz;
+        host.addChild(n, Z_BTN);
+        return n;
+    }
+    function hitBtn(t) {
+        var n = S.btn;
+        if (!n || !n.getParent() || !t) return false;
+        var p = n.convertToNodeSpace(t.getLocation()), sz = n.__sz;
+        return p.x >= -sz.w / 2 && p.x <= sz.w / 2 && p.y >= -sz.h / 2 && p.y <= sz.h / 2;
+    }
+
+    // ── panel ────────────────────────────────────────────────────────────────
+    function closePanel() {
+        try { if (S.panel && S.panel.getParent()) S.panel.removeFromParent(true); } catch (e) { }
+        S.panel = null;
+    }
+    function clearAll(L) { try { L.removeAllChildren(true); } catch (e) { try { L.removeAllChildrenWithCleanup(true); } catch (e2) { } } L.btns = []; }
+    // ── tampilan ala Mail: panel biru muda bulat, kartu putih, tombol pil biru/abu ─────────
+    var M = { navy: [30, 52, 96], soft: [96, 124, 168], gold: [206, 116, 0], white: [255, 255, 255], greyTx: [112, 124, 148] };
+    var PIC = 'image/hl/';
+    var IMG_OK = null;
+    function imgOk() {                                                // gambar wk_*.png sudah ada di folder data?
+        if (IMG_OK !== null) return IMG_OK;
+        try {
+            var fu = cc.FileUtils.getInstance(), p = PIC + 'wk_panel.png';
+            if (typeof fu.fullPathForFilename === 'function') {
+                var fp = String(fu.fullPathForFilename(p));
+                if (fp.charAt(0) === '/') { IMG_OK = !!fu.isFileExist(fp); return IMG_OK; }
+            }
+            IMG_OK = typeof fu.isFileExist === 'function' ? !!fu.isFileExist(p) : true;
+        } catch (e) { IMG_OK = true; }
+        return IMG_OK;
+    }
+    // gambar (w,h dalam satuan desain) diskalakan seragam; bila gambar tak ada -> kotak warna cadangan
+    function spr(L, file, w, h, x, y, z, s, fb) {
+        var n = null;
+        if (imgOk()) {
+            try {
+                n = cc.Sprite.create(PIC + file);
+                var cs = n.getContentSize();
+                if (!cs || !cs.width) n = null;
+                else { n.setAnchorPoint(cc.p(0, 0)); n.setScaleX(w * s / cs.width); n.setScaleY(h * s / cs.height); n.setPosition(cc.p(x, y)); }
+            } catch (e) { n = null; }
+        }
+        if (!n) { fb = fb || [200, 220, 245]; n = box(fb[0], fb[1], fb[2], 255, Math.round(w * s), Math.round(h * s), x, y); }
+        L.addChild(n, z);
+        return n;
+    }
+    function tx(L, txt, size, col, x, y, ax, ay, z, s) {               // teks, ukuran mengikuti skala panel
+        var l = cc.LabelTTF.create(String(txt), 'Arial', Math.max(8, Math.round(size * s)));
+        l.setColor(rgb(col)); l.setAnchorPoint(cc.p(ax == null ? 0.5 : ax, ay == null ? 0.5 : ay)); l.setPosition(cc.p(x, y));
+        L.addChild(l, z); return l;
+    }
+    function render() {
+        var L = S.panel;
+        if (!L) return;
+        clearAll(L);
+        var ws = WS(), pw = Math.round(Math.min(ws.width * 0.92, ws.height * 0.82 * 800 / 460)), s = pw / 800, ph = Math.round(460 * s);
+        var px = Math.round((ws.width - pw) / 2), py = Math.round((ws.height - ph) / 2);
+        L.__panel = { x: px, y: py, w: pw, h: ph };
+        function X(u) { return px + Math.round(u * s); }
+        function Y(u) { return py + Math.round(u * s); }
+        spr(L, 'wk_panel.png', 800, 460, px, py, 1, s, [214, 233, 250]);
+        // judul + pil "reset"
+        tx(L, 'Weekly Missions', 26, M.navy, X(400), Y(418), 0.5, 0.5, 5, s);
+        var data = S.data, resetIn = data ? Math.max(0, Number(data.resetIn) - Math.floor((Date.now() - S.got) / 1000)) : 0;
+        spr(L, 'wk_pill.png', 176, 34, X(26), Y(401), 4, s, [70, 170, 245]);
+        tx(L, data ? 'Reset in ' + left(resetIn) : 'Loading...', 15, M.white, X(26 + 88), Y(418), 0.5, 0.5, 6, s);
+        // tombol tutup
+        spr(L, 'wk_close.png', 46, 46, X(738), Y(395), 4, s, [40, 150, 240]);
+        L.btns.push({ x: X(738), y: Y(395), w: Math.round(46 * s), h: Math.round(46 * s), fn: closePanel });
+        if (!data || !data.items) { tx(L, 'Loading...', 22, M.soft, X(400), Y(200), 0.5, 0.5, 5, s); return; }
+
+        var byId = {}, i, it;
+        for (i = 0; i < data.items.length; i++) byId[data.items[i].id] = data.items[i];
+        for (i = 0; i < ORDER.length; i++) {
+            it = byId[ORDER[i]];
+            if (!it) continue;
+            var cu = 372 - 112 * (i + 1) - 8 * i, done = it.cur >= it.target, on = !it.claimed && done;     // cu = tepi bawah kartu (satuan)
+            var t = TITLES[it.id] || [it.id, ''];
+            spr(L, on ? 'wk_card_hi.png' : 'wk_card.png', 760, 112, X(20), Y(cu), 3, s, on ? [225, 245, 255] : [248, 252, 255]);
+            // tile nomor
+            spr(L, 'wk_tile.png', 64, 64, X(36), Y(cu + 24), 4, s, [214, 232, 250]);
+            tx(L, String(i + 1), 30, M.navy, X(68), Y(cu + 56), 0.5, 0.5, 5, s);
+            tx(L, t[0], 23, M.navy, X(116), Y(cu + 84), 0, 0.5, 5, s);
+            tx(L, t[1], 13, M.soft, X(116), Y(cu + 60), 0, 0.5, 5, s);
+            // bar progres
+            var ratio = Math.min(1, it.cur / Math.max(1, it.target)), fw = ratio * 320;
+            if (it.cur > 0 && fw < 18) fw = 18;
+            spr(L, 'wk_track.png', 320, 18, X(116), Y(cu + 18), 5, s, [196, 214, 236]);
+            if (fw > 0) spr(L, done ? 'wk_fill_done.png' : 'wk_fill.png', fw, 18, X(116), Y(cu + 18), 6, s, done ? [60, 184, 80] : [40, 150, 236]);
+            tx(L, num(it.cur) + ' / ' + num(it.target) + (UNITS[it.id] || ''), 12, M.navy, X(116 + 160), Y(cu + 27), 0.5, 0.5, 7, s);
+            // hadiah + tombol
+            tx(L, num(it.gold) + ' Gold', 19, M.gold, X(664), Y(cu + 86), 0.5, 0.5, 5, s);
+            var bimg, tcol, btxt;
+            if (it.claimed) { bimg = 'wk_btn_grey.png'; tcol = M.greyTx; btxt = 'Claimed'; }
+            else if (done) { bimg = 'wk_btn_blue.png'; tcol = M.white; btxt = 'Claim'; }
+            else { bimg = 'wk_btn_grey.png'; tcol = M.greyTx; btxt = 'Claim'; }
+            spr(L, bimg, 130, 42, X(599), Y(cu + 22), 5, s, on ? [40, 120, 235] : [190, 198, 212]);
+            tx(L, btxt, 18, tcol, X(664), Y(cu + 43), 0.5, 0.5, 6, s);
+            var rect = { x: X(599), y: Y(cu + 22), w: Math.round(130 * s), h: Math.round(42 * s) };
+            if (on) (function (id) { rect.fn = function () { claim(id); }; }(it.id));
+            else { rect.off = true; rect.msg = it.claimed ? 'Already claimed this week.' : 'Mission not completed yet.'; }
+            L.btns.push(rect);
+        }
+    }
+    function claim(id) {
+        if (S.claiming[id]) return;
+        S.claiming[id] = true;
+        try { GameConnection.send('weeklyClaim', { id: id }); } catch (e) { S.claiming = {}; }
+        try { setTimeout(function () { S.claiming = {}; }, 6000); } catch (e) { }
+    }
+    GameConnection.nhWeekly = {                                       // dipakai tab Weekly di panel Reward Quests
+        data: function () { return S.data; }, got: function () { return S.got; }, ask: ask, claim: function (id) { claim(id); },
+        titles: TITLES, units: UNITS, order: ORDER, left: left, num: num
+    };
+    GameConnection.nhWeeklyOpen = function () {
+        try { if (GameConnection.nhQuestWeekly && GameConnection.nhQuestWeekly()) return; } catch (e) { }
+        openPanel();                                                  // cadangan: panel Weekly sendiri
+    };
+    function openPanel() {
+        var sc = scene();
+        if (!sc) return;
+        closePanel();
+        var ws = WS(), L = cc.LayerColor.create(cc.c4b(0, 0, 0, 170), ws.width, ws.height);
+        L.btns = [];
+        try { L.setTouchMode(cc.TOUCH_ONE_BY_ONE); } catch (e) { }
+        try { L.setTouchEnabled(true); } catch (e) { }
+        L.onTouchBegan = function () { return true; };
+        L.onTouchMoved = function () { };
+        L.onTouchEnded = function (t) {
+            try {
+                var p = t.getLocation(), i, b;
+                for (i = L.btns.length - 1; i >= 0; i--) {
+                    b = L.btns[i];
+                    if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) {
+                        click();
+                        if (b.off) { toast(b.msg || 'Not available.'); return; }
+                        b.fn(); return;
+                    }
+                }
+                var pn = L.__panel;
+                if (pn && (p.x < pn.x || p.x > pn.x + pn.w || p.y < pn.y || p.y > pn.y + pn.h)) closePanel();   // sentuh di luar panel = tutup
+            } catch (e) { }
+        };
+        try { L.schedule(function () { ask(); }, 20); } catch (e) { }            // segarkan tiap 20 dtk (menit online bertambah)
+        try { sc.addChild(L, Z_PANEL); } catch (e) { return; }
+        S.panel = L;
+        render();
+        ask();
+    }
+
+    // ── pasang ke HomeScene ──────────────────────────────────────────────────
+    var origBg = HomeScene.prototype.createBg;
+    HomeScene.prototype.createBg = function () {
+        var r = origBg.apply(this, arguments);
+        try {
+            var host = this.rootNode || scene();
+            if (host && !this.__nhWkBtn) {
+                this.__nhWkBtn = true;
+                if (!menuIconOk()) { S.btn = buildButton(host); paintDot(); }      // tombol melayang hanya cadangan bila ikon menu belum ada
+                ask();
+            }
+        } catch (e) { try { log('NH_WEEKLY button gagal ' + e); } catch (_) { } }
+        return r;
+    };
+    var origBegan = HomeScene.prototype.onTouchesBegan, origEnded = HomeScene.prototype.onTouchesEnded;
+    HomeScene.prototype.onTouchesBegan = function (touches) {
+        try {
+            if (S.panel && S.panel.getParent()) return;                       // panel terbuka: sentuhan tidak diteruskan ke desa
+            var t = touches && touches[0];
+            S.down = (t && hitBtn(t)) ? { x: t.getLocation().x, y: t.getLocation().y, at: Date.now() } : null;
+        } catch (e) { S.down = null; }
+        return origBegan.apply(this, arguments);
+    };
+    HomeScene.prototype.onTouchesEnded = function (touches) {
+        try {
+            if (S.panel && S.panel.getParent()) return;
+            var d = S.down, t = touches && touches[0];
+            S.down = null;
+            if (d && t && hitBtn(t)) {
+                var p = t.getLocation();
+                if (Math.abs(p.x - d.x) < 22 && Math.abs(p.y - d.y) < 22 && Date.now() - d.at < 800) { click(); openPanel(); return; }
+            }
+        } catch (e) { }
+        return origEnded.apply(this, arguments);
+    };
+    HomeScene.prototype.__nhWeekly = true;
+    try { log('NH_WEEKLY siap'); } catch (e) { }
+}());
+
+(function installGainNinja() {
+    'use strict';
+    var NH_GAINNINJA_ON = true;
+    if (!NH_GAINNINJA_ON || typeof GainNinJaScene === 'undefined' || !GainNinJaScene.prototype || GainNinJaScene.prototype.__nhGN ||
+        typeof GainNinJaScene.prototype.initUI !== 'function') return;
+    GainNinJaScene.prototype.__nhGN = true;
+    var PIC = 'image/hl/', IMG_OK = null;
+    function imgOk() {
+        if (IMG_OK !== null) return IMG_OK;
+        try {
+            var fu = cc.FileUtils.getInstance(), p = PIC + 'gn_bg_s.png';
+            if (typeof fu.fullPathForFilename === 'function') {
+                var fp = String(fu.fullPathForFilename(p));
+                if (fp.charAt(0) === '/') { IMG_OK = !!fu.isFileExist(fp); return IMG_OK; }
+            }
+            IMG_OK = typeof fu.isFileExist === 'function' ? !!fu.isFileExist(p) : false;
+        } catch (e) { IMG_OK = false; }
+        return IMG_OK;
+    }
+    function spr(file, w, h, x, y, z, k) {                              // gambar w x h (satuan), TENGAH di (x,y) (satuan), z
+        var n = cc.Sprite.create(PIC + file), cs = n.getContentSize();
+        n.setAnchorPoint(cc.p(0.5, 0.5)); n.setScaleX(w * k / cs.width); n.setScaleY(h * k / cs.height); n.setPosition(cc.p(x * k, y * k));
+        n.__nhMine = true; return n;
+    }
+    function txt(str, size, col, x, y, k, bold) {
+        var l = cc.LabelTTF.create(String(str), 'Arial', Math.max(10, Math.round(size * k)));
+        l.setColor(cc.c3b(col[0], col[1], col[2])); l.setAnchorPoint(cc.p(0.5, 0.5)); l.setPosition(cc.p(x * k, y * k)); l.__nhMine = true; return l;
+    }
+    function centerize(n) {
+        try { if (typeof n.ignoreAnchorPointForPosition === 'function') n.ignoreAnchorPointForPosition(false); } catch (e) { }
+        try { n.setAnchorPoint(cc.p(0.5, 0.5)); } catch (e) { }
+    }
+    function wscale(n) {
+        var s = 1, p = n.getParent && n.getParent();
+        while (p) { try { s *= p.getScale(); } catch (e) { } p = p.getParent && p.getParent(); }
+        return s || 1;
+    }
+    function adopt(sc, n, z) {
+        try {
+            if (n.getParent() !== sc) {
+                var cur = n.getParent();
+                if (cur) { try { n.retain(); } catch (e) { } try { cur.removeChild(n, false); } catch (e2) { n.removeFromParent(); } }
+                sc.addChild(n, z);
+            } else { sc.reorderChild(n, z); }
+        } catch (e) { try { log('NH_GAINNINJA adopt ' + e); } catch (_) { } }
+    }
+    var PAL = {
+        s:  { title: [255, 255, 255], sub: [190, 220, 255], low: [220, 235, 255], navy: [27, 58, 107], star: 'gn_star_s.png', badgeTxt: [255, 255, 255] },
+        ur: { title: [255, 246, 200], sub: [255, 226, 140], low: [255, 244, 214], navy: [96, 56, 6],  star: 'gn_star_ur.png', badgeTxt: [255, 255, 255] }
+    };
+    var KNOWN = { goTF: 1, defTF: 1, qualityTF: 1, zhiziTF: 1, agiTF: 1, hpTF: 1, attTF: 1, chakratxt: 1, altTF: 1, okBtn: 1, goBtn: 1, renzhehulue: 1, particleBg: 1, t0: 1 };
+    function isLabel(n) { return n && typeof n.getString === 'function' && typeof n.setString === 'function'; }
+    function str(n) { try { return n && isLabel(n) ? String(n.getString()) : ''; } catch (e) { return ''; } }
+    function restyle(sc) {
+        if (!imgOk()) return;
+        var ws = cc.Director.getInstance().getWinSize(), k = ws.height / 540;
+        if (k < 0.8) k = 0.8; if (k > 2.4) k = 2.4;
+        var root = sc.scene, ctl = root && root.controller;
+        if (!root || !ctl) return;
+        var st = { v: null, built: [], stars: -1, nm: null };
+        function qIndex() {
+            var q = -1, s = str(ctl.qualityTF).replace(/\s/g, '');
+            try { if (s && typeof qualityIconlist !== 'undefined') q = qualityIconlist.indexOf(s); } catch (e) { }
+            return q;
+        }
+        function build(variant, q) {
+            var j, n, P = PAL[variant], suf = '_' + variant;
+            for (j = 0; j < st.built.length; j++) { try { sc.removeChild(st.built[j], true); } catch (e) { } }
+            st.built = []; st.v = variant; st.q = q; st.t = {};
+            function add(nd, z) { sc.addChild(nd, z); st.built.push(nd); return nd; }
+            var bg = spr('gn_bg' + suf + '.png', 100, 100, 0, 0, 0, 1);
+            var cs = bg.getContentSize(), sx = Math.max(ws.width / cs.width, ws.height / cs.height) * 1.02;
+            bg.setScale(sx); bg.setPosition(cc.p(0, 0)); add(bg, 1);
+            var rays = spr('gn_rays' + suf + '.png', 760, 760, 0, 24, 2, k); add(rays, 2);
+            rays.runAction(cc.RepeatForever.create(cc.RotateBy.create(34, 360)));
+            rays.runAction(cc.RepeatForever.create(cc.Sequence.create(cc.FadeTo.create(1.6, 150), cc.FadeTo.create(1.6, 255))));
+            add(spr('gn_stage' + suf + '.png', 520, 130, 0, -108, 3, k), 3);
+            // bintang peringkat (baris rapi di bawah subtitle)
+            var ns = q >= 7 ? 7 : (q < 1 ? 1 : q);
+            for (j = 0; j < ns; j++) {
+                var sp = spr(P.star, 30, 30, (j - (ns - 1) / 2) * 38, 138, 4, k); add(sp, 30);
+                sp.runAction(cc.RepeatForever.create(cc.Sequence.create(cc.DelayTime.create(j * 0.18), cc.ScaleTo.create(0.7, sp.getScale() * 1.25), cc.ScaleTo.create(0.7, sp.getScale()))));
+            }
+            // judul + subtitle
+            var t0 = txt('Congratulations!', 38, [0, 0, 0], 0, 212 - 3, k); t0.setOpacity(110); add(t0, 31);
+            add(txt('Congratulations!', 38, P.title, 0, 212, k), 32);
+            add(txt(variant === 'ur' ? 'Legendary ninja acquired!' : 'You got a new ninja', 16, P.sub, 0, 174, k), 32);
+            // plat nama + badge
+            add(spr('gn_plate' + suf + '.png', 436, 66, 0, -164, 5, k), 20);
+            var bw = variant === 'ur' ? 80 : 64;
+            add(spr('gn_badge' + suf + '.png', bw + 16, 50, 62, -164, 6, k), 21);
+            st.t.nm = add(txt('', 24, P.navy, -92, -164, k), 24);
+            st.t.bd = add(txt('', 18, P.badgeTxt, 62, -164, k), 24);
+            st.t.el = add(txt('', 15, P.navy, 152, -164, k), 24);
+            // chip statistik
+            var defs = [['atk', -268, 80], ['def', -268, 26], ['agi', 268, 80], ['hp', 268, 26]];
+            for (j = 0; j < defs.length; j++) {
+                var d = defs[j];
+                add(spr('gn_chip' + suf + '.png', 144, 56, d[1], d[2], 5, k), 20);
+                add(spr('gn_ic_' + d[0] + '.png', 28, 28, d[1] - 44, d[2], 6, k), 21);
+                st.t[d[0]] = add(txt('', 17, P.navy, d[1] + 12, d[2], k), 24);
+            }
+            // tombol (pil) + label
+            st.t.pill = add(spr('gn_pill' + suf + '.png', 226, 58, 0, -238, 5, k), 26); st.t.pillCs = st.t.pill.getContentSize().width;
+            st.t.btn = add(txt('', 19, [255, 255, 255], 0, -238, k), 28);
+            st.t.extra = [];
+            for (j = 0; j < 3; j++) { var ex = txt('', 16, P.low, 0, -206 - j * 0, k); add(ex, 27); st.t.extra.push(ex); }
+        }
+        function upd(l, s, maxW) {
+            try {
+                if (l.__s !== s) { l.__s = s; l.setString(s); l.setScale(1); if (maxW) { var w = l.getContentSize().width; if (w > maxW * k) l.setScale(maxW * k / w); } }
+            } catch (e) { }
+        }
+        var btnCenterY = -238;
+        function arrange() {
+            var q = qIndex(), variant = q >= 8 ? 'ur' : 's', i, key, ch;
+            if (st.v !== variant || st.q !== q) build(variant, q);
+            var P = PAL[st.v];
+            // sembunyikan semua hiasan asli di sc (kecuali yang dipakai)
+            var rc = sc.getChildren() || [];
+            var okB = ctl.okBtn, goB = ctl.goBtn;
+            var extras = [];
+            for (key in ctl) {
+                var nd = ctl[key];
+                if (!nd || !isLabel(nd) || KNOWN[key] !== undefined) continue;
+                if (/^(txt|t)\d*$/.test(key) && key !== 't0') { var s = str(nd).replace(/\s/g, ''); if (s) extras.push({ k: key, n: nd, s: str(nd) }); }
+            }
+            // teks
+            upd(st.t.nm, str(ctl.altTF).replace(/^\s+|\s+$/g, ''), 190);
+            upd(st.t.bd, q >= 0 && typeof qualityIconlist !== 'undefined' ? String(qualityIconlist[q] || '') : str(ctl.qualityTF));
+            upd(st.t.el, str(ctl.chakratxt), 70);
+            upd(st.t.atk, str(ctl.attTF)); upd(st.t.def, str(ctl.defTF)); upd(st.t.agi, str(ctl.agiTF)); upd(st.t.hp, str(ctl.hpTF));
+            // tombol: yang tampil (OK atau Mix together)
+            var useGo = false, btn = okB;
+            try { if (goB && goB.isVisible && goB.isVisible() && (!okB || !okB.isVisible() || st.goMode)) useGo = true; } catch (e) { }
+            if (goB) { try { if (goB.isVisible()) { useGo = true; st.goMode = true; } } catch (e) { } }
+            btn = useGo ? goB : okB;
+            var bl = useGo ? str(ctl.goTF) : 'OK';
+            upd(st.t.btn, bl || (useGo ? 'Mix together' : 'OK'));
+            var act = false; try { act = typeof NH_AB !== 'undefined' && NH_AB.canIgnore(); } catch (e) { }
+            st.act = act;
+            try {
+                if (st.t.pill) { st.t.pill.setScaleX((act ? 126 : 226) * k / st.t.pillCs); st.t.pill.setPosition(cc.p((act ? -62 : 0) * k, btnCenterY * k)); }
+                if (st.t.btn) st.t.btn.setPosition(cc.p((act ? -62 : 0) * k, btnCenterY * k));
+            } catch (e) { }
+            st.useGo = useGo;
+            // teks bawah (mis. "Owned 2 Mu, you can perform Soul Fusion"): ambil baris yang bukan teks skill
+            var low = [];
+            for (i = 0; i < extras.length; i++) { if (/own|fusion|soul|mix|combine/i.test(extras[i].s)) low.push(extras[i]); }
+            var lowTxt = low.length ? low[0].s : '';
+            for (i = 0; i < st.t.extra.length; i++) { upd(st.t.extra[i], i === 0 ? lowTxt : ''); }
+            if (st.t.extra[0]) { st.t.extra[0].setPosition(cc.p(0, -196 * k)); }
+            // kartu ninja (roleBox) + skill
+            var rb = sc.roleBox;
+            if (rb) {
+                try {
+                    var cs = rb.getContentSize(), s2 = 1.35;
+                    if (cs && cs.height > 20) s2 = 232 / cs.height;
+                    rb.__s = s2 * k; if (st.v !== 'ur') { rb.setScale(s2 * k); }
+                    var cw = (cs && cs.width > 20) ? cs.width : 200, chh = (cs && cs.height > 20) ? cs.height : 240;
+                    rb.__c = cw / 2 * s2 * k - ws.width * 0.0767; rb.__bx = -rb.__c; rb.__by = (6 - chh / 2 * s2) * k;
+                    if (!rb.__dancing || st.v !== 'ur') rb.setPosition(cc.p(rb.__bx + (rb.__dx || 0), rb.__by + (rb.__dy || 0)));
+                    rb.setVisible(true); sc.reorderChild(rb, 22);
+                } catch (e) { }
+            }
+            var sk = 0;
+            for (i = 0; i < rc.length; i++) {
+                ch = rc[i];
+                if (ch.__nhMine || ch === rb) continue;
+                var isSk = false; try { isSk = (typeof SkillBox !== 'undefined' && ch instanceof SkillBox); } catch (e) { }
+                if (isSk) {
+                    try {
+                        ch.setScale(0.9 * k);
+                        var scs = ch.getContentSize();
+                        ch.setPosition(cc.p((-300 + sk * 70) * k, -50 * k));
+                        ch.setVisible(true); sc.reorderChild(ch, 23);
+                    } catch (e) { }
+                    sk++;
+                } else if (ch !== root && !(ctl.renzhehulue && ch === ctl.renzhehulue)) {
+                    try { ch.setVisible(false); } catch (e) { }
+                }
+            }
+            if (ign) { try { ign.update(62, btnCenterY); } catch (e) { } }
+            var rhl = ctl.renzhehulue;                                      // tombol "Ignore All" (mode buka banyak): pojok kanan atas
+            if (rhl) {
+                try {
+                    var rcs = rhl.getContentSize();
+                    adopt(sc, rhl, 33); centerize(rhl);
+                    rhl.setScale((rcs && rcs.width > 0) ? 96 * k / rcs.width : 0.9 * k);
+                    rhl.setPosition(cc.p(Math.min(ws.width / 2 / k - 62, 408) * k, 222 * k));
+                } catch (e) { }
+            }
+            // tombol asli: pindah ke posisi pil, transparan (tetap menerima sentuhan)
+            if (btn) {
+                try {
+                    adopt(sc, btn, 29); centerize(btn); var bcs = btn.getContentSize();
+                    btn.setPosition(cc.p(0, btnCenterY * k));
+                    if (bcs && bcs.width > 0) { btn.setScaleX(220 * k / bcs.width); btn.setScaleY(56 * k / bcs.height); }
+                    btn.setVisible(true); btn.setOpacity(0);
+                    var bch = btn.getChildren ? btn.getChildren() : null;
+                    if (bch) { for (var bi = 0; bi < bch.length; bi++) { try { bch[bi].setVisible(false); } catch (e) { } } }
+                    try { if (ctl.goTF && ctl.goTF !== btn) ctl.goTF.setVisible(false); } catch (e) { }
+                } catch (e) { }
+            }
+            var other = useGo ? okB : goB;
+            if (other) { try { other.setVisible(false); } catch (e) { } }
+            try { root.setVisible(false); } catch (e) { }
+            if (!arrange.__lg) {
+                arrange.__lg = 1;
+                try { var dump = []; for (key in ctl) { if (isLabel(ctl[key])) dump.push(key + '=' + str(ctl[key]).slice(0, 24)); } log('NH_GAINNINJA q=' + q + ' ' + dump.join('|')); } catch (e) { }
+            }
+        }
+        var ign = null;
+        try {
+            ign = NH_IGN(sc, k, 0, 0, function () {
+                var world = sc.convertToWorldSpace(cc.p(0, btnCenterY * k));
+                var fake = { getLocation: function () { return world; }, getLocationInView: function () { return world; } };
+                try { if (typeof sc.onTouchesBegan === 'function') sc.onTouchesBegan([fake], null); } catch (e) { }
+                try { sc.onTouchesEnded([fake], null); } catch (e) { }
+                try { sc.runAction(cc.Sequence.create(cc.DelayTime.create(0.15), cc.CallFunc.create(function () { try { PromptView.setPageView(null); } catch (e) { } }, sc))); } catch (e) { }
+            }, function () { return typeof NH_AB !== 'undefined' && NH_AB.canIgnore(); });
+        } catch (e) { }
+        var danceT = 0, zz = null;
+        function ease(x) { x = x < 0 ? 0 : (x > 1 ? 1 : x); return x * x * (3 - 2 * x); }
+        function dance(dt) {                                              // UR: karakter tidur - berdiri - tidur - berdiri (+ Zzz)
+            var rb = sc.roleBox; if (!rb || rb.__bx === undefined || rb.__s === undefined) return;
+            if (st.v !== 'ur') { rb.__dx = 0; rb.__dy = 0; return; }
+            danceT += (typeof dt === 'number' && dt > 0 && dt < 0.2) ? dt : 0.03;
+            rb.__dancing = true;
+            var cyc = danceT % 5.3, ang = 0, breathe = 0, zOn = 0, hop = 0, sq = 0;
+            if (cyc < 0.5) { ang = -88 * ease(cyc / 0.5); }                                          // roboh tidur
+            else if (cyc < 2.3) { ang = -88; breathe = Math.sin(danceT * 3) * 0.02; zOn = 1; }       // tidur (napas pelan + Zzz)
+            else if (cyc < 2.9) { ang = -88 * (1 - ease((cyc - 2.3) / 0.6)); }                       // bangun
+            else if (cyc < 4.1) {                                                                    // lompat 2x
+                var hp = Math.abs(Math.sin((cyc - 2.9) / 1.2 * Math.PI * 2));
+                hop = hp * 22 * k; sq = 0.05 * hp - 0.05 * (1 - hp) * (1 - hp);
+            } else { breathe = Math.sin(danceT * 4) * 0.012; }                                       // diam berdiri
+            var s = rb.__s, c = rb.__c, r = ang * Math.PI / 180, ca = Math.cos(r), sa = Math.sin(r);
+            var sy = 1 + breathe + sq;
+            try {
+                rb.setScaleX(s); rb.setScaleY(s * sy); rb.setRotation(ang);
+                // putar dengan poros di telapak kaki (tengah-bawah kartu karakter)
+                var fx = c * ca, fy = -c * sa;                           // posisi telapak kaki relatif titik asal setelah diputar (rotasi searah jarum jam positif)
+                var ox = -fx, oy = rb.__by - fy + (ang < 0 ? 18 * k * (-ang / 88) : 0) + hop;
+                rb.__dx = ox - rb.__bx; rb.__dy = oy - rb.__by;
+                rb.setPosition(cc.p(ox, oy));
+            } catch (e) { }
+            try {   // Zzz melayang naik
+                if (!zz) { zz = txt('Z z z', 24, [255, 244, 190], 0, 0, k); zz.__nhMine = true; sc.addChild(zz, 70); }
+                if (zOn) {
+                    var ph = (danceT * 0.9) % 1;
+                    zz.setVisible(true); zz.setPosition(cc.p((40 + ph * 26) * k, (-70 + ph * 80) * k)); zz.setScale(0.8 + ph * 0.5);
+                    try { zz.setOpacity(Math.round(255 * (ph < 0.8 ? 1 : (1 - ph) / 0.2))); } catch (e) { }
+                } else zz.setVisible(false);
+            } catch (e) { }
+        }
+        arrange();
+        var sched = false;
+        try { sc.schedule(dance, 0); sched = true; } catch (e) { sched = false; }          // tiap frame (halus), dt asli
+        if (!sched) { try { sc.runAction(cc.RepeatForever.create(cc.Sequence.create(cc.DelayTime.create(0.016), cc.CallFunc.create(dance, sc)))); } catch (e) { } }
+        try { sc.runAction(cc.RepeatForever.create(cc.Sequence.create(cc.DelayTime.create(0.1), cc.CallFunc.create(arrange, sc)))); } catch (e) { }
+        try {   // sentuhan pada pil: diteruskan sebagai sentuhan ke tombol asli
+            var tl = cc.Layer.create();
+            var hitR = function (t) { var p = sc.convertToNodeSpace(t.getLocation()); return (st.act ? Math.abs(p.x + 62 * k) <= 56 * k : Math.abs(p.x) <= 112 * k) && Math.abs(p.y - btnCenterY * k) <= 30 * k; };
+            try { tl.setTouchMode(cc.TOUCH_ONE_BY_ONE); } catch (e) { }
+            try { tl.setTouchPriority(-500); } catch (e) { }
+            tl.__nhMine = true;
+            tl.onTouchBegan = function (t) { tl.__down = hitR(t); return tl.__down; };
+            tl.onTouchMoved = function () { };
+            tl.onTouchCancelled = function () { tl.__down = false; };
+            tl.onTouchEnded = function (t) {
+                if (!tl.__down) return; tl.__down = false;
+                if (!hitR(t)) return;
+                var page = null, pg = null; try { page = PromptView.currentPage; pg = PromptView.page; } catch (e) { }
+                var world = sc.convertToWorldSpace(cc.p(0, btnCenterY * k));
+                var fake = { getLocation: function () { return world; }, getLocationInView: function () { return world; } };
+                try { if (typeof sc.onTouchesBegan === 'function') sc.onTouchesBegan([fake], null); } catch (e) { }
+                try { sc.onTouchesEnded([fake], null); } catch (e) { try { log('NH_GAINNINJA tap ' + e); } catch (_) { } }
+                if (!st.useGo) {
+                    try {
+                        sc.runAction(cc.Sequence.create(cc.DelayTime.create(0.15), cc.CallFunc.create(function () {
+                            try { if ((page && PromptView.currentPage === page) || (!page && pg && PromptView.page === pg)) PromptView.setPageView(null); } catch (e) { }
+                        }, sc)));
+                    } catch (e) { }
+                }
+            };
+            sc.addChild(tl, 60);
+            try { tl.setTouchEnabled(true); } catch (e) { }
+        } catch (e) { try { log('NH_GAINNINJA touch ' + e); } catch (_) { } }
+    }
+    var P0 = GainNinJaScene.prototype, initUI0 = P0.initUI;
+    P0.initUI = function () {
+        var r = initUI0.apply(this, arguments);
+        try { restyle(this); } catch (e) { try { log('NH_GAINNINJA ' + e); } catch (_) { } }
+        return r;
+    };
+    try { log('NH_GAINNINJA siap'); } catch (e) { }
+}());
+
+// ── Batas stamina 200 (klien: tampilan "x/200" + hitungan regenerasi; server: energyRegen.js ENERGY_CAP) ──
+(function installEnergyCap200() {
+    var CAP = 200;
+    function apply() {
+        try { if (typeof UserData !== 'undefined' && UserData.prototype) UserData.prototype.energyMax = function () { return CAP; }; } catch (e) { }
+        try {
+            if (typeof Const !== 'undefined' && Const) {
+                try { Object.defineProperty(Const, 'INIT_ENERGY_NUM', { get: function () { return CAP; }, set: function () { }, configurable: true, enumerable: true }); }
+                catch (e2) { try { Const.INIT_ENERGY_NUM = CAP; } catch (e3) { } }
+            }
+        } catch (e) { }
+    }
+    apply();
+    try { log('NH_ENERGY200 siap'); } catch (e) { }
+}());
+
+// ── Box otomatis dibuka terus: sesudah popup hadiah ditutup, box berikutnya (item yang sama) langsung dibuka ─────
+(function installAutoBoxOpen() {
+    'use strict';
+    if (typeof InventoryData === 'undefined' || !InventoryData.prototype || InventoryData.prototype.__nhAutoBox) return;
+    InventoryData.prototype.__nhAutoBox = true;
+    var BOX = {};
+    (function () {
+        var ranges = [[5051, 5058], [5071, 5076], [5421, 5423]], i, j;     // Gear / Card / Bronze-Silver-Gold Box (Ninja Box tidak otomatis)
+        for (i = 0; i < ranges.length; i++) for (j = ranges[i][0]; j <= ranges[i][1]; j++) BOX[j] = 1;
+    }());
+    var last = null, own = false, timer = null, count = 0, MAX = 200, ignoring = false;
+    function inv() { return InventoryData.getInstance(); }
+    var sendItem = InventoryData.prototype.sendItem;
+    InventoryData.prototype.sendItem = function (command, category, index) {
+        if (command === 'useItem' && !own) {
+            last = null; count = 0; ignoring = false;
+            try {
+                var it = inv().getItemObj(Number(category), Number(index));
+                if (it && BOX[Number(it.id)] && Number(category) === 2) last = { c: Number(category), idx: Number(index), id: Number(it.id) };
+            } catch (e) { }
+        }
+        return sendItem.apply(this, arguments);
+    };
+    function next() {
+        timer = null;
+        if (!last || count >= MAX) { last = null; ignoring = false; return; }
+        try {
+            var it = inv().getItemObj(last.c, last.idx);
+            if (!it || Number(it.id) !== last.id || !(Number(it.s) > 0)) { last = null; ignoring = false; return; }
+            count++; own = true;
+            try { inv().sendItem('useItem', last.c, last.idx, -1); } finally { own = false; }
+        } catch (e) { last = null; ignoring = false; }
+    }
+    function hook(owner) {
+        if (!owner || !owner.prototype || typeof owner.prototype.onRemoveMe !== 'function' || owner.prototype.__nhAB) return;
+        owner.prototype.__nhAB = true;
+        var orig = owner.prototype.onRemoveMe;
+        owner.prototype.onRemoveMe = function () {
+            var r = orig.apply(this, arguments);
+            if (last && timer === null) { try { timer = setTimeout(next, ignoring ? 120 : 350); } catch (e) { next(); } }
+            return r;
+        };
+        if (typeof owner.prototype.initUI === 'function') {              // Ignore All: popup hadiah ditutup sendiri, box terus dibuka
+            var oi = owner.prototype.initUI;
+            owner.prototype.initUI = function () {
+                var r2 = oi.apply(this, arguments);
+                if (ignoring && last) { try { setTimeout(function () { try { PromptView.setPageView(null); } catch (e) { } }, 90); } catch (e) { } }
+                return r2;
+            };
+        }
+    }
+    try { if (typeof GainItemScene !== 'undefined') hook(GainItemScene); } catch (e) { }
+    try { if (typeof GainNinJaScene !== 'undefined') hook(GainNinJaScene); } catch (e) { }
+    try {
+        if (typeof BeiBaoScene !== 'undefined' && BeiBaoScene.prototype && typeof BeiBaoScene.prototype.onExit === 'function') {
+            var ex = BeiBaoScene.prototype.onExit;
+            BeiBaoScene.prototype.onExit = function () { last = null; if (timer !== null) { try { clearTimeout(timer); } catch (e) { } timer = null; } return ex.apply(this, arguments); };
+        }
+    } catch (e) { }
+    try {
+        var G = Function('return this')();
+        G.NH_AB = { active: function () { return !!last; }, canIgnore: function () { return !!last && !(last.id >= 5089 && last.id <= 5097); }, ignoreAll: function () { if (last) ignoring = true; }, stop: function () { last = null; if (timer !== null) { try { clearTimeout(timer); } catch (e) { } timer = null; } } };
+    } catch (e) { }
+    try { log('NH_AUTOBOX siap'); } catch (e) { }
+}());
+
+// ===== NH: Ninja Hut gaya "Washi" (layout G) + layar proses capture "Kartu" =====
+(function installWashiHut() {
+    'use strict';
+    var NH_WASHI_ON = true, NH_CAPPROC_ON = true;
+    var PIC = 'image/hl/';
+    function fontName() { try { return typeof pFont0 !== 'undefined' ? pFont0 : 'Arial'; } catch (e) { return 'Arial'; } }
+    function imgOk(file) {
+        try {
+            var fu = cc.FileUtils.getInstance();
+            if (typeof fu.fullPathForFilename === 'function') {
+                var fp = String(fu.fullPathForFilename(PIC + file));
+                if (fp.charAt(0) === '/') return !!fu.isFileExist(fp);
+            }
+            return typeof fu.isFileExist === 'function' ? !!fu.isFileExist(PIC + file) : false;
+        } catch (e) { return false; }
+    }
+    function mkSpr(file) { try { return cc.Sprite.create(PIC + file); } catch (e) { return null; } }
+    function fitTo(n, w, h) { var cs = n.getContentSize(); n.setScaleX(w / cs.width); n.setScaleY(h / cs.height); }
+    function lbl(str, size, col, k) {
+        var l = cc.LabelTTF.create(String(str), fontName(), Math.max(10, Math.round(size * k)));
+        l.setColor(cc.c3b(col[0], col[1], col[2])); l.__nhMine = true; return l;
+    }
+    // satu baris teks berwarna-warni; x kiri (satuan), y (satuan, negatif ke bawah di node crawl)
+    function segLine(parent, segs, x, y, size, k, z) {
+        var cx = x * k, i, l, nodes = [];
+        for (i = 0; i < segs.length; i++) {
+            l = lbl(segs[i][0], size, segs[i][1], k); l.setAnchorPoint(cc.p(0, 0.5)); l.setPosition(cc.p(cx, y * k));
+            parent.addChild(l, z); cx += l.getContentSize().width; nodes.push(l);
+        }
+        return nodes;
+    }
+    var C_ = { cs: [40, 170, 100], ca: [150, 60, 210], cur: [30, 120, 220], css: [220, 40, 40] };
+    var H_ = { cs: [150, 255, 190], ca: [235, 170, 255], cur: [140, 210, 255], css: [255, 236, 140] };
+    function descSegs(idx, P, base) {
+        if (idx === 0) return [[['Get D–S Ninja', base]]];
+        if (idx === 1) return [[['Chance to get ', base], ['C', P.cs], ['–', base], ['UR', P.cur]]];
+        return [[['Get 10 ', base], ['A', P.ca], ['–', base], ['UR', P.cur], [' Ninja', base]],
+                [['At least 1 ', base], ['S', P.css], ['–', base], ['UR', P.cur], [' Ninja', base]]];
+    }
+    function hideOrig(c) {
+        try { if (typeof c.setCascadeOpacityEnabled === 'function') c.setCascadeOpacityEnabled(false); } catch (e) { }
+        try { c.setOpacity(0); } catch (e) { }
+        var kids = c.getChildren ? c.getChildren() : [], i, n;
+        for (i = 0; i < kids.length; i++) {
+            n = kids[i];
+            if (n === c.btn || n === c.numTF || n.__nhMine) continue;
+            try { n.setVisible(false); } catch (e) { }
+        }
+    }
+    // ---- font bitmap Poppins (wb_font.fnt) agar teks sama persis dengan desain ----
+    var FNT = PIC + 'wb_font.fnt', FNT_OK = null;
+    function fntOk() { if (FNT_OK === null) { try { FNT_OK = imgOk('wb_font.fnt') && imgOk('wb_font.png'); } catch (e) { FNT_OK = false; } } return FNT_OK; }
+    // teks desain: px desain (960x540) -> BMFont 48px; k = skala layar
+    function tx(str, px, col, k, anchor) {
+        var l = null;
+        try { if (fntOk()) l = cc.LabelBMFont.create(String(str), FNT); } catch (e) { l = null; }
+        if (!l) { l = lbl(str, px, col, k); } else { l.setScale(px * k / 48); }
+        try { l.setColor(cc.c3b(col[0], col[1], col[2])); } catch (e) { }
+        if (anchor) l.setAnchorPoint(anchor);
+        l.__nhMine = true; return l;
+    }
+    function txW(l) { try { var s = l.getScale ? l.getScale() : 1; return l.getContentSize().width * (fntOk() ? s : 1); } catch (e) { return 0; } }
+    // tombol: pill sendiri (blue/gold/off) + label BMFont + koin; tombol asli tetap sebagai hit-area transparan
+    function skinBtn(btn, kinds, k) {
+        try {
+            if (btn.__nhPills) return btn.__nhPills;
+            var kids = btn.getChildren ? btn.getChildren() : [], i, big = null, ba = 0, cs, a;
+            for (i = 0; i < kids.length; i++) {
+                try { cs = kids[i].getContentSize(); a = cs.width * cs.height; if (a > ba) { ba = a; big = kids[i]; } } catch (e) { }
+            }
+            if (!big) return null;
+            cs = big.getContentSize();
+            var w = cs.width * big.getScaleX(), h = cs.height * big.getScaleY(), ap = big.getAnchorPoint(), bp = big.getPosition();
+            var cxl = bp.x + (0.5 - ap.x) * w, cyl = bp.y + (0.5 - ap.y) * h;      // pusat pill (koordinat lokal btn)
+            var o = { pills: {}, w: w, h: h, cx: cxl, cy: cyl }, key, pill;
+            for (i = 0; i < kids.length; i++) { try { kids[i].setOpacity(0); } catch (e) { } }
+            for (i = 0; i < kinds.length; i++) {
+                key = kinds[i]; pill = mkSpr(key.file); if (!pill) continue;
+                pill.setAnchorPoint(cc.p(0.5, 0.5)); pill.setPosition(cc.p(cxl, cyl));
+                pill.setScale(k / 2 / (btn.getScale() || 1));   // png 2x, uniform (tidak ikut peregangan sprite asli)
+                pill.setVisible(i === 0); pill.__nhMine = true; btn.addChild(pill, -1); o.pills[key.id] = pill;
+            }
+            var bs = btn.getScale() || 1;
+            o.label = tx('', 14, [255, 255, 255], k, cc.p(0, 0.5)); o.label.setScale(o.label.getScale() / bs); btn.addChild(o.label, 3);
+            o.coin = mkSpr('wb_coin_gold.png'); if (o.coin) { o.coin.setAnchorPoint(cc.p(0, 0.5)); o.coin.__nhMine = true; btn.addChild(o.coin, 3); }
+            o.coin2 = mkSpr('wb_coin_silver.png'); if (o.coin2) { o.coin2.setAnchorPoint(cc.p(0, 0.5)); o.coin2.__nhMine = true; o.coin2.setVisible(false); btn.addChild(o.coin2, 3); }
+            o.bs = bs; o.k = k;
+            btn.__nhPills = o; return o;
+        } catch (e) { try { log('NH_WASHI skinBtn ' + e); } catch (_) { } return null; }
+    }
+    function setBtn(btn, kindId, text, coin, px) {          // atur pill aktif + teks (+ koin) di tengah
+        var o = btn && btn.__nhPills; if (!o) return;
+        var id, k = o.k, bs = o.bs;
+        for (id in o.pills) o.pills[id].setVisible(id === kindId);
+        o.label.setString(text); o.label.setScale(px * k / 48 / bs);
+        var tw = o.label.getContentSize().width * o.label.getScale(), cw = coin ? (22 * k / bs) : 0, tot = tw + cw, x0 = o.cx - tot / 2;
+        if (o.coin) { o.coin.setVisible(coin === true || coin === 'gold'); o.coin.setScale(k / bs / 2); o.coin.setPosition(cc.p(x0, o.cy)); }
+        if (o.coin2) { o.coin2.setVisible(coin === 'silver'); o.coin2.setScale(k / bs / 2); o.coin2.setPosition(cc.p(x0, o.cy)); }
+        o.label.setPosition(cc.p(x0 + cw, o.cy));
+    }
+    function fitBtn(btn, w, k) {
+        try {
+            var cs = btn.getContentSize();
+            if (cs && cs.width > 0) { var s = (w * k) / cs.width; if (s < 0.7 * k) s = 0.7 * k; if (s > 1.7 * k) s = 1.7 * k; btn.setScale(s); }
+            else btn.setScale(k);
+        } catch (e) { }
+    }
+    var COST = [20000, 298, 2980];
+    function fmt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+    // sprite desain: png 2x dengan margin pad (design px); anchor kiri-atas box pada (x,y)
+    function bake(parent, file, x, y, pad, k, z, w, h) {
+        var n = mkSpr(file); if (!n) return null;
+        n.setAnchorPoint(cc.p(0, 1)); n.setScale(k / 2); n.setPosition(cc.p(x - pad * k, y + pad * k)); n.__nhMine = true; parent.addChild(n, z); return n;
+    }
+    function skinCrawl(c, idx, x0, y0, k, W, H) {
+        var hero = idx === 2, i, n;
+        if (c.__nhWashi) { c.setPosition(cc.p(x0, y0)); return; }
+        c.__nhWashi = true;
+        c.setScale(1); c.setPosition(cc.p(x0, y0));
+        hideOrig(c);
+        if (hero) {
+            var glow = mkSpr('wb_glow.png');
+            if (glow) { glow.setAnchorPoint(cc.p(0, 1)); fitTo(glow, (W + 50) * k, (H + 50) * k); glow.setPosition(cc.p(-25 * k, 25 * k)); glow.__nhMine = true; c.addChild(glow, -2);
+                glow.runAction(cc.RepeatForever.create(cc.Sequence.create(cc.FadeTo.create(0.9, 120), cc.FadeTo.create(0.9, 255)))); }
+        }
+        bake(c, hero ? 'wb_hero.png' : (idx === 0 ? 'wb_card0.png' : 'wb_card1.png'), 0, 0, 14, k, -1);   // judul + deskripsi sudah ada di gambar
+        if (hero) {
+            var cols = ['wb_cap_r.png', 'wb_cap_y.png', 'wb_cap_b.png'], sizes = [70, 90, 70], xs = [392, 452, 520], ys = [-80, -74, -80];
+            for (i = 0; i < 3; i++) {
+                n = mkSpr(cols[i]); if (!n) continue;
+                n.setAnchorPoint(cc.p(0.5, 0.5)); fitTo(n, sizes[i] * k, sizes[i] * k); n.setPosition(cc.p(xs[i] * k, ys[i] * k)); n.__nhMine = true; c.addChild(n, 3);
+                n.runAction(cc.RepeatForever.create(cc.Sequence.create(cc.DelayTime.create(i * 0.3), cc.MoveBy.create(0.9, cc.p(0, 8 * k)), cc.MoveBy.create(0.9, cc.p(0, -8 * k)))));
+            }
+        }
+        if (c.btn) {
+            var bw = hero ? 260 : 150, bh = hero ? 54 : 34;
+            fitBtn(c.btn, bw, k);
+            var kinds = hero ? [{ id: 'gold', file: 'wb_btn_hero_gold.png' }] : [{ id: 'blue', file: 'wb_btn_card_blue.png' }, { id: 'gold', file: 'wb_btn_card_gold.png' }, { id: 'off', file: 'wb_btn_card_off.png' }];
+            c.btn.setPosition(cc.p((hero ? 28 + bw / 2 : W - 16 - bw / 2) * k, -(hero ? H - 40 : H - 12 - bh / 2) * k));
+            var o = skinBtn(c.btn, kinds, k);
+            try { c.reorderChild(c.btn, 5); } catch (e) { }
+            if (o) {
+                if (hero) setBtn(c.btn, 'gold', fmt(COST[2]) + ' capture', true, 20);
+                else {
+                    var upd = function () {
+                        try {
+                            var s = c.numTF && c.numTF.getString ? String(c.numTF.getString()) : '', m = /(\d+)\s*\/\s*(\d+)/.exec(s), tries = m ? parseInt(m[1], 10) : -1;
+                            if (idx === 0) { if (tries === 0) setBtn(c.btn, 'gold', fmt(COST[0]) + ' capture', 'silver', 14); else setBtn(c.btn, 'blue', 'Free capture', false, 14); }
+                            else { if (s.indexOf(':') >= 0) setBtn(c.btn, 'gold', fmt(COST[1]) + ' capture', true, 14); else setBtn(c.btn, 'blue', 'Free capture', false, 14); }
+                        } catch (e) { }
+                    };
+                    upd(); try { c.schedule(upd, 0.3); } catch (e) { }
+                }
+            }
+        }
+        if (c.numTF && !hero) {                                 // teks status kiri bawah: dibuat sendiri (Poppins), numTF asli disembunyikan tapi tetap jadi sumber data
+            var st = tx('', 12, [160, 30, 30], k, cc.p(0, 0.5));
+            st.setPosition(cc.p(16 * k, -(H - 12 - 17) * k)); c.addChild(st, 5);
+            var sync = function () {
+                try {
+                    var s0 = c.numTF.getString ? String(c.numTF.getString()) : '', tm = /\d+:\d+:\d+/.exec(s0), m = /(\d+)\s*\/\s*(\d+)/.exec(s0), out = '';
+                    if (idx === 0) out = m ? 'Today free tries ' + m[1] + '/' + m[2] : '';
+                    else out = tm ? 'Free in ' + tm[0] : '';
+                    st.setString(out);
+                    c.numTF.setVisible(false);
+                } catch (e) { }
+            };
+            sync(); try { c.schedule(sync, 0.3); } catch (e) { }
+        } else if (c.numTF) { try { c.numTF.setVisible(false); } catch (e) { } }
+    }
+    function skinGuarantee(g, X, Y, k) {
+        var kids = g.getChildren ? g.getChildren() : [], q, gbtn = findBtn(g), gprog = findProg(g);
+        if (!g.__nhGSkin) {
+            g.__nhGSkin = true;
+            for (q = 0; q < kids.length; q++) { if (kids[q] !== gbtn && !kids[q].__nhMine) { try { kids[q].setVisible(false); } catch (e) { } } }
+            var cx = X(24 + 100), cy = Y(366 + 80), d = 128 * k, pt = null;
+            var fill = mkSpr('wb_ringfill.png');
+            try {
+                if (fill && cc.ProgressTimer && typeof cc.PROGRESS_TIMER_TYPE_RADIAL !== 'undefined') {
+                    pt = cc.ProgressTimer.create(fill); pt.setType(cc.PROGRESS_TIMER_TYPE_RADIAL); pt.setPosition(cc.p(cx, cy));
+                    pt.setScale(k / 2); pt.setPercentage(0); pt.__nhMine = true; g.addChild(pt, 61);
+                }
+            } catch (e) { pt = null; }
+            var n1 = tx('0', 17, [90, 50, 30], k, cc.p(0.5, 0.5)), n2 = tx('/ 50', 12, [140, 110, 80], k, cc.p(0.5, 0.5));
+            n1.setPosition(cc.p(cx, cy + 9 * k)); n2.setPosition(cc.p(cx, cy - 12 * k)); g.addChild(n1, 62); g.addChild(n2, 62);
+            var last = '';
+            var tick = function () {
+                try {
+                    var kk = g.getChildren(), z;
+                    for (z = 0; z < kk.length; z++) { if (kk[z] !== gbtn && !kk[z].__nhMine && kk[z].isVisible()) kk[z].setVisible(false); }
+                    var isCr = (typeof NinJaCraneGuarantee !== 'undefined' && g instanceof NinJaCraneGuarantee);
+                    var udC = (typeof UserData !== 'undefined' && UserData.getInstance) ? Number(isCr ? UserData.getInstance().drawsNewCount : UserData.getInstance().drawsCount) : NaN;
+                    var pf = gprog || findProg(g), s = (!isNaN(udC) ? (udC + '/50') : '') || (g.strProgress ? String(g.strProgress) : '') || (pf && pf.getString ? String(pf.getString()) : '');
+                    if (!s || s === last) return; last = s;
+                    var m = /(\d+)\s*\/\s*(\d+)/.exec(s); if (!m) return;
+                    var cur = parseInt(m[1], 10), tot = parseInt(m[2], 10) || 1;
+                    n1.setString(fmt(cur)); n2.setString('/ ' + tot);
+                    if (pt) pt.setPercentage(Math.max(0, Math.min(100, cur / tot * 100)));
+                } catch (e) { }
+            };
+            try { g.schedule(tick, 0.2); } catch (e) { }
+            tick();
+        }
+        if (gbtn) {
+            fitBtn(gbtn, 190, k);
+            gbtn.setPosition(cc.p(X(24 + 190 + 95), Y(366 + 116)));
+            if (skinBtn(gbtn, [{ id: 'red', file: 'wb_btn_claim.png' }], k)) setBtn(gbtn, 'red', '', false, 18);   // teks "Claim" sudah ada di gambar
+        }
+    }
+    function findBtn(n) {                                   // cari tombol ynButton anak langsung (untuk Claw Crane yang field-nya belum tentu bernama btn)
+        try {
+            if (n.btn) return n.btn;
+            var ch = n.getChildren ? n.getChildren() : [], i;
+            for (i = 0; i < ch.length; i++) { if (typeof ynButton !== 'undefined' && ch[i] instanceof ynButton) return ch[i]; }
+        } catch (e) { }
+        return null;
+    }
+    function findProg(g) {
+        try {
+            if (g.progressTF) return g.progressTF;
+            var ch = g.getChildren ? g.getChildren() : [], i, t;
+            for (i = 0; i < ch.length; i++) { if (ch[i].getString) { t = String(ch[i].getString()); if (/^\s*\d+\s*\/\s*\d+\s*$/.test(t)) return ch[i]; } }
+        } catch (e) { }
+        return null;
+    }
+    function hideDeep(n) {
+        try { n.setOpacity(0); } catch (e) { }
+        var ch = n.getChildren ? n.getChildren() : [], i;
+        for (i = 0; i < ch.length; i++) hideDeep(ch[i]);
+    }
+    function skinMenu(sc, root, k) {                       // ikon X / ? / buku asli disembunyikan, diganti tombol bulat merah desain (hit-area asli tetap)
+        var mc = sc.menuContainer; if (!mc || sc.__nhMenu) return;
+        var kids = mc.getChildren ? mc.getChildren() : [], arr = [], i, b, r, wp;
+        for (i = 0; i < kids.length; i++) {
+            b = kids[i];
+            try { r = b.getBoundingBox ? b.getBoundingBox() : b.boundingBox(); } catch (e) { continue; }
+            if (!r || r.width < 5 || !b.isVisible()) continue;
+            if (r.x + r.width / 2 < cc.Director.getInstance().getWinSize().width * 0.85) continue;
+            arr.push({ n: b, cx: r.x + r.width / 2, cy: r.y + r.height / 2 });
+        }
+        if (arr.length < 3) return;
+        arr.sort(function (a, c) { return c.cy - a.cy; });
+        var files = ['wb_rb_x.png', 'wb_rb_q.png', 'wb_rb_book.png'];
+        for (i = 0; i < 3; i++) {
+            var spr = mkSpr(files[i]); if (!spr) return;
+            wp = mc.convertToWorldSpace(cc.p(arr[i].cx, arr[i].cy));
+            hideDeep(arr[i].n);
+            spr.setAnchorPoint(cc.p(0.5, 0.5)); spr.setScale(k * 1.25 / 2); spr.setPosition(wp); spr.__nhMine = true; root.addChild(spr, 40);
+        }
+        sc.__nhMenu = true;
+    }
+    function layout(sc) {
+        var ws = cc.Director.getInstance().getWinSize(), k = ws.height / 540, ox = (ws.width - 960 * k) / 2, oy = (ws.height - 540 * k) / 2;
+        function X(v) { return ox + v * k; } function Y(v) { return ws.height - (oy + v * k); }
+        var root = sc.rootNode, list = sc.ninJaCrawlList || [], i, c;
+        if (!root) return;
+        if (!sc.__nhWashiBg) {
+            var bg = mkSpr('wb_bg.png');
+            if (bg) { var cs = bg.getContentSize(); bg.setAnchorPoint(cc.p(0.5, 0.5)); bg.setScale(Math.max(ws.width / cs.width, ws.height / cs.height) * 1.02);
+                bg.setPosition(cc.p(ws.width / 2, ws.height / 2)); root.addChild(bg, 8); sc.__nhWashiBg = bg; }
+            var gp = mkSpr('wb_gpanel.png');
+            if (gp) { gp.setAnchorPoint(cc.p(0, 1)); gp.setScale(k / 2); gp.setPosition(cc.p(X(24) - 14 * k, Y(366) + 14 * k)); root.addChild(gp, 9); sc.__nhWashiGp = gp;
+                var ttl = mkSpr('wb_title.png'); if (ttl) { ttl.setAnchorPoint(cc.p(0, 1)); ttl.setScale(k / 2); ttl.setPosition(cc.p(X(24), Y(20))); root.addChild(ttl, 14); }
+                var ch = mkSpr('wb_chibi.png');
+                if (ch) { ch.setAnchorPoint(cc.p(0.5, 0.5)); fitTo(ch, 130 * k, 165 * k); ch.setPosition(cc.p(X(24 + 830), Y(366 + 80))); root.addChild(ch, 10);
+                    ch.runAction(cc.RepeatForever.create(cc.Sequence.create(cc.MoveBy.create(1.1, cc.p(0, 7 * k)), cc.MoveBy.create(1.1, cc.p(0, -7 * k))))); }
+            }
+        }
+        var pos = [[594, 78, 306, 132], [594, 222, 306, 132], [24, 78, 560, 276]];
+        for (i = 0; i < list.length; i++) {
+            c = list[i]; if (!c) continue;
+            var idx = typeof c.idx === 'number' ? c.idx : i, p = pos[idx] || pos[i];
+            skinCrawl(c, idx, X(p[0]), Y(p[1]), k, p[2], p[3]);
+            try { root.reorderChild(c, 12); } catch (e) { }
+        }
+        var g = sc.ninJaRoomGuarantee;
+        if (g) {
+            try { g.setScale(1); g.setPosition(cc.p(0, 0)); root.reorderChild(g, 13); } catch (e) { }
+            try { skinGuarantee(g, X, Y, k); } catch (e) { try { log('NH_WASHI guar ' + e); } catch (_) { } }
+        }
+        try {                                                  // gelembung ucapan ninja: disembunyikan permanen
+            var bb = sc.ninJaRoomBubble;
+            if (bb && !bb.__nhHidden) {
+                bb.setVisible(false); bb.setPosition(cc.p(-9999, -9999));
+                bb.setVisible = function () { }; bb.setPosition = function () { }; bb.__nhHidden = true;
+            }
+        } catch (e) { }
+        try { if (sc.menuContainer) root.reorderChild(sc.menuContainer, 30); } catch (e) { }
+        try { skinMenu(sc, root, k); } catch (e) { try { log('NH_WASHI menu ' + e); } catch (_) { } }
+        try { if (sc.ninJaRoomBubble) root.reorderChild(sc.ninJaRoomBubble, 31); } catch (e) { }
+        try { if (sc.zhuarenzheHelpArea) root.reorderChild(sc.zhuarenzheHelpArea, 100); } catch (e) { }
+    }
+    if (NH_WASHI_ON && typeof NinJaRoomScene !== 'undefined' && NinJaRoomScene.prototype && !NinJaRoomScene.prototype.__nhWashi &&
+        typeof NinJaRoomScene.prototype.initUI === 'function') {
+        var origInit = NinJaRoomScene.prototype.initUI;
+        NinJaRoomScene.prototype.initUI = function () {
+            var r = origInit.apply(this, arguments), sc = this;
+            speedUp(false);
+            try {
+                if (imgOk('wb_bg.png') && imgOk('wb_hero.png') && imgOk('wb_card0.png') && imgOk('wb_font.fnt')) {
+                    layout(sc);
+                    if (sc.rootNode && sc.rootNode.runAction)           // pasang ulang sekali setelah semua node selesai dimuat
+                        sc.rootNode.runAction(cc.Sequence.create(cc.DelayTime.create(0.4), cc.CallFunc.create(function () { try { layout(sc); } catch (e) { } }, sc.rootNode)));
+                }
+            } catch (e) { try { log('NH_WASHI ' + e); } catch (_) { } }
+            return r;
+        };
+        NinJaRoomScene.prototype.__nhWashi = true;
+    }
+    // ---- layar proses capture (NinJaRoomSelect): kipas kartu + bar progres ----
+    [typeof NinJaRoomSelect !== 'undefined' ? NinJaRoomSelect : null, typeof NinJaCraneSelect !== 'undefined' ? NinJaCraneSelect : null].forEach(function (CLS) {
+      if (NH_CAPPROC_ON && CLS && CLS.prototype && !CLS.prototype.__nhCapProc && typeof CLS.prototype.initUI === 'function') {
+        var P = CLS.prototype, oInit = P.initUI, oChange = P.onChange, oDone = P.onAnimationComplete, oExit = P.onExit || P.onRemoveMe, exitName = P.onExit ? 'onExit' : 'onRemoveMe';
+        P.initUI = function () {
+            var r = oInit.apply(this, arguments), sc = this;
+            speedUp(true);
+            try { if (imgOk('cp_bg.png') && imgOk('cp_card_0.png') && sc.rootNode) buildProc(sc); } catch (e) { try { log('NH_CAPPROC ' + e); } catch (_) { } }
+            return r;
+        };
+        if (typeof oChange === 'function') P.onChange = function () { try { this.__cpTarget = 1; } catch (e) { } return oChange.apply(this, arguments); };
+        if (typeof oExit === 'function') P[exitName] = function () { speedUp(false); return oExit.apply(this, arguments); };
+        if (typeof oDone === 'function') P.onAnimationComplete = function () {
+            var r = oDone.apply(this, arguments);
+            try { if (((this.shibai && this.shibai.isVisible()) || (this.sibai && typeof this.sibai !== 'function' && this.sibai.isVisible && this.sibai.isVisible())) && this.__cpLayer) this.__cpLayer.setVisible(false); } catch (e) { }
+            return r;
+        };
+        P.__nhCapProc = true;
+    }
+    });
+    var TS_SAVED = null, TS_FAST = 2.2;
+    function speedUp(on) {                                 // percepat animasi proses capture (time-scale), selalu dikembalikan ke normal setelahnya
+        try {
+            var sch = cc.Director.getInstance().getScheduler();
+            if (typeof sch.setTimeScale !== 'function') return;
+            if (on) { if (TS_SAVED === null) { TS_SAVED = sch.getTimeScale ? sch.getTimeScale() : 1; } sch.setTimeScale(TS_FAST); }
+            else if (TS_SAVED !== null) { sch.setTimeScale(TS_SAVED); TS_SAVED = null; }
+        } catch (e) { }
+    }
+    function buildProc(sc) {
+        var ws = cc.Director.getInstance().getWinSize(), k = ws.height / 540, root = sc.rootNode, layer = cc.Node.create(), i;
+        layer.setPosition(cc.p(0, 0)); root.addChild(layer, 1000); sc.__cpLayer = layer;
+        var bg = mkSpr('cp_bg.png'), cs = bg.getContentSize();
+        bg.setAnchorPoint(cc.p(0.5, 0.5)); bg.setScale(Math.max(ws.width / cs.width, ws.height / cs.height) * 1.02); bg.setPosition(cc.p(ws.width / 2, ws.height / 2)); layer.addChild(bg, 0);
+        var cx = ws.width / 2, cy = ws.height * 0.40;
+        var glow = mkSpr('cp_glow.png');
+        if (glow) { glow.setPosition(cc.p(cx, cy)); fitTo(glow, 300 * k, 300 * k); layer.addChild(glow, 1); glow.runAction(cc.RepeatForever.create(cc.Sequence.create(cc.FadeTo.create(0.6, 120), cc.FadeTo.create(0.6, 255)))); }
+        var cards = [];
+        for (i = 0; i < 5; i++) {
+            var c = mkSpr('cp_card_' + i + '.png'); if (!c) continue;
+            c.setAnchorPoint(cc.p(0.5, -0.9)); fitTo(c, 110 * k, 160 * k); c.setPosition(cc.p(cx, cy - 20 * k)); layer.addChild(c, 2 + i); cards.push(c);
+        }
+        var bw = 500 * k, bx = cx, by = 44 * k;
+        var barbg = mkSpr('cp_barbg.png'), fill = mkSpr('cp_barfill.png');
+        if (barbg) { barbg.setPosition(cc.p(bx, by)); fitTo(barbg, bw, 46 * k); layer.addChild(barbg, 20); }
+        if (fill) { fill.setAnchorPoint(cc.p(0, 0.5)); fill.setPosition(cc.p(bx - 230 * k, by)); fill.setScaleY(18 * k / fill.getContentSize().height); fill.setScaleX(0.001); layer.addChild(fill, 21); }
+        var cap = lbl('Capturing', 14, [255, 255, 255], k); cap.setPosition(cc.p(bx, by)); layer.addChild(cap, 22);
+        var tm = 0, p = 0, base = (460 * k) / (fill ? fill.getContentSize().width : 1);
+        sc.__cpTarget = 0;
+        var tick = function (dt) {
+            try {
+                if (!layer.getParent()) return;
+                tm += dt;
+                var tgt = sc.__cpTarget ? 1 : 0.94 * (1 - Math.exp(-tm / 0.8));
+                p += (tgt - p) * Math.min(1, dt * 6);
+                if (fill) fill.setScaleX(Math.max(0.001, p * base));
+                var dots = Math.floor(tm * 3) % 4, s = 'Capturing', d; for (d = 0; d < dots; d++) s += '.';
+                cap.setString(s + (p >= 0.995 ? '' : ''));
+                for (var j = 0; j < cards.length; j++) {
+                    var open = 17 + 6 * Math.sin(tm * 4 + j * 0.4);
+                    cards[j].setRotation((j - (cards.length - 1) / 2) * open);
+                    cards[j].setPositionY(cy - 20 * k + 7 * k * Math.sin(tm * 3 + j * 0.8));
+                }
+            } catch (e) { }
+        };
+        try { var oe = layer.onExit; layer.onExit = function () { speedUp(false); return oe ? oe.apply(this, arguments) : undefined; }; } catch (e) { }
+        try { layer.schedule(tick, 0); } catch (e) { try { cc.Director.getInstance().getScheduler().scheduleUpdateForTarget(layer, 0, false); layer.update = tick; } catch (e2) { } }
+    }
+
+    // ======= Special Claw Crane: tampilan Washi (banner kiri, 2 kartu kanan, panel guarantee bawah) =======
+    function wbox(n) {                                     // kotak dunia (kiri-bawah, kanan-atas) sebuah node
+        var par = n.getParent(), r = n.getBoundingBox(), p1 = par.convertToWorldSpace(cc.p(r.x, r.y)), p2 = par.convertToWorldSpace(cc.p(r.x + r.width, r.y + r.height));
+        return { x: Math.min(p1.x, p2.x), y: Math.min(p1.y, p2.y), w: Math.abs(p2.x - p1.x), h: Math.abs(p2.y - p1.y) };
+    }
+    function findBanner(sc, root) {                        // spanduk event: node besar rasio ~1.9, bisa tersarang & muncul belakangan
+        var ws = cc.Director.getInstance().getWinSize(), queue = [], i, n, b, best = null, ba = 0, skip = [sc.menuContainer, sc.ninJaCraneGuarantee, sc.bg, sc.bgLayerColor].concat(sc.ninJaCrawlList || []);
+        var ch = root.getChildren ? root.getChildren() : [];
+        for (i = 0; i < ch.length; i++) queue.push([ch[i], 0]);
+        while (queue.length) {
+            var it = queue.shift(); n = it[0];
+            if (!n || n.__nhMine || skip.indexOf(n) >= 0 || !n.isVisible()) continue;
+            try {
+                b = wbox(n);
+                if (b.w > ws.width * 0.25 && b.w < ws.width * 0.85 && b.h > ws.height * 0.25 && b.h < ws.height * 0.75 && b.w / b.h > 1.5 && b.w / b.h < 2.3 && b.w * b.h > ba) { best = n; ba = b.w * b.h; }
+            } catch (e) { }
+            if (it[1] < 3) { var kk = n.getChildren ? n.getChildren() : [], j; for (j = 0; j < kk.length; j++) queue.push([kk[j], it[1] + 1]); }
+        }
+        return best;
+    }
+    function skinCraneCrawl(c, idx, x0, y0, k, W, H) {
+        if (c.__nhWashi) { c.setPosition(cc.p(x0, y0)); return; }
+        c.__nhWashi = true; c.setScale(1); c.setPosition(cc.p(x0, y0));
+        var cb = findBtn(c);
+        hideOrig(c);
+        bake(c, idx === 0 ? 'wb_card1.png' : 'wb_card_sp.png', 0, 0, 14, k, -1);
+        if (cb) {
+            var bw = 150, bh = 34;
+            fitBtn(cb, bw, k);
+            cb.setPosition(cc.p((W - 16 - bw / 2) * k, -(H - 12 - bh / 2) * k));
+            c.__nhBtn = cb;
+            var o = skinBtn(cb, [{ id: 'gold', file: 'wb_btn_card_gold.png' }], k);
+            try { c.reorderChild(cb, 5); } catch (e) { }
+            if (o) setBtn(cb, 'gold', fmt(idx === 0 ? 298 : 2980) + ' capture', true, 14);
+        }
+        try { var kk = c.getChildren(), q; for (q = 0; q < kk.length; q++) { if (kk[q] !== cb && !kk[q].__nhMine) kk[q].setVisible(false); } } catch (e) { }
+    }
+    function layoutCrane(sc) {
+        var ws = cc.Director.getInstance().getWinSize(), k = ws.height / 540, ox = (ws.width - 960 * k) / 2, oy = (ws.height - 540 * k) / 2;
+        function X(v) { return ox + v * k; } function Y(v) { return ws.height - (oy + v * k); }
+        var root = sc.rootNode, list = sc.ninJaCrawlList || [], i, c;
+        if (!root) return;
+        if (!sc.__nhWashiBg) {
+            var bg = mkSpr('wb_bg.png');
+            if (bg) { var cs = bg.getContentSize(); bg.setAnchorPoint(cc.p(0.5, 0.5)); bg.setScale(Math.max(ws.width / cs.width, ws.height / cs.height) * 1.02);
+                bg.setPosition(cc.p(ws.width / 2, ws.height / 2)); root.addChild(bg, -50); sc.__nhWashiBg = bg; }
+            var gp = mkSpr('wb_gpanel.png');
+            if (gp) { gp.setAnchorPoint(cc.p(0, 1)); gp.setScale(k / 2); gp.setPosition(cc.p(X(24) - 14 * k, Y(366) + 14 * k)); root.addChild(gp, 9);
+                var ch = mkSpr('wb_chibi.png');
+                if (ch) { ch.setAnchorPoint(cc.p(0.5, 0.5)); fitTo(ch, 130 * k, 165 * k); ch.setPosition(cc.p(X(24 + 830), Y(366 + 80))); root.addChild(ch, 10);
+                    ch.runAction(cc.RepeatForever.create(cc.Sequence.create(cc.MoveBy.create(1.1, cc.p(0, 7 * k)), cc.MoveBy.create(1.1, cc.p(0, -7 * k))))); }
+            }
+            var ttl = mkSpr('wb_title_crane.png'); if (ttl) { ttl.setAnchorPoint(cc.p(0, 1)); ttl.setScale(k / 2); ttl.setPosition(cc.p(X(24), Y(20))); root.addChild(ttl, 14); }
+        }
+        try { if (sc.bg) hideDeep(sc.bg); } catch (e) { }
+        if (!sc.__nhBanner) {                                   // spanduk event ada di dalam latar asli (rzwbg_new.png) -> dipotong jadi gambar sendiri
+            var bn = mkSpr('wb_banner.png');
+            if (bn) { bn.setAnchorPoint(cc.p(0, 1)); fitTo(bn, 532 * k, 282 * k); bn.setPosition(cc.p(X(24), Y(78))); bn.__nhMine = true; root.addChild(bn, 11); sc.__nhBanner = bn; }
+        }
+        var pos = [[594, 78, 306, 132], [594, 222, 306, 132]];
+        for (i = 0; i < list.length && i < 2; i++) {
+            c = list[i]; if (!c) continue;
+            var p = pos[i];
+            skinCraneCrawl(c, i, X(p[0]), Y(p[1]), k, p[2], p[3]);
+            try { root.reorderChild(c, 13); } catch (e) { }
+        }
+        var g = sc.ninJaCraneGuarantee;
+        if (g) {
+            try { g.setScale(1); g.setPosition(cc.p(0, 0)); root.reorderChild(g, 14); } catch (e) { }
+            try { skinGuarantee(g, X, Y, k); } catch (e) { try { log('NH_WASHI crane guar ' + e); } catch (_) { } }
+        }
+        try { if (sc.menuContainer) root.reorderChild(sc.menuContainer, 30); } catch (e) { }
+        try { skinMenu(sc, root, k); } catch (e) { }
+    }
+    if (NH_WASHI_ON && typeof NinJaCraneScene !== 'undefined' && NinJaCraneScene.prototype && !NinJaCraneScene.prototype.__nhWashi &&
+        typeof NinJaCraneScene.prototype.initUI === 'function') {
+        var cInit = NinJaCraneScene.prototype.initUI;
+        NinJaCraneScene.prototype.initUI = function () {
+            var r = cInit.apply(this, arguments), sc = this;
+            speedUp(false);
+            try {
+                if (imgOk('wb_bg.png') && imgOk('wb_card_sp.png') && imgOk('wb_banner.png') && imgOk('wb_font.fnt')) {
+                    layoutCrane(sc);
+                    if (sc.rootNode && sc.rootNode.runAction) {
+                        var again = cc.CallFunc.create(function () { try { layoutCrane(sc); } catch (e) { } }, sc.rootNode);
+                        sc.rootNode.runAction(cc.Sequence.create(cc.DelayTime.create(0.4), again, cc.DelayTime.create(0.8), again.clone ? again.clone() : again, cc.DelayTime.create(1.5), again.clone ? again.clone() : again, cc.DelayTime.create(3), again.clone ? again.clone() : again));
+                    }
+                }
+            } catch (e) { try { log('NH_WASHI crane ' + e); } catch (_) { } }
+            return r;
+        };
+        NinJaCraneScene.prototype.__nhWashi = true;
+    }
+    try { log('NH_WASHI siap'); } catch (e) { }
+}());
+
+// ===== NH: Ninja Gallery + Skill Gallery — jendela pop-up gaya "Mail" (hologram) =====
+(function installWashiGallery() {
+    'use strict';
+    if (typeof IllustratedHandbook === 'undefined' || !IllustratedHandbook.prototype || IllustratedHandbook.prototype.__nhGal ||
+        typeof IllustratedHandbook.prototype.initUI !== 'function') return;
+    var PIC = 'image/hl/';
+    function imgOk(file) {
+        try {
+            var fu = cc.FileUtils.getInstance();
+            if (typeof fu.fullPathForFilename === 'function') {
+                var fp = String(fu.fullPathForFilename(PIC + file));
+                if (fp.charAt(0) === '/') return !!fu.isFileExist(fp);
+            }
+            return typeof fu.isFileExist === 'function' ? !!fu.isFileExist(PIC + file) : false;
+        } catch (e) { return false; }
+    }
+    function mkSpr(file) { try { return cc.Sprite.create(PIC + file); } catch (e) { return null; } }
+    function mkRaw(path) { try { var s = cc.Sprite.create(path), c = s ? s.getContentSize() : null; return c && c.width > 0 && c.height > 0 ? s : null; } catch (e) { return null; } }
+    function fileOk(path) { try { return !!cc.FileUtils.getInstance().isFileExist(path); } catch (e) { return false; } }
+    function lg(m) { try { log('NH_GAL ' + m); } catch (e) { } }
+    var NAVY = [22, 53, 90], MUTED = [106, 125, 144], WHITE = [255, 255, 255], GREEN = [34, 150, 96];
+    var RANKS = ['', 'D', 'C', 'B', 'A', 'S', 'SS', 'SSS', 'UR'];
+    var RCOL = { D: [122, 138, 153], C: [47, 168, 106], B: [45, 127, 224], A: [45, 127, 224], S: [138, 79, 216], SS: [238, 138, 26], SSS: [224, 68, 58], UR: [216, 52, 138] };
+    var FNT = PIC + 'wb_font.fnt';
+    function tx(str, px, col, k, anchor) {
+        var l = null;
+        try { l = cc.LabelBMFont.create(String(str), FNT); } catch (e) { l = null; }
+        if (!l) { l = cc.LabelTTF.create(String(str), 'Arial', Math.max(10, Math.round(px * k))); }
+        else l.setScale(px * k / 48);
+        try { l.setColor(cc.c3b(col[0], col[1], col[2])); } catch (e) { }
+        l.setAnchorPoint(anchor || cc.p(0.5, 0.5));
+        return l;
+    }
+    function width(l) { try { return l.getContentSize().width * (l.getScale ? l.getScale() : 1); } catch (e) { return 0; } }
+    function rankOf(q) { q = parseInt(q, 10); return RANKS[q] || (q > 0 ? String(q) : '?'); }
+
+    // ---- data ----
+    function prop(id) { try { var p = PropertyTools.getProperty(id); return p && p.data ? p : null; } catch (e) { return null; } }
+    function flatten(raw, out, seen, depth) {
+        if (raw === null || raw === undefined || depth > 5) return;
+        var t = typeof raw, i;
+        if (t === 'number') {
+            if (raw > 0 && !seen[raw] && prop(raw)) { seen[raw] = 1; out.push(raw); }
+        } else if (t === 'object') {
+            if (raw.length !== undefined) { for (i = 0; i < raw.length; i++) flatten(raw[i], out, seen, depth + 1); }
+            else if (raw.id !== undefined) flatten(raw.id, out, seen, depth + 1);
+        }
+    }
+    function collect(sc, type) {
+        var out = [], seen = {}, raw;
+        try { raw = sc.getTypeList(type); } catch (e) { lg('getTypeList ' + e); return out; }
+        try { lg('raw[' + type + '] ' + JSON.stringify(raw).substr(0, 160)); } catch (e) { }
+        flatten(raw, out, seen, 0);
+        var meta = out.map(function (id, i) { var p = prop(id); return { id: id, q: parseInt(p.data.quality, 10) || 0, i: i }; });
+        meta.sort(function (a, b) { return b.q - a.q || a.i - b.i; });
+        return meta.map(function (m) { return m.id; });
+    }
+    function ownedSet(type) {
+        var set = {}, arr = [], i;
+        try { arr = type === 0 ? RoleData.getInstance().getStoreRole() : RoleData.getInstance().getStoreSkill(); } catch (e) { arr = []; }
+        try { for (i = 0; i < arr.length; i++) set[arr[i]] = 1; } catch (e) { }
+        return set;
+    }
+    function iconPath(id, type, owned) {
+        var p = prop(id), path = null, c, cid;
+        if (type === 0) {
+            if (!owned) return 'image/iroleHead/silhouette.png';
+            try { cid = RoleData.getInstance().getCostumeID(id); c = Config.getInstance().costmueObject[cid]; if (c && c.xmlfile) path = 'image/iroleHead/' + c.xmlfile + '_h.png'; } catch (e) { }
+            if (!path && p && p.data && p.data.xmlfile) path = 'image/iroleHead/' + p.data.xmlfile + '_h.png';
+            return path;
+        }
+        if (!owned) return 'image/iskillicon/morenSkill.png';
+        return p && p.url ? p.url : 'image/iskillicon/morenSkill.png';
+    }
+
+    function infoText(id, type) {
+        var p = prop(id), d = p ? p.data : {}, out = [], v;
+        function add(t, x) { if (x !== undefined && x !== null && String(x) !== '') out.push(t + ': ' + String(x)); }
+        function chakra() {
+            try {
+                var parts = String(d.chakra || '').split('|'), names = [], i;
+                for (i = 0; i < parts.length; i++) { if (parts[i] === '') continue; names.push(String(RoleData.getInstance().getChakraName(parseInt(parts[i], 10)))); }
+                return names.join(', ');
+            } catch (e) { return ''; }
+        }
+        try {
+            if (type === 0) {
+                try { add('Talent', PropertyTools.roleQualifications(id)); } catch (e) { }
+                try { add('Points', PropertyTools.rolePoints(id)); } catch (e) { }
+                add('Chakra', chakra()); add('Info', d.desc); add('Tips', d.tip);
+            } else {
+                add('Chakra', chakra()); add('Damage', d.descDmg); add('Effect', d.desc); add('Turn', d.descTurn);
+                if (d.probability !== undefined && d.probability !== null) add('Chance', d.probability + '%');
+            }
+        } catch (e) { lg('info ' + e); }
+        return out.join('\n') || 'No info.';
+    }
+    function build(sc) {
+        var ws = cc.Director.getInstance().getWinSize(), k = ws.height / 540, ox = (ws.width - 960 * k) / 2, oy = (ws.height - 540 * k) / 2;
+        function X(v) { return ox + v * k; }
+        function Y(v) { return ws.height - (oy + v * k); }
+        var WX = 30, WY = 27;                                   // jendela 900x486 di ruang desain 960x540
+        var L = cc.Layer.create(), org = sc.convertToNodeSpace(cc.p(0, 0));
+        L.setPosition(org);
+        var st = {
+            type: 0, rank: 'All', page: 0, sel: 0, detail: false, lists: [collect(sc, 0), collect(sc, 1)], owned: [ownedSet(0), ownedSet(1)], tip: false
+        };
+        if (!st.lists[0].length && !st.lists[1].length) throw new Error('daftar kosong');
+        var hit = [], dyn = cc.Node.create(), stat = cc.Node.create();
+        L.addChild(stat, 1); L.addChild(dyn, 2);
+        function spr(parent, file, xd, yd, pad, z) {
+            var n = mkSpr(file); if (!n) return null;
+            n.setAnchorPoint(cc.p(0, 1)); n.setScale(k / 2); n.setPosition(cc.p(X(xd) - pad * k, Y(yd) + pad * k)); parent.addChild(n, z || 0); return n;
+        }
+        function add(parent, n, xd, yd, z) { n.setPosition(cc.p(X(xd), Y(yd))); parent.addChild(n, z || 0); return n; }
+        function rect(id, xd, yd, wd, hd) { hit.push({ id: id, x: X(xd), y: Y(yd + hd), w: wd * k, h: hd * k }); }
+        var bw = ws.width, bh = ws.height;
+        spr(stat, 'gl_win.png', WX, WY, 14, 0);
+        // ---- tab Ninja / Skill ----
+        var tabs = { n: [spr(stat, 'gl_tab_n_on.png', WX + 26, WY + 76, 6, 1), spr(stat, 'gl_tab_n_off.png', WX + 26, WY + 76, 6, 1)], s: [spr(stat, 'gl_tab_s_on.png', WX + 150, WY + 76, 6, 1), spr(stat, 'gl_tab_s_off.png', WX + 150, WY + 76, 6, 1)] };
+        rect('tab0', WX + 26, WY + 76, 116, 36); rect('tab1', WX + 150, WY + 76, 116, 36);
+        // ---- filter rank ----
+        var RF = ['All', 'UR', 'SSS', 'SS', 'S'], pills = [];
+        RF.forEach(function (r, i) {
+            var xd = WX + 592 + i * 60, yd = WY + 79;
+            var on = spr(stat, 'gl_pill_on.png', xd, yd, 6, 1), off = spr(stat, 'gl_pill_off.png', xd, yd, 6, 1);
+            var t = tx(r, 12, WHITE, k); add(stat, t, xd + 27, yd + 15, 3);
+            pills.push({ r: r, on: on, off: off, t: t }); rect('rk' + i, xd, yd, 54, 30);
+        });
+        // ---- close ----
+        spr(stat, 'gl_x.png', WX + 842, WY + 20, 4, 2); rect('close', WX + 832, WY + 12, 54, 52);
+        // ---- bottom bar (statis) ----
+        spr(stat, 'gl_arrow_l.png', WX + 28, WY + 434, 4, 1); spr(stat, 'gl_arrow_r.png', WX + 140, WY + 434, 4, 1);
+        rect('prev', WX + 22, WY + 428, 44, 42); rect('next', WX + 134, WY + 428, 44, 42);
+        spr(stat, 'gl_cnt.png', WX + 375, WY + 434, 0, 1);
+        var cntT = tx('', 12, NAVY, k); add(stat, cntT, WX + 450, WY + 449, 3);
+        var pgT = tx('', 13, NAVY, k); add(stat, pgT, WX + 103, WY + 449, 3);
+        var btnD = spr(stat, 'gl_btn_detail.png', WX + 728, WY + 432, 6, 1), btnX = spr(stat, 'gl_btn_off.png', WX + 728, WY + 432, 6, 1);
+        var btnT = tx('View details', 14, WHITE, k); add(stat, btnT, WX + 803, WY + 449, 3);
+        rect('detail', WX + 722, WY + 426, 162, 46);
+
+        function filtered() {
+            var arr = st.lists[st.type];
+            if (st.rank === 'All') return arr;
+            return arr.filter(function (id) { var p = prop(id); return p && rankOf(p.data.quality) === st.rank; });
+        }
+        function clearDyn() { try { dyn.removeAllChildren(true); } catch (e) { try { dyn.removeAllChildren(); } catch (e2) { } } }
+        function render() {
+            var arr = filtered(), per = 15, pages = Math.max(1, Math.ceil(arr.length / per)), i, id, p, own, q, r, c, rw, cx, cy, ic, path, nm, t;
+            if (st.page >= pages) st.page = pages - 1; if (st.page < 0) st.page = 0;
+            if (st.sel >= arr.length) st.sel = 0;
+            tabs.n[0].setVisible(st.type === 0); tabs.n[1].setVisible(st.type !== 0); tabs.s[0].setVisible(st.type === 1); tabs.s[1].setVisible(st.type !== 1);
+            pills.forEach(function (o) { var a = o.r === st.rank; o.on.setVisible(a); o.off.setVisible(!a); var col = a ? WHITE : MUTED; o.t.setColor(cc.c3b(col[0], col[1], col[2])); });
+            clearDyn(); hit = hit.filter(function (h) { return h.id.indexOf('card') !== 0; });
+            var ownedN = 0, totalN = st.lists[st.type].length;
+            for (i = 0; i < totalN; i++) if (st.owned[st.type][st.lists[st.type][i]]) ownedN++;
+            cntT.setString('Owned ' + ownedN + ' / ' + totalN);
+            pgT.setString((st.page + 1) + ' / ' + pages);
+            // grid kartu 5x3
+            for (i = 0; i < per; i++) {
+                var gi = st.page * per + i; if (gi >= arr.length) break;
+                id = arr[gi]; p = prop(id); own = !!st.owned[st.type][id]; q = p ? parseInt(p.data.quality, 10) : 0; r = rankOf(q);
+                c = i % 5; rw = Math.floor(i / 5);
+                cx = WX + 34.5 + c * 102; cy = WY + 144.5 + rw * 89;
+                spr(dyn, gi === st.sel ? 'gl_card_sel.png' : 'gl_card.png', cx, cy, 6, 0);
+                path = iconPath(id, st.type, own); ic = path ? mkRaw(path) : null;
+                if (ic) {
+                    var cs = ic.getContentSize(), sc2 = Math.min(50 * k / cs.width, 50 * k / cs.height); ic.setScale(sc2); add(dyn, ic, cx + 47, cy + 34, 2);
+                }
+                var rl = tx(r, 11, RCOL[r] || NAVY, k, cc.p(0, 0.5)); add(dyn, rl, cx + 8, cy + 11, 3);
+                nm = own ? String((p && p.data.alt) || '') : '?????';
+                t = tx(nm, 10, own ? NAVY : MUTED, k); var mw = 84 * k; if (width(t) > mw) t.setScale(t.getScale() * mw / width(t)); add(dyn, t, cx + 47, cy + 69, 3);
+                rect('card' + gi, cx, cy, 94, 81);
+            }
+            // panel detail
+            var sid = arr[st.sel], sp = sid ? prop(sid) : null;
+            if (sp) {
+                var sown = !!st.owned[st.type][sid], sr = rankOf(sp.data.quality);
+                spr(dyn, 'gl_namebar.png', WX + 569, WY + 142, 4, 1);
+                var nt = tx(sown ? String(sp.data.alt || '') : '?????', 15, WHITE, k); var mw2 = 270 * k; if (width(nt) > mw2) nt.setScale(nt.getScale() * mw2 / width(nt)); add(dyn, nt, WX + 717.5, WY + 159, 3);
+                if (st.detail) {
+                    var tt = sown ? infoText(sid, st.type) : 'Not owned yet.\nInfo unlocks once obtained.', tl = null;
+                    try { tl = cc.LabelTTF.create(tt, (typeof pFont0 !== 'undefined' ? pFont0 : 'Arial'), Math.round(11 * k), cc.size(287 * k, 215 * k), cc.TEXT_ALIGNMENT_LEFT, cc.VERTICAL_TEXT_ALIGNMENT_TOP); } catch (e) { tl = null; }
+                    if (!tl) tl = cc.LabelTTF.create(tt, 'Arial', Math.round(11 * k));
+                    tl.setColor(cc.c3b(NAVY[0], NAVY[1], NAVY[2])); tl.setAnchorPoint(cc.p(0, 1)); add(dyn, tl, WX + 573, WY + 188, 3);
+                } else {
+                spr(dyn, 'gl_hex_o.png', WX + 662.5, WY + 207, 0, 1); spr(dyn, 'gl_hex_i.png', WX + 666.5, WY + 211, 0, 2);
+                var bp = iconPath(sid, st.type, sown), bi = bp ? mkRaw(bp) : null;
+                if (bi) { var bc = bi.getContentSize(), bs = Math.min(84 * k / bc.width, 84 * k / bc.height); bi.setScale(bs); add(dyn, bi, WX + 717.5, WY + 262, 3); }
+                var l1 = tx('Rank', 12, MUTED, k, cc.p(0, 0.5)), l2 = tx(sr, 22, RCOL[sr] || NAVY, k, cc.p(0, 0.5)), tw = width(l1) + 8 * k + width(l2), sx = WX + 717.5 - tw / (2 * k);
+                add(dyn, l1, sx, WY + 338, 3); add(dyn, l2, sx + (width(l1) + 8 * k) / k, WY + 337, 3);
+                add(dyn, tx(sown ? 'Owned' : 'Not owned', 13, sown ? GREEN : MUTED, k), WX + 717.5, WY + 366, 3);
+                }
+            }
+            btnT.setString(st.detail ? 'Back' : 'View details');
+            btnD.setVisible(!!sp); btnX.setVisible(!sp);
+        }
+        var tipPar = null, tipZ = 0;
+        function restoreTip() {                      // kembalikan tooltip ke induk aslinya
+            try {
+                var tp = InforTip.getInstance();
+                if (tipPar && tp.getParent() === L) { tp.removeFromParent(false); tipPar.addChild(tp, tipZ); }
+            } catch (e) { lg('restoreTip ' + e); }
+            tipPar = null;
+        }
+        L.__nhRestoreTip = restoreTip;
+        function setTip(v) {
+            if (!v) { try { InforTip.getInstance().setVisi(false); } catch (e) { } restoreTip(); }
+            st.tip = !!v;
+        }
+        function close() {
+            setTip(false); lg('close');
+            try { if (typeof ContentLayer !== 'undefined' && ContentLayer.setPageView) ContentLayer.setPageView(); } catch (e) { lg('close ' + e); }
+            try {
+                L.runAction(cc.Sequence.create(cc.DelayTime.create(0.15), cc.CallFunc.create(function () {      // jika belum tertutup, tutup paksa
+                    try {
+                        if (!sc.getParent()) return;
+                        try { sc.onRemoveMe(); } catch (e) { }
+                        try { sc.unscheduleAllCallbacks(); } catch (e) { }
+                        sc.removeFromParent(true);
+                        try { ContentLayer.currentPage = 0; ContentLayer.page = 0; } catch (e) { }
+                        try { MainView.setEnabledAll(true); } catch (e) { }
+                    } catch (e) { lg('force close ' + e); }
+                }, L)));
+            } catch (e) { lg('close2 ' + e); }
+        }
+        function act(id) {
+            var arr, n;
+            if (id === 'close') { close(); return; }
+            if (id === 'tab0' || id === 'tab1') { st.type = id === 'tab0' ? 0 : 1; st.page = 0; st.sel = 0; st.detail = false; render(); return; }
+            if (id.indexOf('rk') === 0) { st.rank = RF[parseInt(id.substr(2), 10)]; st.page = 0; st.sel = 0; st.detail = false; render(); return; }
+            if (id === 'prev') { st.page--; if (st.page < 0) st.page = 0; st.sel = st.page * 15; render(); return; }
+            if (id === 'next') { st.page++; st.sel = st.page * 15; render(); return; }
+            if (id === 'detail') { if (filtered()[st.sel]) { st.detail = !st.detail; render(); } return; }
+            if (id.indexOf('card') === 0) { st.sel = parseInt(id.substr(4), 10); st.detail = false; render(); }
+        }
+        try { L.setTouchMode(cc.TOUCH_ONE_BY_ONE); } catch (e) { }
+        try { L.setTouchPriority(-100000); } catch (e) { }
+        try { L.setTouchEnabled(true); } catch (e) { }
+        L.onTouchBegan = function (t) { try { var q = t.getLocation(); lg('tb ' + Math.round(q.x) + ',' + Math.round(q.y) + ' ws=' + Math.round(ws.width) + 'x' + Math.round(ws.height)); } catch (e) { } return true; };
+        L.onTouchEnded = function (t) {
+            try {
+                var p = t.getLocation(), i, h;
+                try { var cr = hit.filter(function (z) { return z.id === 'close'; })[0]; lg('te ' + Math.round(p.x) + ',' + Math.round(p.y) + ' close=' + (cr ? Math.round(cr.x) + ',' + Math.round(cr.y) + ',' + Math.round(cr.w) + 'x' + Math.round(cr.h) : 'none')); } catch (e) { }
+                if (st.tip) { setTip(false); return; }
+                for (i = hit.length - 1; i >= 0; i--) {
+                    h = hit[i];
+                    if (p.x >= h.x && p.x <= h.x + h.w && p.y >= h.y && p.y <= h.y + h.h) {
+                        try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) { }
+                        act(h.id); return;
+                    }
+                }
+            } catch (e) { lg('touch ' + e); }
+        };
+        // sembunyikan tampilan asli (tetap hidup sebagai sumber data)
+        try {
+            var kids = sc.getChildren(), ci;
+            for (ci = 0; ci < kids.length; ci++) { if (kids[ci] !== L && !(kids[ci] instanceof cc.LayerColor)) kids[ci].setVisible(false); }
+        } catch (e) { }
+        try { if (sc.viewLabel) { sc.viewLabel.setTouchEnabled(false); sc.viewLabel.setVisible(false); sc.viewLabel.setPosition(cc.p(-6000, -6000)); } } catch (e) { }
+        sc.addChild(L, 1000); sc.__nhGalL = L;
+        render();
+        return L;
+    }
+    var oInit = IllustratedHandbook.prototype.initUI, oRem = IllustratedHandbook.prototype.onRemoveMe;
+    IllustratedHandbook.prototype.initUI = function () {
+        var r = oInit.apply(this, arguments), sc = this;
+        try {
+            if (imgOk('gl_win.png') && imgOk('gl_card.png') && imgOk('wb_font.fnt')) build(sc);
+        } catch (e) {
+            lg('build ' + e);
+            try { if (sc.__nhGalL) { sc.__nhGalL.removeFromParent(true); sc.__nhGalL = null; } } catch (e2) { }
+            try { var ks = sc.getChildren(), j; for (j = 0; j < ks.length; j++) ks[j].setVisible(true); } catch (e3) { }
+        }
+        return r;
+    };
+    if (typeof oRem === 'function') IllustratedHandbook.prototype.onRemoveMe = function () {
+        try { InforTip.getInstance().setVisi(false); } catch (e) { }
+        try { if (this.__nhGalL) { this.__nhGalL.__nhRestoreTip(); this.__nhGalL.setTouchEnabled(false); } } catch (e) { }
+        return oRem.apply(this, arguments);
+    };
+    IllustratedHandbook.prototype.__nhGal = true;
+    lg('siap');
+}());
+
+// ===== NH: tabel level gedung (Summon/Ninja School) diperluas sampai Lv 20 =====
+// build_skill (kualitas skill per level gedung) hanya punya 10 isi dan build_skill_level 11 isi. Gedung kini bisa naik >10,
+// sehingga build_skill[lv-1] = undefined -> setColor(undefined) = "Error processing arguments" -> layar Summon School gagal dibuka.
+(function installSchoolLevelTables() {
+    'use strict';
+    function grow(arr, len) {
+        if (!arr || typeof arr.length !== 'number' || arr.length < 1) return;
+        var last = arr[arr.length - 1];
+        while (arr.length < len) arr.push(last);
+    }
+    try { if (typeof build_skill !== 'undefined') grow(build_skill, 20); } catch (e) { }
+    try { if (typeof build_skill_level !== 'undefined') grow(build_skill_level, 21); } catch (e) { }
+    try { log('NH_SCHOOLTBL siap'); } catch (e) { }
+}());
+
+// ===== Rapikan notifikasi: bubble ninja, pesan "penuh" ganda, toast berulang =====
+(function () {
+    // 2) Toast: pesan yang sama tidak diulang < 2 detik (tap berulang / loop klaim), dan semua pesan "penuh" yang
+    //    teksnya identik (id 100-104) dipetakan ke satu id supaya tidak muncul bertumpuk.
+    if (typeof PromptBox !== 'undefined' && PromptBox.prototype && !PromptBox.prototype.__nhToastDedupe) {
+        var lastKey = '', lastAt = 0, now = function () { return new Date().getTime(); };
+        var allow = function (key) {
+            var t = now();
+            if (key === lastKey && t - lastAt < 2000) return false;
+            lastKey = key; lastAt = t;
+            return true;
+        };
+        var origTxt = PromptBox.prototype.updataTxt, origTid = PromptBox.prototype.updataTid;
+        if (typeof origTxt === 'function')
+            PromptBox.prototype.updataTxt = function (text) {
+                if (!allow('t:' + String(text))) return;
+                return origTxt.apply(this, arguments);
+            };
+        if (typeof origTid === 'function')
+            PromptBox.prototype.updataTid = function (id, args) {
+                var n = Number(id);
+                if (n >= 100 && n <= 104) { n = 100; arguments[0] = 100; }
+                if (!allow('i:' + n + ':' + (args ? args.join('|') : ''))) return;
+                return origTid.apply(this, arguments);
+            };
+        PromptBox.prototype.__nhToastDedupe = true;
+    }
+}());
+
+
+
+
+
+
+
+// ===== NH: Chat "Messenger full" — layar penuh biru gaya Mail (bubble, tab World/System/Clan) =====
+(function installChatMessenger() {
+    'use strict';
+    if (typeof ChatScene === 'undefined' || !ChatScene.prototype || ChatScene.prototype.__nhChat ||
+        typeof ChatScene.prototype.onDidLoadFromCCB !== 'function') return;
+    var PIC = 'image/hl/';
+    function lg(m) { try { log('NH_CHAT ' + m); } catch (e) { } }
+    function imgOk(file) {
+        try {
+            var fu = cc.FileUtils.getInstance();
+            if (typeof fu.fullPathForFilename === 'function') {
+                var fp = String(fu.fullPathForFilename(PIC + file));
+                if (fp.charAt(0) === '/') return !!fu.isFileExist(fp);
+            }
+            return typeof fu.isFileExist === 'function' ? !!fu.isFileExist(PIC + file) : false;
+        } catch (e) { return false; }
+    }
+    var NAVY = [22, 53, 90], MUTED = [106, 125, 144], WHITE = [255, 255, 255];
+    var FNT = PIC + 'wb_font.fnt';
+    function col(c) { return cc.c3b(c[0], c[1], c[2]); }
+    function tx(str, px, c, k, anchor) {
+        var l = null;
+        try { l = cc.LabelBMFont.create(String(str), FNT); } catch (e) { l = null; }
+        if (!l) l = cc.LabelTTF.create(String(str), 'Arial', Math.max(10, Math.round(px * k)));
+        else l.setScale(px * k / 48);
+        try { l.setColor(col(c)); } catch (e) { }
+        l.setAnchorPoint(anchor || cc.p(0.5, 0.5));
+        return l;
+    }
+    // label unicode (nama & isi pesan): lebar maksimal maxW (px layar); mengembalikan {n, w, h} dalam px layar
+    function ttf(str, fs, c, maxW) {
+        var l = null, sz, w, h;
+        try { l = cc.LabelTTF.create(str, 'Arial', fs); } catch (e) { l = null; }
+        if (!l) return null;
+        sz = l.getContentSize(); w = sz.width; h = sz.height;
+        if (maxW && w > maxW) {
+            var l2 = null;
+            try { l2 = cc.LabelTTF.create(str, 'Arial', fs, cc.size(maxW, 0), cc.TEXT_ALIGNMENT_LEFT); } catch (e) { l2 = null; }
+            if (l2) { l = l2; sz = l.getContentSize(); w = Math.min(maxW, Math.max(sz.width, 1)); h = sz.height; if (w < maxW) w = maxW; }
+        }
+        try { l.setColor(col(c)); } catch (e) { }
+        l.setAnchorPoint(cc.p(0, 1));
+        return { n: l, w: w, h: h };
+    }
+
+    // ---- data pesan ----
+    var RANK = { 1: 'Leader', 2: 'Captain', 3: 'Officer', 4: 'Member', 5: 'Corporal', 6: 'Member', 7: 'Trainee' };
+    function myName() { try { return String(UserData.getInstance().name); } catch (e) { return ''; } }
+    function talks(scope) {
+        var arr = [];
+        try { arr = ChatData.getInstance().getTalkWords(scope) || []; } catch (e) { arr = []; }
+        return arr.slice(0);
+    }
+    function textOf(id) { try { return Config.getInstance().textObject[id]; } catch (e) { return null; } }
+    // ---- SOUNDBOARD: pesan suara preset (#snd:id) ----
+    var SND = [['laugh', 'Laugh'], ['cheer', 'Cheer'], ['clap', 'Clap'], ['horn', 'Airhorn'], ['drum', 'Drum'], ['sad', 'Sad'], ['win', 'Fanfare'], ['boing', 'Boing'], ['antek', 'Antek Asing'], ['fah', 'Fahhh']];
+    var NH_SND_AUTOPLAY = true, sndLast = 0, sndFirstChat = 0, NH_CHATL = null;
+    // hapus pesan dari data lokal (dipanggil saat server menyiarkan 'chatDelete')
+    function chatRemove(v) {
+        try {
+            var cd = ChatData.getInstance(), lists = [cd.worldTalks, cd.teamTalks, cd.sysTalks, cd.last_list], i, j, a, t, hasId = v && v.id !== undefined && v.id !== null, done = false;
+            for (i = 0; i < lists.length; i++) {
+                a = lists[i]; if (!a || !a.length) continue;
+                for (j = a.length - 1; j >= 0; j--) {
+                    t = a[j]; if (!t) continue;
+                    if ((hasId && (String(t.id) === String(v.id) || String(t.messageId) === String(v.id))) ||
+                        (!done && t.id === undefined && t.messageId === undefined && String(t.from) === String(v.from) && String(t.text) === String(v.text))) { a.splice(j, 1); done = true; }
+                }
+            }
+            if (NH_CHATL && NH_CHATL.__nhRender) NH_CHATL.__nhRender();
+        } catch (e) { lg('chatRemove ' + e); }
+    }
+    function sndId(text) { var m = /^#snd:([a-z]+)$/.exec(String(text || '')), i; if (!m) return null; for (i = 0; i < SND.length; i++) if (SND[i][0] === m[1]) return i; return null; }
+    function sndText(text) { var i = sndId(text); return i === null ? text : '(Sound) ' + SND[i][1]; }
+    try { if (cc.sys.localStorage.getItem('nh_snd_auto') === '0') NH_SND_AUTOPLAY = false; } catch (e) { }
+    // soundboard TIDAK ikut pengaturan "Voice" (efek suara game): diputar langsung lewat mesin audio
+    function sndPlay(id) {
+        try {
+            var ae = AudioEngine.getInstance();
+            if (ae && ae.audioEngine && typeof ae.audioEngine.playEffect === 'function') ae.audioEngine.playEffect('sound/nhs_' + id + '.mp3', false);
+            else ae.playerEffectSound('nhs_' + id, 'mp3', false);
+        } catch (e) { lg('snd ' + e); }
+    }
+    if (typeof GameConnection !== 'undefined' && typeof GameConnection.handleGameCommand === 'function' && !GameConnection.__nhSnd) {
+        var prevSndCmd = GameConnection.handleGameCommand;
+        GameConnection.handleGameCommand = function (key, value) {
+            if (key === 'chatDelete') { chatRemove(value); return; }
+            var r = prevSndCmd.apply(this, arguments);
+            try {
+                if (key === 'chat' && NH_SND_AUTOPLAY && value && !(value.length > 1)) {
+                    var v = value.length === 1 ? value[0] : value, nw = (new Date()).getTime();
+                    if (!sndFirstChat) sndFirstChat = nw;
+                    var si = sndId(v && v.text);
+                    if (si !== null && nw - sndFirstChat > 4000 && nw - sndLast > 1200 && (parseInt(v.scope, 10) === 1 || parseInt(v.scope, 10) === 3) && String(v.from || '') !== myName()) {
+                        sndLast = nw; sndPlay(SND[si][0]);
+                    }
+                } else if (key === 'chat' && !sndFirstChat) { sndFirstChat = (new Date()).getTime(); }
+            } catch (e) { }
+            return r;
+        };
+        GameConnection.__nhSnd = true;
+    }
+    function parse(t) {
+        var sc = parseInt(t.scope, 10), from = t.from ? String(t.from) : '', text = (t.text === undefined || t.text === null) ? '' : String(t.text), d, p;
+        if (sc === 2) return { kind: 'sys', title: '[System]', text: text };
+        if (sc === 3 && t.params) {
+            try {
+                p = t.params.slice ? t.params.slice(0) : t.params;
+                if (RANK[p[0]]) p[0] = RANK[p[0]];
+                d = String(textOf(t.text).formatList(p));
+            } catch (e) { d = text; }
+            return { kind: 'sys', title: '[Clan]', text: d || text };
+        }
+        var name = from ? from + ':' : '';
+        if (sc === 3 && t.title) { try { name = String(textOf(6154 + t.title - 1).formatList([from])); } catch (e) { } }
+        return { kind: 'chat', name: name, from: from, text: sndText(text), snd: sndId(text), me: from !== '' && from === myName() };
+    }
+
+    function build(sc) {
+        var ws = cc.Director.getInstance().getWinSize(), k = ws.height / 540, ox = (ws.width - 960 * k) / 2, oy = (ws.height - 540 * k) / 2;
+        function X(v) { return ox + v * k; }
+        function Y(v) { return ws.height - (oy + v * k); }
+        var parent = null;
+        try { parent = cc.Director.getInstance().getRunningScene(); } catch (e) { parent = null; }
+        if (!parent) parent = sc;
+        var L = cc.Layer.create(), org = parent.convertToNodeSpace(cc.p(0, 0));
+        L.setPosition(org);
+        var st = { tab: 1, off: 0 }, hit = [], dynHit = [], msgHit = [], stat = cc.Node.create(), dyn = cc.Node.create(), box = null;
+        L.addChild(stat, 1); L.addChild(dyn, 2);
+        function spr(par, file, xd, yd, pad, z) {
+            var n = null;
+            try { n = cc.Sprite.create(PIC + file); } catch (e) { n = null; }
+            if (!n) return null;
+            n.setAnchorPoint(cc.p(0, 1)); n.setScale(k / 2); n.setPosition(cc.p(X(xd) - pad * k, Y(yd) + pad * k)); par.addChild(n, z || 0); return n;
+        }
+        function add(par, n, xd, yd, z) { n.setPosition(cc.p(X(xd), Y(yd))); par.addChild(n, z || 0); return n; }
+        function rect(id, xd, yd, wd, hd) { hit.push({ id: id, x: X(xd), y: Y(yd + hd), w: wd * k, h: hd * k }); }
+
+        // ---- latar + header ----
+        var bg = cc.LayerColor.create(cc.c4b(220, 237, 253, 255), ws.width, ws.height);
+        bg.setPosition(cc.p(0, 0)); stat.addChild(bg, 0);
+        if (oy > 0) { var top = cc.LayerColor.create(cc.c4b(111, 208, 255, 255), ws.width, oy + 2); top.setPosition(cc.p(0, ws.height - oy - 2)); stat.addChild(top, 1); }
+        var hd = null;
+        try { hd = cc.Sprite.create(PIC + 'cm_head.png'); } catch (e) { hd = null; }
+        if (hd) { hd.setAnchorPoint(cc.p(0, 1)); hd.setScaleX(ws.width / 16); hd.setScaleY(k / 2); hd.setPosition(cc.p(0, Y(0))); stat.addChild(hd, 1); }
+        spr(stat, 'cm_icon.png', 14, 8, 0, 2);
+        var title = tx('', 20, WHITE, k, cc.p(0, 0.5)); add(stat, title, 62, 27, 3);
+        spr(stat, 'cm_x.png', 906, 9, 0, 2); rect('close', 896, 0, 64, 54);
+        spr(stat, 'cm_panel.png', 10, 106, 0, 1);
+        // ---- tab ----
+        var NAMES = ['World', 'System', 'Clan'], tabs = [];
+        NAMES.forEach(function (nm, i) {
+            var xd = 14 + i * 120, on = spr(stat, 'cm_tab_on.png', xd, 64, 6, 1), off = spr(stat, 'cm_tab_off.png', xd, 64, 6, 1);
+            var t = tx(nm, 13, WHITE, k); add(stat, t, xd + 55, 81, 3);
+            tabs.push({ on: on, off: off, t: t }); rect('tab' + i, xd, 64, 110, 34);
+        });
+        spr(stat, 'cm_up.png', 862, 63, 4, 1); spr(stat, 'cm_dn.png', 906, 63, 4, 1);
+        rect('up', 858, 59, 42, 42); rect('dn', 902, 59, 42, 42);
+        spr(stat, 'cm_tab_on.png', 380, 64, 6, 1);
+        var sndBtnT = tx('Sounds', 13, WHITE, k); add(stat, sndBtnT, 435, 81, 3); rect('sndbtn', 380, 64, 110, 34);
+        // ---- input ----
+        spr(stat, 'cm_send.png', 812, 482, 6, 1);
+        var sendT = tx('Send', 15, WHITE, k); add(stat, sendT, 879, 502, 3);
+        rect('send', 806, 476, 144, 50);
+        var inRect = { x: X(14), y: Y(522), w: 790 * k, h: 40 * k };     // persis seukuran pil input
+        // ---- input: keyboard buatan sendiri di dalam game (tanpa dialog/IME native) ----
+        spr(stat, 'cm_input.png', 14, 482, 0, 1);
+        var typed = '', caps = false, kbOpen = false, kbHit = [], kbKeys = [], kb = cc.Node.create(), shiftLbl = null;
+        var inLbl = tx('Type a message...', 15, MUTED, k, cc.p(0, 0.5)); add(stat, inLbl, 32, 502, 3);
+        rect('input', 14, 482, 790, 40);
+        kb.setVisible(false); L.addChild(kb, 6);
+        function showTyped() {
+            var t = typed;
+            if (!t.length && !kbOpen) { inLbl.setString('Type a message...'); try { inLbl.setColor(col(MUTED)); } catch (e) { } return; }
+            try { inLbl.setColor(col(NAVY)); } catch (e) { }
+            inLbl.setString(t + (kbOpen ? '|' : ''));
+        }
+        function refreshKeys() { var i; for (i = 0; i < kbKeys.length; i++) { try { kbKeys[i].l.setString(caps ? kbKeys[i].c.toUpperCase() : kbKeys[i].c); } catch (e) { } } }
+        var sysIme = null;
+        try {   // keyboard HP asli (inline, tanpa dialog): CCTextFieldTTF + IME dispatcher bawaan engine
+            if (cc.TextFieldTTF && cc.TextFieldTTF.textFieldWithPlaceHolder) {
+                sysIme = cc.TextFieldTTF.textFieldWithPlaceHolder('', cc.size(300, 30), cc.TEXT_ALIGNMENT_LEFT, 'Arial', 20);
+                sysIme.setVisible(false); sysIme.setPosition(cc.p(-5000, -5000)); L.addChild(sysIme, 0);
+                L.schedule(function () {
+                    try {
+                        var v = String(sysIme.getString() || '');
+                        if (v.length > 40) { v = v.substr(0, 40); sysIme.setString(v); }
+                        if (v !== typed) { typed = v; showTyped(); }
+                    } catch (e) { }
+                }, 0.1);
+                lg('system IME ready');
+            }
+        } catch (e) { lg('sysIme ' + e); sysIme = null; }
+        function openKb(v) {
+            if (sysIme) {
+                try { if (v) { sysIme.setString(typed); sysIme.attachWithIME(); } else sysIme.detachWithIME(); kbOpen = v; showTyped(); return; }
+                catch (e) { lg('attach ' + e); sysIme = null; }
+            }
+            kbOpen = v; kb.setVisible(v); showTyped();
+        }
+        function typeCh(c) {
+            if (typed.length >= 40) return;
+            typed += caps ? c.toUpperCase() : c; if (caps) { caps = false; refreshKeys(); }
+            showTyped();
+        }
+        (function buildKb() {
+            var gap = 5, kh = 34, y0 = 290, x0 = 10, W = 940;
+            var panel = cc.LayerColor.create(cc.c4b(196, 220, 245, 255), ws.width, 194 * k);
+            panel.setPosition(cc.p(0, Y(478))); kb.addChild(panel, 0);
+            var rows = [
+                { y: y0, keys: '1234567890'.split('') },
+                { y: y0 + (kh + gap), keys: 'qwertyuiop'.split('') },
+                { y: y0 + 2 * (kh + gap), keys: 'asdfghjkl'.split(''), off: 0.5 },
+                { y: y0 + 3 * (kh + gap), keys: ['SHIFT'].concat('zxcvbnm'.split('')).concat(['BKSP']) },
+                { y: y0 + 4 * (kh + gap), keys: [',', 'SPACE', '.', '?', '!', 'DONE'] }
+            ];
+            var unit = (W - 9 * gap) / 10;
+            rows.forEach(function (r) {
+                var x = x0 + (r.off || 0) * (unit + gap), i;
+                for (i = 0; i < r.keys.length; i++) {
+                    var c = r.keys[i], w = unit, special = false;
+                    if (c === 'SHIFT' || c === 'BKSP') { w = unit * 1.5 + gap / 2; special = true; }
+                    if (c === 'SPACE') w = unit * 5 + gap * 4;
+                    if (c === 'DONE') { w = unit * 1.5 + gap / 2; special = true; }
+                    if (r.keys.length === 9 + 1 - 1 && false) w = unit;
+                    if (r.y === y0 + 3 * (kh + gap) && !special) w = (W - 2 * (unit * 1.5 + gap / 2) - 8 * gap) / 7;
+                    var file = special ? 'cm_bub_m.png' : 'cm_bub_o.png';
+                    // gelembung 9-slice untuk tuts
+                    (function (xd, yd, wd, hd, f) {
+                        var R = 14, E = 0.5, j, q, sp, P = [
+                            [0, 0, 28, 28, 0, 0, R, R], [32, 0, 28, 28, wd - R, 0, R, R], [0, 32, 28, 28, 0, hd - R, R, R], [32, 32, 28, 28, wd - R, hd - R, R, R],
+                            [28, 0, 4, 28, R, 0, wd - 2 * R, R], [28, 32, 4, 28, R, hd - R, wd - 2 * R, R], [0, 28, 28, 4, 0, R, R, hd - 2 * R], [32, 28, 28, 4, wd - R, R, R, hd - 2 * R],
+                            [28, 28, 4, 4, R, R, wd - 2 * R, hd - 2 * R]];
+                        for (j = 0; j < P.length; j++) {
+                            q = P[j]; sp = null;
+                            try { sp = cc.Sprite.create(PIC + f, cc.rect(q[0], q[1], q[2], q[3])); } catch (e) { sp = null; }
+                            if (!sp) continue;
+                            sp.setAnchorPoint(cc.p(0, 1));
+                            sp.setScaleX((q[6] + E) * k / q[2]); sp.setScaleY((q[7] + E) * k / q[3]);
+                            sp.setPosition(cc.p(X(xd + q[4]), Y(yd + q[5])));
+                            kb.addChild(sp, 1);
+                        }
+                    }(x, r.y, w, kh, file));
+                    var label = c === 'SHIFT' ? 'Aa' : c === 'BKSP' ? '<-' : c === 'SPACE' ? 'space' : c === 'DONE' ? 'Done' : c;
+                    var l = tx(label, 15, special ? WHITE : NAVY, k); add(kb, l, x + w / 2, r.y + kh / 2 + 1, 3);
+                    if (c.length === 1 && /[a-z]/.test(c)) kbKeys.push({ c: c, l: l });
+                    kbHit.push({ c: c, x: X(x), y: Y(r.y + kh), w: w * k, h: kh * k });
+                    x += w + gap;
+                }
+            });
+        }());
+        function kbTouch(p) {
+            var i, h;
+            for (i = 0; i < kbHit.length; i++) {
+                h = kbHit[i];
+                if (p.x >= h.x && p.x <= h.x + h.w && p.y >= h.y && p.y <= h.y + h.h) {
+                    try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) { }
+                    if (h.c === 'SHIFT') { caps = !caps; refreshKeys(); }
+                    else if (h.c === 'BKSP') { typed = typed.substr(0, typed.length - 1); showTyped(); }
+                    else if (h.c === 'SPACE') typeCh(' ');
+                    else if (h.c === 'DONE') openKb(false);
+                    else typeCh(h.c);
+                    return true;
+                }
+            }
+            return false;
+        }
+        box = {
+            getText: function () { return typed; },
+            setText: function (v) { typed = v || ''; try { if (sysIme) sysIme.setString(typed); } catch (e) { } showTyped(); },
+            setVisible: function (v) { inLbl.setVisible(v); if (!v) openKb(false); }
+        };
+
+        // ---- gelembung 9-slice dari satu PNG 60x60 (sudut 28px @2x) ----
+        function bubble(file, xd, yd, wd, hd) {
+            var R = 14, E = 0.5, i, p, s, P = [
+                [0, 0, 28, 28, 0, 0, R, R], [32, 0, 28, 28, wd - R, 0, R, R], [0, 32, 28, 28, 0, hd - R, R, R], [32, 32, 28, 28, wd - R, hd - R, R, R],
+                [28, 0, 4, 28, R, 0, wd - 2 * R, R], [28, 32, 4, 28, R, hd - R, wd - 2 * R, R], [0, 28, 28, 4, 0, R, R, hd - 2 * R], [32, 28, 28, 4, wd - R, R, R, hd - 2 * R],
+                [28, 28, 4, 4, R, R, wd - 2 * R, hd - 2 * R]];
+            for (i = 0; i < P.length; i++) {
+                p = P[i]; s = null;
+                try { s = cc.Sprite.create(PIC + file, cc.rect(p[0], p[1], p[2], p[3])); } catch (e) { s = null; }
+                if (!s) continue;
+                s.setAnchorPoint(cc.p(0, 1));
+                s.setScaleX((p[6] + E) * k / p[2]); s.setScaleY((p[7] + E) * k / p[3]);
+                s.setPosition(cc.p(X(xd + p[4]), Y(yd + p[5])));
+                dyn.addChild(s, 1);
+            }
+        }
+        function letter(s) {
+            var ch = String(s || '?').charAt(0).toUpperCase();
+            return /^[A-Z0-9]$/.test(ch) ? tx(ch, 14, WHITE, k) : (function () { var l = cc.LabelTTF.create(ch, 'Arial', Math.round(14 * k)); l.setColor(col(WHITE)); return l; }());
+        }
+        // satu pesan: kembalikan tinggi (desain) dan fungsi draw(yTop)
+        function measure(m) {
+            var p = parse(m), TW = 520, tt, nn, h, pad = 8;
+            if (!p.text && !p.name) return null;
+            if (p.kind === 'sys') {
+                tt = ttf(p.title + ' ' + p.text, Math.round(13 * k), [122, 90, 10], TW * k);
+                if (!tt) return null;
+                var sw = Math.min(TW + 24, tt.w / k + 24), sh = tt.h / k + 14;
+                return { h: sh + 8, draw: function (yTop) { var x = 480 - sw / 2; bubble('cm_bub_s.png', x, yTop, sw, sh); add(dyn, tt.n, x + 12, yTop + 7, 3); } };
+            }
+            if (p.snd !== null && p.snd !== undefined) {
+                var sn = ttf(SND[p.snd][1], Math.round(14 * k), p.me ? WHITE : NAVY, 300 * k), nn2 = p.me ? null : ttf(p.name, Math.round(11 * k), [21, 147, 230], 400 * k);
+                if (!sn) return null;
+                var bw2 = Math.max(sn.w / k + 24 + 68, nn2 ? nn2.w / k + 24 : 0, 160), bh2 = 40 + (nn2 ? 15 : 0);
+                return {
+                    h: bh2 + 8, draw: function (yTop) {
+                        var ax2, bx2, ay2 = yTop + Math.max(0, bh2 - 34), y0 = yTop + (nn2 ? 15 : 0);
+                        if (p.me) { ax2 = 960 - 22 - 34; bx2 = ax2 - 8 - bw2; } else { ax2 = 22; bx2 = ax2 + 34 + 8; }
+                        spr(dyn, p.me ? 'cm_ava_me.png' : 'cm_ava.png', ax2, ay2, 2, 2);
+                        add(dyn, letter(p.me ? 'Y' : p.from), ax2 + 17, ay2 + 17, 3);
+                        bubble(p.me ? 'cm_bub_m.png' : 'cm_bub_o.png', bx2, yTop, bw2, bh2);
+                        if (nn2) add(dyn, nn2.n, bx2 + 12, yTop + 8, 3);
+                        add(dyn, sn.n, bx2 + 12, y0 + 12, 3);
+                        var px = bx2 + bw2 - 12 - 58, py = y0 + 8;
+                        var pl = cc.LayerColor.create(p.me ? cc.c4b(255, 255, 255, 255) : cc.c4b(21, 147, 230, 255), 58 * k, 24 * k);
+                        pl.setPosition(cc.p(X(px), Y(py + 24))); dyn.addChild(pl, 4);
+                        add(dyn, tx('Play', 12, p.me ? [21, 147, 230] : WHITE, k), px + 29, py + 12, 5);
+                        dynHit.push({ snd: p.snd, x: X(bx2), y: Y(yTop + bh2), w: bw2 * k, h: bh2 * k });
+                        msgHit.push({ m: m, mine: p.me, x: X(bx2), y: Y(yTop + bh2), w: bw2 * k, h: bh2 * k });
+                    }
+                };
+            }
+            tt = ttf(p.text, Math.round(14 * k), p.me ? WHITE : NAVY, TW * k);
+            if (!tt) return null;
+            nn = p.me ? null : ttf(p.name, Math.round(11 * k), [21, 147, 230], 400 * k);
+            var bw = Math.max(tt.w / k, nn ? nn.w / k : 0) + 24, bh = tt.h / k + pad * 2 + (nn ? 15 : 0);
+            if (bw < 44) bw = 44; if (bh < 30) bh = 30;
+            h = Math.max(bh, 34);
+            return {
+                h: h + 8, draw: function (yTop) {
+                    var ax, bx, ay = yTop + Math.max(0, bh - 34);
+                    if (p.me) { ax = 960 - 22 - 34; bx = ax - 8 - bw; } else { ax = 22; bx = ax + 34 + 8; }
+                    var a = spr(dyn, p.me ? 'cm_ava_me.png' : 'cm_ava.png', ax, ay, 2, 2);
+                    var lt = letter(p.me ? 'Y' : p.from); add(dyn, lt, ax + 17, ay + 17, 3);
+                    bubble(p.me ? 'cm_bub_m.png' : 'cm_bub_o.png', bx, yTop, bw, bh);
+                    msgHit.push({ m: m, mine: p.me, x: X(bx), y: Y(yTop + bh), w: bw * k, h: bh * k });
+                    if (nn) { add(dyn, nn.n, bx + 12, yTop + pad, 3); add(dyn, tt.n, bx + 12, yTop + pad + 15, 3); }
+                    else add(dyn, tt.n, bx + 12, yTop + pad, 3);
+                }
+            };
+        }
+        var TOPY = 114, BOTY = 466, GAP = 0, moreAbove = false;
+        function render() {
+            var items = talks(st.tab), titles = ['World chat', 'System messages', 'Clan chat'], i, y, idx, drawn = 0, m;
+            dyn.removeAllChildren(); dynHit.length = 0; msgHit.length = 0;
+            title.setString(titles[st.tab - 1]);
+            for (i = 0; i < 3; i++) { tabs[i].on && tabs[i].on.setVisible(i === st.tab - 1); tabs[i].off && tabs[i].off.setVisible(i !== st.tab - 1); try { tabs[i].t.setColor(col(i === st.tab - 1 ? WHITE : MUTED)); } catch (e) { } }
+            if (st.off > items.length - 1) st.off = Math.max(0, items.length - 1);
+            if (st.off < 0) st.off = 0;
+            y = BOTY; idx = st.off;
+            while (idx < items.length) {
+                m = measure(items[idx]);
+                if (!m) { idx++; continue; }
+                if (y - m.h < TOPY && drawn > 0) break;
+                m.draw(y - m.h + 4); y -= m.h; idx++; drawn++;
+            }
+            moreAbove = idx < items.length;
+            if (!drawn) {
+                var e = tx(st.tab === 3 ? 'Join a clan to chat here.' : 'No messages yet.', 15, MUTED, k); add(dyn, e, 480, 290, 3);
+            }
+            try { if (box) { box.setVisible(st.tab !== 2); } } catch (e) { }
+        }
+        function doSend() {
+            try {
+                if (st.tab === 2 || !box) return;
+                var s = box.getText();
+                if (!s || !s.length) return;
+                if (st.tab === 3) {
+                    var tn = null; try { tn = TeamData.getInstance().myTeamName; } catch (e) { }
+                    if (!tn) { try { PromptBox.getInstance().updataTxt(textOf(6146)); } catch (e) { } return; }
+                }
+                GameConnection.send('chat', { scope: st.tab, text: s });
+                try { EmailData.getInstance().lastSendTime = new Date(); } catch (e) { }
+                box.setText('');
+            } catch (e) { lg('send ' + e); }
+        }
+        var sndPan = null, sndBase = 0, sndNext = 0;
+        function sndClose() { try { if (sndPan) { sndPan.removeFromParent(true); sndPan = null; } } catch (e) { } if (sndBase) { hit.length = sndBase; sndBase = 0; } }
+        function sndSend(i) {
+            try {
+                if (st.tab === 2) return;
+                var nw = (new Date()).getTime();
+                if (nw - sndNext < 0) { try { PromptBox.getInstance().updataTxt('Wait a moment...'); } catch (e) { } return; }
+                if (st.tab === 3) {
+                    var tn = null; try { tn = TeamData.getInstance().myTeamName; } catch (e) { }
+                    if (!tn) { try { PromptBox.getInstance().updataTxt(textOf(6146)); } catch (e) { } return; }
+                }
+                sndNext = nw + 3000;
+                GameConnection.send('chat', { scope: st.tab, text: '#snd:' + SND[i][0] });
+                sndPlay(SND[i][0]);
+            } catch (e) { lg('sndsend ' + e); }
+        }
+        function sndOpen() {
+            if (sndPan) { sndClose(); return; }
+            try { openKb(false); } catch (e) { }
+            sndPan = cc.Node.create(); L.addChild(sndPan, 20);
+            var dim = cc.LayerColor.create(cc.c4b(20, 40, 70, 150), ws.width, 370 * k);
+            dim.setPosition(cc.p(0, Y(476))); sndPan.addChild(dim, 0);
+            var ttl = tx('Tap Play to preview, tap the card to send', 15, WHITE, k); add(sndPan, ttl, 400, 128, 3);
+            var ab = cc.LayerColor.create(NH_SND_AUTOPLAY ? cc.c4b(52, 170, 100, 255) : cc.c4b(150, 150, 160, 255), 190 * k, 28 * k); ab.setPosition(cc.p(X(745), Y(142))); sndPan.addChild(ab, 3);
+            add(sndPan, tx('Auto-play: ' + (NH_SND_AUTOPLAY ? 'ON' : 'OFF'), 13, WHITE, k), 840, 128, 4);
+            sndBase = hit.length;
+            hit.push({ id: 'sndclose', x: 0, y: Y(476), w: ws.width, h: 370 * k });
+            hit.push({ id: 'sndauto', x: X(745), y: Y(142), w: 190 * k, h: 28 * k });
+            var i, c, r, xd, yd, cw = 205, ch = 84;
+            for (i = 0; i < SND.length; i++) {
+                c = i % 4; r = Math.floor(i / 4); xd = 30 + c * 225; yd = 160 + r * 110;
+                var bd = cc.LayerColor.create(cc.c4b(21, 147, 230, 255), cw * k, ch * k); bd.setPosition(cc.p(X(xd), Y(yd + ch))); sndPan.addChild(bd, 1);
+                var fl = cc.LayerColor.create(cc.c4b(255, 255, 255, 255), (cw - 4) * k, (ch - 4) * k); fl.setPosition(cc.p(X(xd + 2), Y(yd + ch - 2))); sndPan.addChild(fl, 2);
+                var lb = tx(SND[i][1], 20, NAVY, k); add(sndPan, lb, xd + cw / 2, yd + 26, 3);
+                hit.push({ id: 'snd' + i, x: X(xd), y: Y(yd + ch), w: cw * k, h: ch * k });
+                var pv = cc.LayerColor.create(cc.c4b(21, 147, 230, 255), 76 * k, 26 * k); pv.setPosition(cc.p(X(xd + cw / 2 - 38), Y(yd + 44 + 26))); sndPan.addChild(pv, 3);
+                add(sndPan, tx('Play', 13, WHITE, k), xd + cw / 2, yd + 57, 4);
+                hit.push({ id: 'snp' + i, x: X(xd + cw / 2 - 44), y: Y(yd + 44 + 32), w: 88 * k, h: 38 * k });
+            }
+        }
+        var delPan = null, delBase = 0, delM = null;
+        function delClose() { try { if (delPan) { delPan.removeFromParent(true); delPan = null; } } catch (e) { } if (delBase) { hit.length = delBase; delBase = 0; } delM = null; }
+        function delDo(m) {
+            try {
+                var id = (m.id !== undefined && m.id !== null) ? m.id : m.messageId;
+                GameConnection.send('chatDelete', { id: id, scope: m.scope, text: m.text, from: m.from });
+                chatRemove({ id: id, from: m.from, text: m.text });
+            } catch (e) { lg('del ' + e); }
+            try { render(); } catch (e) { }
+        }
+        function delOpen(m) {
+            if (delPan || (typeof sndBase !== 'undefined' && sndBase)) return;
+            try { openKb(false); } catch (e) { }
+            delM = m; delPan = cc.Node.create(); L.addChild(delPan, 30);
+            var dim = cc.LayerColor.create(cc.c4b(20, 40, 70, 150), ws.width, ws.height); dim.setPosition(cc.p(0, 0)); delPan.addChild(dim, 0);
+            var bd = cc.LayerColor.create(cc.c4b(21, 147, 230, 255), 380 * k, 170 * k); bd.setPosition(cc.p(X(290), Y(335))); delPan.addChild(bd, 1);
+            var fl = cc.LayerColor.create(cc.c4b(255, 255, 255, 255), 376 * k, 166 * k); fl.setPosition(cc.p(X(292), Y(333))); delPan.addChild(fl, 2);
+            add(delPan, tx('Delete this message?', 20, NAVY, k), 480, 215, 3);
+            var pv = String(sndText(m.text) || ''); if (pv.length > 34) pv = pv.substr(0, 33) + '...';
+            add(delPan, tx(pv, 14, MUTED, k), 480, 250, 3);
+            var b1 = cc.LayerColor.create(cc.c4b(220, 60, 60, 255), 150 * k, 44 * k); b1.setPosition(cc.p(X(310), Y(310))); delPan.addChild(b1, 3);
+            var b2 = cc.LayerColor.create(cc.c4b(21, 147, 230, 255), 150 * k, 44 * k); b2.setPosition(cc.p(X(500), Y(310))); delPan.addChild(b2, 3);
+            add(delPan, tx('Delete', 18, WHITE, k), 385, 288, 4); add(delPan, tx('Cancel', 18, WHITE, k), 575, 288, 4);
+            delBase = hit.length;
+            hit.push({ id: 'delno', x: 0, y: 0, w: ws.width, h: ws.height });
+            hit.push({ id: 'delyes', x: X(310), y: Y(310), w: 150 * k, h: 44 * k });
+            hit.push({ id: 'delno', x: X(500), y: Y(310), w: 150 * k, h: 44 * k });
+        }
+        function close() {
+            lg('close');
+            try { if (box) box.setVisible(false); } catch (e) { }
+            try { if (typeof ContentView !== 'undefined' && ContentView.setPageView) ContentView.setPageView(null); } catch (e) { lg('close1 ' + e); }
+            try {
+                L.runAction(cc.Sequence.create(cc.DelayTime.create(0.15), cc.CallFunc.create(function () {
+                    try {
+                        if (!sc.getParent() && !(sc.rootNode && sc.rootNode.getParent())) return;
+                        try { sc.onRemoveMe(); } catch (e) { }
+                        try { sc.unscheduleAllCallbacks(); } catch (e) { }
+                        try { (sc.rootNode && sc.rootNode.getParent() ? sc.rootNode : sc).removeFromParent(true); } catch (e) { }
+                        try { MainView.setEnabledAll(true); } catch (e) { }
+                    } catch (e) { lg('force ' + e); }
+                }, L)));
+            } catch (e) { lg('close2 ' + e); }
+        }
+        function act(id) {
+            if (id === 'delyes') { var dm = delM; delClose(); if (dm) delDo(dm); return; }
+            if (id === 'delno') { delClose(); return; }
+            if (id === 'sndbtn') { sndOpen(); return; }
+            if (id === 'sndclose') { sndClose(); return; }
+            if (id === 'sndauto') { NH_SND_AUTOPLAY = !NH_SND_AUTOPLAY; try { cc.sys.localStorage.setItem('nh_snd_auto', NH_SND_AUTOPLAY ? '1' : '0'); } catch (e) { } sndClose(); sndOpen(); return; }
+            if (/^snp\d+$/.test(id)) { sndPlay(SND[parseInt(id.substr(3), 10)][0]); return; }
+            if (id.indexOf('snd') === 0 && /^snd\d+$/.test(id)) { var si2 = parseInt(id.substr(3), 10); sndClose(); sndSend(si2); return; }
+            if (id === 'close') { close(); return; }
+            if (id.indexOf('tab') === 0) { st.tab = parseInt(id.substr(3), 10) + 1; st.off = 0; try { sc.tabType = st.tab; } catch (e) { } render(); return; }
+            if (id === 'up') { if (moreAbove) { st.off++; render(); } return; }
+            if (id === 'dn') { if (st.off > 0) { st.off--; render(); } return; }
+            if (id === 'input') { if (st.tab !== 2) openKb(sysIme ? true : !kbOpen); return; }
+            if (id === 'send') { doSend(); }
+        }
+        var dragY = 0, dragAcc = 0, moved = false, downAt = 0;
+        try { L.setTouchMode(cc.TOUCH_ONE_BY_ONE); } catch (e) { }
+        try { L.setTouchPriority(-100000); } catch (e) { }
+        try { L.setTouchEnabled(true); } catch (e) { }
+        L.onTouchBegan = function (t) {
+            try {
+                var p = t.getLocation();
+                if (kbOpen && !sysIme && kbTouch(p)) return false;
+                if (kbOpen && !sysIme && p.y < Y(476) && p.y > Y(286)) return false;
+                dragY = p.y; dragAcc = 0; moved = false; downAt = (new Date()).getTime();
+            } catch (e) { }
+            return true;
+        };
+        L.onTouchMoved = function (t) {
+            try {
+                var p = t.getLocation(), dy = p.y - dragY; dragY = p.y; dragAcc += dy;
+                if (Math.abs(dragAcc) > 6 * k) moved = true;
+                if (dragAcc <= -40 * k) { dragAcc = 0; if (moreAbove) { st.off++; render(); } }
+                else if (dragAcc >= 40 * k) { dragAcc = 0; if (st.off > 0) { st.off--; render(); } }
+            } catch (e) { }
+        };
+        L.onTouchEnded = function (t) {
+            try {
+                if (moved) return;
+                var p = t.getLocation(), i, h;
+                if (!sndBase && !delBase && downAt && (new Date()).getTime() - downAt >= 500) {
+                    for (i = 0; i < msgHit.length; i++) {
+                        h = msgHit[i];
+                        if (h.mine && p.x >= h.x && p.x <= h.x + h.w && p.y >= h.y && p.y <= h.y + h.h) { delOpen(h.m); return; }
+                    }
+                }
+                if (!sndBase && !delBase) {
+                    for (i = 0; i < dynHit.length; i++) {
+                        h = dynHit[i];
+                        if (p.x >= h.x && p.x <= h.x + h.w && p.y >= h.y && p.y <= h.y + h.h) { sndPlay(SND[h.snd][0]); return; }
+                    }
+                }
+                for (i = hit.length - 1; i >= 0; i--) {
+                    h = hit[i];
+                    if (p.x >= h.x && p.x <= h.x + h.w && p.y >= h.y && p.y <= h.y + h.h) {
+                        try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) { }
+                        act(h.id); return;
+                    }
+                }
+            } catch (e) { lg('touch ' + e); }
+        };
+        // sembunyikan tampilan asli (tetap hidup sebagai sumber state/event)
+        try { if (sc.rootNode) sc.rootNode.setVisible(false); } catch (e) { }
+        try { var ks = sc.getChildren(), ci; for (ci = 0; ci < ks.length; ci++) ks[ci].setVisible(false); } catch (e) { }
+        parent.addChild(L, 100000); sc.__nhChatL = L; NH_CHATL = L; L.__nhRender = render; L.__nhBox = box;
+        try { sc.tabType = 1; } catch (e) { }
+        render();
+        return L;
+    }
+    function teardown(sc) {
+        var L = sc.__nhChatL;
+        if (!L) return;
+        try { if (L.__nhBox) L.__nhBox.setVisible(false); } catch (e) { }
+        try { L.setTouchEnabled(false); } catch (e) { }
+        try { L.removeFromParent(true); } catch (e) { }
+        sc.__nhChatL = null; NH_CHATL = null;
+    }
+    var oLoad = ChatScene.prototype.onDidLoadFromCCB, oRem = ChatScene.prototype.onRemoveMe, oChg = ChatScene.prototype.onChange;
+    ChatScene.prototype.onDidLoadFromCCB = function () {
+        var r = oLoad.apply(this, arguments), sc = this;
+        try {
+            if (imgOk('cm_panel.png') && imgOk('cm_bub_o.png') && imgOk('cm_head.png') && imgOk('cm_clear.png') && imgOk('wb_font.fnt')) build(sc);
+        } catch (e) {
+            lg('build ' + e);
+            teardown(sc);
+            try { if (sc.rootNode) sc.rootNode.setVisible(true); var ks = sc.getChildren(), j; for (j = 0; j < ks.length; j++) ks[j].setVisible(true); } catch (e2) { }
+        }
+        return r;
+    };
+    if (typeof oRem === 'function') ChatScene.prototype.onRemoveMe = function () {
+        try { teardown(this); } catch (e) { }
+        return oRem.apply(this, arguments);
+    };
+    if (typeof oChg === 'function') ChatScene.prototype.onChange = function () {
+        var r;
+        try { r = oChg.apply(this, arguments); } catch (e) { }
+        try { if (this.__nhChatL && this.__nhChatL.__nhRender) this.__nhChatL.__nhRender(); } catch (e) { lg('onChange ' + e); }
+        return r;
+    };
+
+    // ---- kotak chat di layar utama (ticker bawah-kiri): pil biru gaya Mail ----
+    (function installHomeChatBar() {
+        if (typeof ChatBoxLayer === 'undefined' || !ChatBoxLayer.prototype || ChatBoxLayer.prototype.__nhBar || typeof ChatBoxLayer.prototype.buildUI !== 'function') return;
+        var oBuild = ChatBoxLayer.prototype.buildUI, oChg = ChatBoxLayer.prototype.onChange;
+        function fit(str, fs, maxW) {
+            var l = null, t = str, w;
+            try { l = cc.LabelTTF.create(t, 'Arial', fs); } catch (e) { return null; }
+            w = l.getContentSize().width;
+            while (w > maxW && t.length > 3) { t = t.substr(0, t.length - 2); try { l.setString(t + '\u2026'); } catch (e) { break; } w = l.getContentSize().width; }
+            return l;
+        }
+        function lastLine() {
+            var t = null, it;
+            try { t = ChatData.getInstance().getLastData(); } catch (e) { t = null; }
+            if (!t) return { s: 'Tap to chat', sys: false };
+            try { it = parse(t); } catch (e) { return { s: 'Tap to chat', sys: false }; }
+            if (it.kind === 'sys') return { s: (it.title ? it.title + ' ' : '') + it.text, sys: true };
+            return { s: (it.name ? it.name + ' ' : '') + it.text, sys: false };
+        }
+        function refresh(layer) {
+            var B = layer.__nhBar; if (!B) return;
+            try {
+                if (B.lbl) B.lbl.removeFromParent(true);
+                var ln = lastLine(), l = fit(ln.s.replace(/[\r\n]+/g, ' '), Math.max(10, Math.round(13 * B.k)), B.maxW);
+                if (!l) return;
+                l.setColor(ln.sys ? cc.c3b(255, 214, 90) : cc.c3b(255, 255, 255));
+                l.setAnchorPoint(cc.p(0, 0.5)); l.setPosition(cc.p(B.X(60), B.Y(514)));
+                B.C.addChild(l, 5); B.lbl = l;
+            } catch (e) { lg('bar ' + e); }
+        }
+        ChatBoxLayer.prototype.buildUI = function () {
+            var r = oBuild.apply(this, arguments), layer = this;
+            try {
+                if (!imgOk('cm_bar.png') || !imgOk('cm_bar_g.png') || !imgOk('cm_icon.png')) return r;
+                var ws = cc.Director.getInstance().getWinSize(), k = ws.height / 540, ox = (ws.width - 960 * k) / 2, oy = (ws.height - 540 * k) / 2;
+                var B = { k: k, X: function (v) { return v * k; },   // rata kiri layar (bukan di tengah desain 16:9) -> pas di HP layar lebar
+                     Y: function (v) { return ws.height - (oy + v * k); }, maxW: 262 * k };
+                var ks = layer.getChildren(), i;
+                for (i = 0; i < ks.length; i++) { try { ks[i].setVisible(false); } catch (e) { } }
+                var C = cc.Node.create(); C.setPosition(layer.convertToNodeSpace(cc.p(0, 0))); layer.addChild(C, 50); B.C = C;
+                var slice = function (file, xd, yd, wd, hd) {
+                    var R = 14, E = 0.5, j, q, sp, P = [
+                        [0, 0, 28, 28, 0, 0, R, R], [32, 0, 28, 28, wd - R, 0, R, R], [0, 32, 28, 28, 0, hd - R, R, R], [32, 32, 28, 28, wd - R, hd - R, R, R],
+                        [28, 0, 4, 28, R, 0, wd - 2 * R, R], [28, 32, 4, 28, R, hd - R, wd - 2 * R, R], [0, 28, 28, 4, 0, R, R, hd - 2 * R], [32, 28, 28, 4, wd - R, R, R, hd - 2 * R],
+                        [28, 28, 4, 4, R, R, wd - 2 * R, hd - 2 * R]];
+                    for (j = 0; j < P.length; j++) {
+                        q = P[j]; sp = null;
+                        try { sp = cc.Sprite.create(PIC + file, cc.rect(q[0], q[1], q[2], q[3])); } catch (e) { sp = null; }
+                        if (!sp) continue;
+                        sp.setAnchorPoint(cc.p(0, 1));
+                        sp.setScaleX((q[6] + E) * k / q[2]); sp.setScaleY((q[7] + E) * k / q[3]);
+                        sp.setPosition(cc.p(B.X(xd + q[4]), B.Y(yd + q[5])));
+                        C.addChild(sp, 1);
+                    }
+                };
+                slice('cm_bar.png', 8, 496, 330, 36);
+                slice('cm_bar_g.png', 8, 496, 46, 36);
+                try {
+                    var ic = cc.Sprite.create(PIC + 'cm_icon.png'), isz = ic.getContentSize();
+                    ic.setScale(Math.min(26 * k / isz.width, 26 * k / isz.height)); ic.setPosition(cc.p(B.X(31), B.Y(514))); C.addChild(ic, 3);
+                } catch (e) { }
+                layer.__nhBar = B; refresh(layer);
+                // tap area -> buka chat (sama seperti tombol asli)
+                var T = cc.Layer.create(), rx = B.X(8), ry = B.Y(532), rw = 330 * k, rh = 36 * k, down = false;
+                try { T.setTouchMode(cc.TOUCH_ONE_BY_ONE); T.setTouchPriority(-100000); T.setTouchEnabled(true); } catch (e) { }
+                var inR = function (p) { return p.x >= rx && p.x <= rx + rw && p.y >= ry && p.y <= ry + rh; };
+                T.onTouchBegan = function (t) { try { down = inR(t.getLocation()); } catch (e) { down = false; } return down; };
+                T.onTouchEnded = function (t) {
+                    try { if (down && inR(t.getLocation())) { down = false; layer.onClick(); } } catch (e) { lg('barTap ' + e); }
+                };
+                T.onTouchCancelled = function () { down = false; };
+                C.addChild(T, 9);
+            } catch (e) { lg('barBuild ' + e); }
+            return r;
+        };
+        if (typeof oChg === 'function') ChatBoxLayer.prototype.onChange = function () {
+            var r; try { r = oChg.apply(this, arguments); } catch (e) { }
+            try { refresh(this); } catch (e) { }
+            return r;
+        };
+        ChatBoxLayer.prototype.__nhBar = true;
+    }());
+    ChatScene.prototype.__nhChat = true;
+    lg('siap');
+}());
+
+// ===== NH: Login/Server — panel gelap diperpanjang sampai tepi kanan layar (HP layar lebar) =====
+(function installLoginWide() {
+    'use strict';
+    if (typeof LoginScene === 'undefined' || !LoginScene.prototype || LoginScene.prototype.__nhWide ||
+        typeof LoginScene.prototype.onDidLoadFromCCB !== 'function') return;
+    var FILE = 'image/hl/lg_panel.png';
+    function lg(m) { try { log('NH_LOGIN ' + m); } catch (e) { } }
+    function findPanel(n, d) {
+        var ks, i, r, sz;
+        if (!n || d > 12) return null;
+        try {
+            sz = n.getContentSize();
+            if (n.getTexture && Math.abs(sz.width - 460) < 2 && Math.abs(sz.height - 760) < 2) return n;
+        } catch (e) { }
+        try { ks = n.getChildren() || []; } catch (e) { ks = []; }
+        for (i = 0; i < ks.length; i++) { r = findPanel(ks[i], d + 1); if (r) return r; }
+        return null;
+    }
+    function fix(sc) {
+        if (sc.__nhWideDone) return;
+        var p = findPanel(sc, 0);
+        if (!p) return;
+        var par = p.getParent(), ws = cc.Director.getInstance().getWinSize();
+        if (!par) return;
+        var w0 = par.convertToWorldSpace(cc.p(0, 0)), w1 = par.convertToWorldSpace(cc.p(1, 0));
+        var wr = par.convertToWorldSpace(cc.p(p.getPositionX(), p.getPositionY()));
+        var unit = w1.x - w0.x, extra = ws.width - wr.x + 4;
+        if (!(unit > 0) || extra <= 1) return;
+        var st = cc.Sprite.create(FILE, cc.rect(458, 0, 2, 760));
+        if (!st) return;
+        st.setAnchorPoint(cc.p(0, 0));
+        st.setPosition(cc.p(p.getPositionX() - 1, p.getPositionY()));
+        st.setScaleX(extra / unit / 2 + 0.5); st.setScaleY(p.getScaleY());
+        par.addChild(st, p.getZOrder());
+        sc.__nhWideDone = true;
+        lg('panel extended by ' + Math.round(extra));
+    }
+    var o = LoginScene.prototype.onDidLoadFromCCB;
+    LoginScene.prototype.onDidLoadFromCCB = function () {
+        var r = o.apply(this, arguments), sc = this;
+        try { fix(sc); } catch (e) { lg('fix ' + e); }
+        try {
+            sc.runAction(cc.Sequence.create(cc.DelayTime.create(0.1), cc.CallFunc.create(function () { try { fix(sc); } catch (e) { lg('fix2 ' + e); } }, sc)));
+        } catch (e) { }
+        return r;
+    };
+    LoginScene.prototype.__nhWide = true;
+}());
+
+
+
+// ═════════════════════════════════════════════════════════════════
+// NH RING GEAR — Ring Ninja (2 slot bebas per ninja: HP / Attack / Defense / Agility)
+//
+//   • Data  : server mengirim paket `ringgear` = { bag:[ring], maxLv, ... } (login & tiap equip / unequip / enhance).
+//             Paket ditangkap di sini lalu DIBUANG dari pesan (kunci tak dikenal tidak boleh sampai ke handler bawaan).
+//             Ring yang dipakai ada di data ninja: hero.ringGear = [ring|null ×3], ring = {uid,type,tier,lv,v,c}
+//             v = nilai stat (dihitung server), c = gold, s = God Refining Stone untuk level berikutnya (0 = sudah maks).
+//   • Stat  : RoleData.getProperTypeNum ditambah jumlah v ring yang cocok (jalur yang sama dengan hasil Training),
+//             jadi angka Attribute di layar Ninja + Combat Power ikut naik. Server menghitung hal yang sama (power.js).
+//   • UI    : 2 kotak ring di layar Ninja (tab Ninja), di bawah 4 slot gear dan di atas tombol Refine / Enhance.
+//             Sentuh kotak -> popup: ring terpasang (Enhance / Remove) + daftar ring di tas (Equip / Enhance).
+//   • Gambar: image/hl/ring_gear_1..6.png (tier D C B A S UR) + image/hl/ring_gear_empty.png. Bila gambar tidak ada,
+//             dipakai kotak berwarna + kode tier.
+//   • Perintah ke server: getRingGear, equipRingGear {hid,slot,uid}, unequipRingGear {hid,slot}, enhanceRingGear {uid | hid,slot}
+// PRATINJAU: NH_RING_SERVER = false (default) hanya menampilkan kotak & popup, tanpa perintah ke server. Setelah backend ring dipasang: true.
+// Matikan seluruhnya: NH_RING_GEAR = false.   Geser posisi kotak: SLOT_NUDGE_X / SLOT_NUDGE_Y / SLOT_SCALE.
+// Sintaks ES5 saja (SpiderMonkey 22). Semua dibungkus try/catch: kalau gagal, layar Ninja tetap normal.
+// ═════════════════════════════════════════════════════════════════
+try {
+(function installRingGear() {
+    'use strict';
+    var NH_RING_GEAR = true;
+    if (!NH_RING_GEAR || typeof GameConnection === 'undefined' || typeof cc === 'undefined' || GameConnection.__nhRingGear) return;
+
+    var KEYS = ['att', 'def', 'hp', 'agi'];                      // urutan sama dengan getProperTypeNum(hid, type) & server
+    var TYPE = {
+        att: { name: 'Power', label: 'ATK', color: [255, 150, 70] },
+        def: { name: 'Guard', label: 'DEF', color: [80, 150, 235] },
+        hp: { name: 'Vitality', label: 'HP', color: [235, 80, 90] },
+        agi: { name: 'Swift', label: 'AGI', color: [70, 195, 120] }
+    };
+    var CODE = ['', 'D', 'C', 'B', 'A', 'S', 'UR'];
+    var CODE_COLOR = ['', [150, 150, 150], [90, 190, 110], [80, 150, 235], [180, 100, 230], [255, 160, 50], [255, 90, 200]];
+    var IMG = 'image/hl/ring_gear_';
+    var SLOTS = 2, PER_PAGE = 8;
+    var SLOT_SCALE = 1.3, SLOT_NUDGE_X = 0, SLOT_NUDGE_Y = 0;      // penyesuaian manual posisi kotak ring
+    var NH_RING_SERVER = true;                                   // false = PRATINJAU: tampilan saja, tidak menghubungi server (backend ring belum dipasang). Ubah ke true setelah backend dipasang.
+    var NH_RING_DEBUG = false;                                    // true: tampilkan toast diagnostik di layar Ninja (matikan bila sudah beres)
+    var Z_POPUP = 5000;
+
+    var state = { bag: [], maxLv: 30, rev: 0 };
+    try { console.log('NH_RING_GEAR loaded (server=' + NH_RING_SERVER + ')'); } catch (e0) { }
+    var scenes = [];                                              // ZhuangBeiScene yang sedang hidup
+    var POP = null;                                               // popup yang sedang terbuka
+    var pendingAt = 0, lastSend = 0;
+
+    function log(m) { try { if (typeof console !== 'undefined' && console.log) console.log(m); } catch (e) { } }
+    function toast(m) { try { PromptBox.getInstance().updataTxt(m); } catch (e) { } }
+    function click() { try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) { } }
+    function isArr(a) { return Object.prototype.toString.call(a) === '[object Array]'; }
+    function num(v) { v = Number(v); return isFinite(v) ? v : 0; }
+    function fmt(n) { n = Math.round(num(n)); var s = String(Math.abs(n)), o = '', i; for (i = 0; i < s.length; i++) { if (i > 0 && (s.length - i) % 3 === 0) o += ','; o += s.charAt(i); } return (n < 0 ? '-' : '') + o; }
+    function abbr(n) { n = Math.round(num(n)); return n >= 100000 ? Math.round(n / 1000) + 'k' : n >= 10000 ? (Math.round(n / 100) / 10) + 'k' : String(n); }
+    function ringName(r) { return CODE[r.tier] + ' Ring of ' + (TYPE[r.type] ? TYPE[r.type].name : '?'); }
+    function valid(r) { return !!r && !!TYPE[r.type] && Number(r.tier) >= 1 && Number(r.tier) <= 6; }
+
+    // ═══ DATA ═══════════════════════════════════════════════════
+    function apply(e) {
+        if (!e || typeof e !== 'object') return;
+        if (isArr(e.bag)) state.bag = e.bag;
+        if (e.maxLv) state.maxLv = num(e.maxLv) || 30;
+        state.rev++;
+    }
+    function heroOf(hid) {
+        try { var r = RoleData.getInstance(); return r && r.heros ? r.heros[hid] : null; } catch (e) { return null; }
+    }
+    function wornOf(hid) {
+        var h = heroOf(hid), a = h && isArr(h.ringGear) ? h.ringGear : [], out = [], i;
+        for (i = 0; i < SLOTS; i++) out.push(valid(a[i]) ? a[i] : null);
+        return out;
+    }
+    function sortedBag() {
+        var l = [], i;
+        for (i = 0; i < state.bag.length; i++) if (valid(state.bag[i])) l.push(state.bag[i]);
+        l.sort(function (a, b) { return (b.tier - a.tier) || (num(b.v) - num(a.v)) || (a.uid - b.uid); });
+        return l;
+    }
+    GameConnection.__nhRingGear = {
+        state: state,
+        request: function () { if (!NH_RING_SERVER) return; try { GameConnection.send('getRingGear', {}); } catch (e) { } }
+    };
+
+    var prevReceive = GameConnection.onmessage;
+    var profileInfo = null;                                       // data profil pemain terakhir yang dibuka (rank list / teman)
+    GameConnection.onmessage = function (message) {
+        var had = false;
+        try { if (message && message.friends && message.friends.friendInfo) profileInfo = message.friends.friendInfo; } catch (e0) { }
+        if (message && message.ringgear) {
+            try { apply(message.ringgear); had = true; } catch (e) { log('NH_RING_APPLY_FAILED ' + e); }
+            var rest = {}, n = 0, k;
+            for (k in message) if (Object.prototype.hasOwnProperty.call(message, k) && k !== 'ringgear') { rest[k] = message[k]; n++; }
+            message = rest;
+            if (n === 0) { refreshAll(); return; }
+        }
+        var r = prevReceive.call(this, message);
+        if (had) refreshAll();
+        return r;
+    };
+
+    // ═══ STAT: flat bonus ke Attribute ninja (sama dengan hasil Training) ════════
+    if (typeof RoleData !== 'undefined' && RoleData.prototype && !RoleData.prototype.__nhRingStat) {
+        var baseTypeNum = RoleData.prototype.getProperTypeNum;
+        RoleData.prototype.getProperTypeNum = function (hid, type) {
+            var total = baseTypeNum.apply(this, arguments);
+            try {
+                var hero = this.heros && this.heros[hid], a = hero && hero.ringGear, key = (typeof type === 'string' && isNaN(Number(type))) ? type : KEYS[Number(type)], i, add = 0;
+                if (key && isArr(a)) for (i = 0; i < a.length; i++) if (valid(a[i]) && a[i].type === key) add += num(a[i].v);
+                return total + add;
+            } catch (e) { return total; }
+        };
+        RoleData.prototype.__nhRingStat = true;
+    }
+
+    // ═══ BANTUAN GAMBAR ═════════════════════════════════════════
+    function box(r, g, b, a, w, h, x, y) {
+        var n = cc.LayerColor.create(cc.c4b(r, g, b, a), w, h);
+        n.setPosition(cc.p(x, y));
+        return n;
+    }
+    function lbl(text, size, col, x, y, ax, ay) {
+        var l = cc.LabelTTF.create(String(text), 'Helvetica', Math.max(8, Math.round(size)));
+        l.setColor(cc.c3b(col[0], col[1], col[2]));
+        l.setAnchorPoint(cc.p(ax == null ? 0.5 : ax, ay == null ? 0.5 : ay));
+        l.setPosition(cc.p(x, y));
+        return l;
+    }
+    // ikon ring (atau kotak kosong) muat di tinggi h, titik tengah (cx, cy). Return node.
+    function icon(tier, h, cx, cy) {
+        var file = tier ? (IMG + tier + '.png') : (IMG + 'empty.png'), s = null, cs;
+        try { s = cc.Sprite.create(file); } catch (e) { s = null; }
+        cs = s && s.getContentSize ? s.getContentSize() : null;
+        if (s && cs && cs.width > 0 && cs.height > 0) {
+            s.setAnchorPoint(cc.p(0.5, 0.5));
+            s.setScale(h / cs.height);
+            s.setPosition(cc.p(cx, cy));
+            return s;
+        }
+        var n = cc.Node.create(), c = tier ? CODE_COLOR[tier] : [190, 215, 235], w = h * 0.82;   // cadangan: kotak berwarna + kode tier
+        n.addChild(box(c[0], c[1], c[2], 255, w, h, -w / 2, -h / 2), 0);
+        if (tier) n.addChild(lbl(CODE[tier], h * 0.4, [255, 255, 255], 0, 0), 1);
+        n.setPosition(cc.p(cx, cy));
+        return n;
+    }
+    function shown(node) {
+        while (node) {
+            if (node.isVisible && !node.isVisible()) return false;
+            node = node.getParent ? node.getParent() : null;
+        }
+        return true;
+    }
+
+    // ═══ KOTAK RING DI LAYAR NINJA ══════════════════════════════
+    // kotak node n dalam koordinat container `cont` (tahan skala / parent berbeda): {cx, cy, w, h}
+    function rectIn(cont, n) {
+        var p = n && n.getParent ? n.getParent() : null, bb, a, b;
+        if (!p || !n.getBoundingBox) return null;
+        bb = n.getBoundingBox();
+        if (!(bb.width > 0 && bb.height > 0)) return null;
+        a = cont.convertToNodeSpace(p.convertToWorldSpace(cc.p(bb.x, bb.y)));
+        b = cont.convertToNodeSpace(p.convertToWorldSpace(cc.p(bb.x + bb.width, bb.y + bb.height)));
+        return { cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
+    }
+    function geometry(scene) {
+        var cont = scene.inforContainer, accs = [scene.acc0, scene.acc1, scene.acc2, scene.acc3], n = 0, i, r, minY = 1e9, minX = 1e9, maxX = -1e9, accH = 0;
+        if (!cont) { scene.__nhRGwhy = 'inforContainer missing'; return null; }
+        for (i = 0; i < accs.length; i++) {
+            r = rectIn(cont, accs[i]);
+            if (!r) continue;
+            n++; accH = Math.max(accH, r.h);
+            minY = Math.min(minY, r.cy); minX = Math.min(minX, r.cx); maxX = Math.max(maxX, r.cx);
+        }
+        if (n < 2) {                                                  // cadangan: slot gear tidak terbaca -> taruh relatif terhadap container
+            var cs = cont.getContentSize();
+            scene.__nhRGwhy = 'gear slots not found (acc0-3 = ' + n + '), using fallback position';
+            if (!(cs.width > 0 && cs.height > 0)) { scene.__nhRGwhy = 'gear slots not found and container has no size'; return null; }
+            var S0 = Math.round(cs.height * 0.12 * SLOT_SCALE);
+            return { S: S0, cx: cs.width / 2 + SLOT_NUDGE_X, cy: cs.height * 0.2 + SLOT_NUDGE_Y, step: S0 * 1.38 };
+        }
+        var btns = [scene.gotoBtn0, scene.gotoQanghua], sum = 0, cnt = 0;
+        for (i = 0; i < btns.length; i++) {
+            r = btns[i] && btns[i].isVisible && btns[i].isVisible() ? rectIn(cont, btns[i]) : null;
+            if (r && r.cy < minY - accH * 0.4) { sum += r.cy; cnt++; }
+        }
+        var btnY = cnt ? sum / cnt : minY - accH * 1.55;
+        var S = Math.round(accH * 0.55 * SLOT_SCALE);
+        scene.__nhRGwhy = '';
+        return { S: S, cx: (minX + maxX) / 2 + SLOT_NUDGE_X, cy: minY - (minY - btnY) * 0.56 + SLOT_NUDGE_Y, step: S * 1.38 };
+    }
+
+    function makeSlot(S, ring, idx) {
+        var root = cc.Node.create();
+        root.setContentSize(cc.size(S, S));
+        root.addChild(icon(ring ? ring.tier : 0, S, S / 2, S / 2), 0);
+        if (ring) {
+            var t = TYPE[ring.type], sh = Math.round(S * 0.27);
+            root.addChild(box(0, 0, 0, 165, S * 0.84, sh, S * 0.08, S * 0.06), 2);
+            root.addChild(lbl(t.label + ' +' + abbr(ring.v), S * 0.19, [255, 255, 255], S / 2, S * 0.06 + sh / 2), 3);
+            if (num(ring.lv) > 0) {
+                root.addChild(box(0, 0, 0, 165, S * 0.34, S * 0.22, S * 0.58, S * 0.74), 2);
+                root.addChild(lbl('+' + ring.lv, S * 0.18, [255, 230, 120], S * 0.75, S * 0.85), 3);
+            }
+        }
+        return root;
+    }
+
+    function layoutSlots(scene) {
+        var st = scene.__nhRG;
+        if (!st || st.dead) return;
+        var geo = geometry(scene);
+        if (!geo) return;
+        var key = scene.currentKey, worn = wornOf(key), sig = geo.S + '|' + key, i, ring, n;
+        for (i = 0; i < SLOTS; i++) sig += '|' + (worn[i] ? worn[i].uid + ':' + worn[i].lv + ':' + worn[i].v : '-');
+        if (st.sig === sig && st.nodes.length === SLOTS && st.nodes[0].getParent() === scene.inforContainer) return;
+        st.sig = sig;
+        for (i = 0; i < st.nodes.length; i++) { try { st.nodes[i].removeFromParent(true); } catch (e) { } }
+        st.nodes = []; st.S = geo.S;
+        for (i = 0; i < SLOTS; i++) {
+            ring = worn[i];
+            n = makeSlot(geo.S, ring, i);
+            n.setPosition(cc.p(Math.round(geo.cx + (i - (SLOTS - 1) / 2) * geo.step - geo.S / 2), Math.round(geo.cy - geo.S / 2)));
+            scene.inforContainer.addChild(n, 40);
+            st.nodes.push(n);
+        }
+    }
+    function ensureTouch(scene) {
+        var st = scene.__nhRG;
+        if (!st || st.touch || st.dead) return;
+        var tl = cc.Layer.create(), down = -1;
+        function which(t) {
+            var i, p, nd;
+            if (POP) return -1;
+            for (i = 0; i < st.nodes.length; i++) {
+                nd = st.nodes[i];
+                if (!shown(nd)) continue;
+                p = nd.convertToNodeSpace(t.getLocation());
+                if (p.x >= 0 && p.y >= 0 && p.x <= st.S && p.y <= st.S) return i;
+            }
+            return -1;
+        }
+        try { tl.setTouchMode(cc.TOUCH_ONE_BY_ONE); } catch (e) { }
+        try { tl.setTouchPriority(-650); } catch (e) { }
+        tl.onTouchBegan = function (t) { down = which(t); return down >= 0; };
+        tl.onTouchMoved = function () { };
+        tl.onTouchCancelled = function () { down = -1; };
+        tl.onTouchEnded = function (t) {
+            var d = down; down = -1;
+            if (d < 0 || which(t) !== d) return;
+            click();
+            try { openPopup(scene, d); } catch (e) { log('NH_RING_POPUP_FAILED ' + e); toast('Ring window failed to open.'); }
+        };
+        // ZhuangBeiScene adalah controller CCB (bukan cc.Node): lapisan sentuh dipasang ke container yang memang node
+        var host = scene.inforContainer || scene.bgContainer;
+        if (!host || !host.addChild) throw new Error('no node to host touch layer');
+        host.addChild(tl, 90);
+        try { tl.setTouchEnabled(true); } catch (e) { }
+        st.touch = tl;
+    }
+    function debugToast(scene, m) {
+        log('NH_RING ' + m);
+        if (!NH_RING_DEBUG || !scene || scene.__nhRGlast === m) return;
+        scene.__nhRGlast = m;
+        toast('[Ring] ' + m);
+    }
+    function marker(scene) {                                       // penanda kecil merah di pojok kiri-atas container: modul ring aktif di layar ini
+        if (!NH_RING_DEBUG || scene.__nhRGmark || !scene.inforContainer) return;
+        var l = lbl('RING MOD', 12, [255, 60, 60], 6, scene.inforContainer.getContentSize().height - 10, 0, 0.5);
+        scene.inforContainer.addChild(l, 99);
+        scene.__nhRGmark = l;
+    }
+    function safeLayout(scene) {
+        try { marker(scene); } catch (e0) { }
+        try {
+            if (!scene.__nhRG) scene.__nhRG = { nodes: [], sig: '', S: 0, touch: null, dead: false };
+            layoutSlots(scene);
+            ensureTouch(scene);
+            var st = scene.__nhRG;
+            if (st.nodes.length === SLOTS) debugToast(scene, scene.__nhRGwhy ? 'slots shown (' + scene.__nhRGwhy + ')' : 'slots ready');
+            else debugToast(scene, 'no slots: ' + (scene.__nhRGwhy || 'layout skipped'));
+        } catch (e) { debugToast(scene, 'ERROR ' + e); }
+    }
+
+    // ═══ POPUP ══════════════════════════════════════════════════
+    function closePopup() {
+        if (!POP) return;
+        try { POP.L.removeFromParent(true); } catch (e) { }
+        POP = null;
+    }
+    function winSize() { return cc.Director.getInstance().getWinSize(); }
+    function openPopup(scene, slot) {
+        closePopup();
+        var run = cc.Director.getInstance().getRunningScene(), ws = winSize();
+        if (!run) return;
+        var L = cc.LayerColor.create(cc.c4b(0, 0, 0, 150), ws.width, ws.height), down = false;
+        POP = { L: L, scene: scene, slot: slot, sel: 0, page: 0, regions: [], content: null };
+        try { L.setTouchMode(cc.TOUCH_ONE_BY_ONE); } catch (e) { }
+        try { L.setTouchPriority(-700); } catch (e) { }
+        L.onTouchBegan = function () { down = true; return true; };
+        L.onTouchMoved = function () { };
+        L.onTouchCancelled = function () { down = false; };
+        L.onTouchEnded = function (t) {
+            if (!down || !POP || POP.L !== L) return;
+            down = false;
+            var p = L.convertToNodeSpace(t.getLocation()), i, r, list = POP.regions;
+            for (i = list.length - 1; i >= 0; i--) {
+                r = list[i];
+                if (p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) { try { r.fn(); } catch (e) { log('NH_RING_ACTION_FAILED ' + e); } return; }
+            }
+        };
+        run.addChild(L, Z_POPUP);
+        try { L.setTouchEnabled(true); } catch (e) { }
+        GameConnection.__nhRingGear.request();            // pastikan daftar tas ring terbaru
+        renderPopup();
+    }
+    function currentKey() { return POP && POP.scene ? POP.scene.currentKey : null; }
+
+    function sendCmd(cmd, arg) {
+        if (!NH_RING_SERVER) { toast('Ring preview only: install the ring backend, then set NH_RING_SERVER = true.'); return; }
+        var now = Date.now();
+        if (now - lastSend < 350) return;
+        lastSend = now; pendingAt = now;
+        try { GameConnection.send(cmd, arg); } catch (e) { log('NH_RING_SEND_FAILED ' + e); }
+    }
+
+    function renderPopup() {
+        if (!POP) return;
+        var ws = winSize(), W = 780, H = 440, k = 1, i;
+        try { var vr = __nhVisibleRect(); k = Math.min(1, (vr.width - 20) / W, (ws.height - 20) / H); } catch (e) { k = Math.min(1, (ws.width - 20) / W, (ws.height - 20) / H); }
+        var node = cc.Node.create(), px = (ws.width - W * k) / 2, py = (ws.height - H * k) / 2;
+        node.setScale(k); node.setPosition(cc.p(px, py));
+        var regions = [];
+        function region(x, y, w, h, fn) { regions.push({ x: px + x * k, y: py + y * k, w: w * k, h: h * k, fn: fn }); }
+        function button(text, x, y, w, h, on, fn, color) {
+            var c = on ? (color || [70, 150, 215]) : [160, 175, 190];
+            node.addChild(box(40, 70, 100, 120, w, h, x + 2, y - 2), 3);
+            node.addChild(box(c[0], c[1], c[2], 255, w, h, x, y), 4);
+            node.addChild(box(255, 255, 255, 40, w, h * 0.45, x, y + h * 0.55), 5);
+            node.addChild(lbl(text, Math.min(h * 0.5, 17), [255, 255, 255], x + w / 2, y + h / 2), 6);
+            if (on) region(x, y, w, h, fn);
+        }
+        // panel
+        node.addChild(box(20, 40, 60, 110, W + 10, H + 10, -2, -8), 1);
+        node.addChild(box(127, 184, 222, 255, W + 4, H + 4, -2, -2), 1);
+        node.addChild(box(234, 245, 253, 255, W, H, 0, 0), 2);
+        node.addChild(box(90, 167, 220, 255, W, 46, 0, H - 46), 3);
+        node.addChild(lbl('Ring  -  Slot ' + (POP.slot + 1), 24, [255, 255, 255], 20, H - 23, 0, 0.5), 5);
+        button('X', W - 50, H - 40, 34, 34, true, closePopup, [225, 85, 85]);
+
+        var key = currentKey(), worn = wornOf(key), cur = worn[POP.slot], bag = sortedBag();
+        // ── kiri: ring terpasang di slot ini ──
+        node.addChild(box(255, 255, 255, 255, 300, 360, 16, 20), 2);
+        node.addChild(lbl('Equipped', 18, [70, 110, 150], 166, 362, 0.5, 0.5), 4);
+        if (cur) {
+            var t = TYPE[cur.type], maxed = num(cur.c) <= 0;
+            node.addChild(icon(cur.tier, 120, 166, 280), 4);
+            node.addChild(lbl(ringName(cur), 20, CODE_COLOR[cur.tier], 166, 202, 0.5, 0.5), 4);
+            node.addChild(lbl(t.label + '  +' + fmt(cur.v), 24, [40, 90, 140], 166, 172, 0.5, 0.5), 4);
+            node.addChild(lbl('Level ' + num(cur.lv) + ' / ' + state.maxLv, 16, [90, 110, 130], 166, 144, 0.5, 0.5), 4);
+            node.addChild(lbl(maxed ? 'Max level' : 'Next: ' + fmt(cur.s) + ' God Refining Stone + ' + fmt(cur.c) + ' gold', 15, [120, 120, 120], 166, 120, 0.5, 0.5), 4);
+            button('Enhance', 32, 56, 136, 44, !maxed, function () { sendCmd('enhanceRingGear', { hid: key, slot: POP.slot }); });
+            button('Remove', 176, 56, 124, 44, true, function () { sendCmd('unequipRingGear', { hid: key, slot: POP.slot }); }, [215, 120, 80]);
+        } else {
+            node.addChild(icon(0, 120, 166, 270), 4);
+            node.addChild(lbl('Empty slot', 20, [110, 130, 150], 166, 190, 0.5, 0.5), 4);
+            node.addChild(lbl('Pick a ring from the bag\nthen press Equip.', 15, [120, 135, 150], 166, 140, 0.5, 0.5), 4);
+        }
+        // ── kanan: tas ring ──
+        var gx = 336, gy = 20, gw = 430, gh = 360, pages = Math.max(1, Math.ceil(bag.length / PER_PAGE));
+        if (POP.page >= pages) POP.page = pages - 1;
+        if (POP.page < 0) POP.page = 0;
+        node.addChild(box(255, 255, 255, 255, gw, gh, gx, gy), 2);
+        node.addChild(lbl('Ring bag  (' + bag.length + ')', 18, [70, 110, 150], gx + 14, gy + gh - 22, 0, 0.5), 4);
+        var cellW = 100, cellH = 116, startX = gx + 12, startY = gy + gh - 52 - cellH, sel = null;
+        for (i = 0; i < bag.length; i++) if (bag[i].uid === POP.sel) sel = bag[i];
+        if (!sel) POP.sel = 0;
+        var from = POP.page * PER_PAGE;
+        for (i = 0; i < PER_PAGE && from + i < bag.length; i++) {
+            (function (r, idx) {
+                var col = idx % 4, row = Math.floor(idx / 4), x = startX + col * (cellW + 4), y = startY - row * (cellH + 6);
+                var on = r.uid === POP.sel, tt = TYPE[r.type];
+                node.addChild(box(on ? 255 : 220, on ? 200 : 236, on ? 70 : 248, 255, cellW, cellH, x, y), 3);
+                node.addChild(box(234, 245, 253, 255, cellW - 4, cellH - 4, x + 2, y + 2), 3);
+                node.addChild(icon(r.tier, 70, x + cellW / 2, y + cellH - 42), 5);
+                node.addChild(lbl(tt.label + ' +' + abbr(r.v), 15, [40, 90, 140], x + cellW / 2, y + 28, 0.5, 0.5), 5);
+                node.addChild(lbl(CODE[r.tier] + (num(r.lv) > 0 ? '  Lv ' + r.lv : ''), 13, [100, 115, 130], x + cellW / 2, y + 11, 0.5, 0.5), 5);
+                region(x, y, cellW, cellH, function () { POP.sel = r.uid; click(); renderPopup(); });
+            })(bag[from + i], i);
+        }
+        if (!bag.length) node.addChild(lbl('No rings in the bag.', 18, [130, 145, 160], gx + gw / 2, gy + gh / 2 + 20, 0.5, 0.5), 5);
+        // pager + aksi
+        var by = gy + 12;
+        button('<', gx + 12, by, 40, 38, POP.page > 0, function () { POP.page--; renderPopup(); });
+        node.addChild(lbl((POP.page + 1) + ' / ' + pages, 16, [90, 110, 130], gx + 82, by + 19, 0.5, 0.5), 5);
+        button('>', gx + 112, by, 40, 38, POP.page < pages - 1, function () { POP.page++; renderPopup(); });
+        var hasSel = !!sel, mx = sel ? num(sel.c) <= 0 : true;
+        button('Enhance', gx + 190, by, 112, 38, hasSel && !mx, function () { sendCmd('enhanceRingGear', { uid: POP.sel }); });
+        button('Equip', gx + 312, by, 106, 38, hasSel, function () { sendCmd('equipRingGear', { hid: key, slot: POP.slot, uid: POP.sel }); }, [70, 175, 110]);
+        if (sel) node.addChild(lbl(ringName(sel) + '  Lv ' + num(sel.lv) + '  -  ' + (num(sel.c) > 0 ? fmt(sel.s) + ' God Refining Stone + ' + fmt(sel.c) + ' gold to enhance' : 'max level'), 13, [90, 110, 130], gx + gw / 2, by + 54, 0.5, 0.5), 5);
+
+        if (POP.content) { try { POP.content.removeFromParent(true); } catch (e) { } }
+        POP.content = node; POP.regions = regions;
+        POP.L.addChild(node, 1);
+    }
+
+    function refreshAll() {
+        var i, s;
+        for (i = scenes.length - 1; i >= 0; i--) {
+            s = scenes[i];
+            if (!s || s.__nhRG && s.__nhRG.dead) { scenes.splice(i, 1); continue; }
+            safeLayout(s);
+        }
+        if (POP) { try { renderPopup(); } catch (e) { log('NH_RING_RENDER_FAILED ' + e); } }
+    }
+
+    // ═══ PASANG KE ZhuangBeiScene ═══════════════════════════════
+    if (typeof ZhuangBeiScene !== 'undefined' && ZhuangBeiScene.prototype && !ZhuangBeiScene.prototype.__nhRingGear) {
+        var proto = ZhuangBeiScene.prototype;
+        var initUI = proto.initUI, refreshNija = proto.refreshNija, changeRole = proto.onChangeRoleData, showBtn = proto.showBtn, removeMe = proto.onRemoveMe;
+        var track = function (scene) {
+            var i;
+            for (i = 0; i < scenes.length; i++) if (scenes[i] === scene) return;
+            scenes.push(scene);
+        };
+        proto.initUI = function () {
+            var r = initUI.apply(this, arguments);
+            track(this); safeLayout(this);
+            GameConnection.__nhRingGear.request();
+            return r;
+        };
+        if (typeof refreshNija === 'function') proto.refreshNija = function () {
+            var r = refreshNija.apply(this, arguments);
+            safeLayout(this);
+            return r;
+        };
+        if (typeof changeRole === 'function') proto.onChangeRoleData = function () {
+            var r = changeRole.apply(this, arguments);
+            safeLayout(this);
+            return r;
+        };
+        if (typeof showBtn === 'function') proto.showBtn = function () {
+            var r = showBtn.apply(this, arguments);
+            safeLayout(this);
+            return r;
+        };
+        proto.onRemoveMe = function () {
+            try { if (this.__nhRG) this.__nhRG.dead = true; if (POP && POP.scene === this) closePopup(); } catch (e) { }
+            return removeMe.apply(this, arguments);
+        };
+        proto.__nhRingGear = true;
+    }
+
+    // ═══ LAYAR PROFIL PEMAIN (rank list / teman) — hanya tampilan, tanpa tombol ═════════════
+    // InforNinJaScene = panel ninja di layar profil. Ring diambil dari data pemain itu (RoleData terpisah milik layar profil),
+    // bukan dari milik kita. Stat di layar itu dihitung server (sudah termasuk ring), jadi di sini cukup menampilkan kotak ring.
+    if (typeof InforNinJaScene !== 'undefined' && InforNinJaScene.prototype && !InforNinJaScene.prototype.__nhRingProfile) {
+        var profProto = InforNinJaScene.prototype, profBuild = profProto.buildUI, profUpdate = profProto.updateXX, profRemove = profProto.onRemoveMe;
+        var profGeometry = function (self) {
+            var ctl = self.scene && self.scene.controller, accs = ctl ? [ctl.acc0, ctl.acc1, ctl.acc2, ctl.acc3] : [], n = 0, i, r, minY = 1e9, minX = 1e9, maxX = -1e9, accH = 0;
+            for (i = 0; i < accs.length; i++) {
+                r = rectIn(self, accs[i]);
+                if (!r) continue;
+                n++; accH = Math.max(accH, r.h);
+                minY = Math.min(minY, r.cy); minX = Math.min(minX, r.cx); maxX = Math.max(maxX, r.cx);
+            }
+            if (n < 2) return null;
+            var S = Math.round(accH * 0.55 * SLOT_SCALE);
+            return { S: S, cx: (minX + maxX) / 2 + SLOT_NUDGE_X, cy: minY - accH * 0.95 + SLOT_NUDGE_Y, step: S * 1.38 };
+        };
+        var TIP = null;
+        var closeTip = function () { if (TIP) { try { TIP.removeFromParent(true); } catch (e) { } TIP = null; } };
+        var FULL = { att: 'Attack', def: 'Defense', hp: 'HP', agi: 'Agility' };
+        // kartu deskripsi ring (gaya tooltip item gear): ketuk di mana saja untuk menutup
+        var showTip = function (slotNode, ring) {
+            closeTip();
+            var run = cc.Director.getInstance().getRunningScene(), ws = winSize();
+            if (!run) return;
+            var L = cc.LayerColor.create(cc.c4b(0, 0, 0, 1), ws.width, ws.height), rows = [], i, W, H, rowH, pad, base, ctr, x, y, t, col;
+            if (ring) {
+                t = TYPE[ring.type]; col = CODE_COLOR[ring.tier] || [255, 255, 255];
+                rows.push({ k: null, v: FULL[ring.type] + ' Ring', c: col, size: 1.25 });
+                rows.push({ k: 'Grade:', v: CODE[ring.tier], c: col });
+                rows.push({ k: 'Type:', v: FULL[ring.type] });
+                rows.push({ k: FULL[ring.type] + ':', v: '+' + fmt(ring.v), c: t.color });
+                rows.push({ k: 'Reinforce:', v: num(ring.lv) > 0 ? '+' + ring.lv : 'None' });
+                rows.push({ k: null, v: 'A ring worn on the finger. Gives a flat ' + FULL[ring.type] + ' bonus that grows with Reinforce.', c: [225, 215, 200], wrap: true });
+            } else {
+                rows.push({ k: null, v: 'Ring Slot', c: [255, 255, 255], size: 1.25 });
+                rows.push({ k: null, v: 'Empty. No ring equipped.', c: [225, 215, 200], wrap: true });
+            }
+            rowH = 30; pad = 14; W = 330; H = pad * 2;
+            for (i = 0; i < rows.length; i++) { rows[i].h = rows[i].wrap ? rowH * 2.2 : rowH * (rows[i].size || 1); H += rows[i].h; }
+            base = slotNode.convertToWorldSpace(cc.p(0, 0));
+            ctr = base.x + (slotNode.getContentSize().width || 60) / 2;
+            x = Math.max(8, Math.min(ws.width - W - 8, ctr - W / 2));
+            y = base.y + (slotNode.getContentSize().height || 60) + 8;
+            if (y + H > ws.height - 8) y = Math.max(8, base.y - H - 8);
+            var card = box(70, 55, 40, 225, W, H, x, y), cy = y + H - pad;
+            L.addChild(card, 0);
+            for (i = 0; i < rows.length; i++) {
+                var r = rows[i], sz = 17 * (r.size || 1), yy;
+                cy -= r.h; yy = cy + r.h / 2;
+                if (r.wrap) {
+                    var tl2;
+                    try { tl2 = cc.LabelTTF.create(r.v, 'Helvetica', 15, cc.size(W - pad * 2, r.h), cc.TEXT_ALIGNMENT_LEFT || 0, cc.VERTICAL_TEXT_ALIGNMENT_TOP || 0); } catch (e1) { tl2 = null; }
+                    if (!tl2) { L.addChild(lbl(r.v.substring(0, 36), 14, r.c, x + pad, yy, 0, 0.5), 1); continue; }
+                    tl2.setColor(cc.c3b(r.c[0], r.c[1], r.c[2])); tl2.setAnchorPoint(cc.p(0, 1)); tl2.setPosition(cc.p(x + pad, yy + r.h / 2));
+                    L.addChild(tl2, 1);
+                } else if (r.k) {
+                    L.addChild(lbl(r.k, sz, [255, 255, 255], x + pad, yy, 0, 0.5), 1);
+                    L.addChild(lbl(r.v, sz, r.c || [255, 255, 255], x + W - pad, yy, 1, 0.5), 1);
+                } else {
+                    L.addChild(lbl(r.v, sz, r.c || [255, 255, 255], x + pad, yy, 0, 0.5), 1);
+                }
+            }
+            var down = false;
+            try { L.setTouchMode(cc.TOUCH_ONE_BY_ONE); } catch (e) { }
+            try { L.setTouchPriority(-720); } catch (e) { }
+            L.onTouchBegan = function () { down = true; return true; };
+            L.onTouchMoved = function () { };
+            L.onTouchCancelled = function () { down = false; };
+            L.onTouchEnded = function () { if (down) { down = false; closeTip(); } };
+            run.addChild(L, Z_POPUP + 10);
+            try { L.setTouchEnabled(true); } catch (e) { }
+            TIP = L;
+        };
+        var profTouch = function (self) {
+            if (self.__nhRGprofTouch) return;
+            var tl = cc.Layer.create(), down = -1;
+            var which = function (t) {
+                var i, nd, p, list = self.__nhRGprof || [];
+                if (TIP) return -1;
+                for (i = 0; i < list.length; i++) {
+                    nd = list[i];
+                    if (!shown(nd)) continue;
+                    p = nd.convertToNodeSpace(t.getLocation());
+                    if (p.x >= 0 && p.y >= 0 && p.x <= nd.getContentSize().width && p.y <= nd.getContentSize().height) return i;
+                }
+                return -1;
+            };
+            try { tl.setTouchMode(cc.TOUCH_ONE_BY_ONE); } catch (e) { }
+            try { tl.setTouchPriority(-650); } catch (e) { }
+            tl.onTouchBegan = function (t) { down = which(t); return down >= 0; };
+            tl.onTouchMoved = function () { };
+            tl.onTouchCancelled = function () { down = -1; };
+            tl.onTouchEnded = function (t) {
+                var d = down; down = -1;
+                if (d < 0 || which(t) !== d) return;
+                click();
+                try { showTip(self.__nhRGprof[d], (self.__nhRGprofRings || [])[d] || null); } catch (e) { log('NH_RING_TIP_FAILED ' + e); }
+            };
+            self.addChild(tl, 90);
+            try { tl.setTouchEnabled(true); } catch (e) { }
+            self.__nhRGprofTouch = tl;
+        };
+        var profClear = function (self) {
+            var old = self.__nhRGprof, i;
+            if (old) for (i = 0; i < old.length; i++) { try { old[i].removeFromParent(true); } catch (e) { } }
+            self.__nhRGprof = [];
+            self.__nhRGprofRings = [];
+        };
+        var profShow = function (self, hid) {
+            profClear(self);
+            var rd = self.roleData, hero, a, geo, i, n, ring;
+            if (hid && typeof hid === 'object') return;      // buildUI(roleData): belum ada ninja terpilih; ring digambar oleh updateXX(hid)
+            if (hid == null || hid === '') return;
+            hero = rd && rd.heros ? rd.heros[hid] : null;
+            if (!(hero && isArr(hero.ringGear)) && profileInfo && profileInfo.hes) {      // cadangan: ambil langsung dari paket profil
+                var alt = profileInfo.hes[hid];
+                if (alt) hero = alt;
+            }
+            a = hero && isArr(hero.ringGear) ? hero.ringGear : [];
+            if (!hero) { log('NH_RING_PROFILE hero not found hid=' + hid); toast('[Ring] profile: ninja data not found (hid=' + hid + ')'); }
+            geo = profGeometry(self);
+            if (!geo) { log('NH_RING_PROFILE no geometry'); if (NH_RING_DEBUG) toast('[Ring] profile: gear slots not found'); return; }
+            for (i = 0; i < SLOTS; i++) {
+                ring = valid(a[i]) ? a[i] : null;
+                n = makeSlot(geo.S, ring, i);
+                n.setPosition(cc.p(Math.round(geo.cx + (i - (SLOTS - 1) / 2) * geo.step - geo.S / 2), Math.round(geo.cy - geo.S / 2)));
+                self.addChild(n, 40);
+                self.__nhRGprof.push(n);
+                self.__nhRGprofRings.push(ring);
+            }
+            profTouch(self);
+        };
+        if (typeof profBuild === 'function') profProto.buildUI = function (hid) {
+            var r = profBuild.apply(this, arguments);
+            try { profShow(this, hid); } catch (e) { log('NH_RING_PROFILE_FAILED ' + e); if (NH_RING_DEBUG) toast('[Ring] profile ERROR ' + e); }
+            return r;
+        };
+        // pindah ninja di daftar kiri: game memanggil updata(hid) -> updateXX(hid); di sinilah ring ninja yang dipilih digambar ulang
+        if (typeof profUpdate === 'function') profProto.updateXX = function (hid) {
+            var r = profUpdate.apply(this, arguments);
+            try { profShow(this, hid); } catch (e) { log('NH_RING_PROFILE_FAILED ' + e); if (NH_RING_DEBUG) toast('[Ring] profile ERROR ' + e); }
+            return r;
+        };
+        if (typeof profRemove === 'function') profProto.onRemoveMe = function () {
+            try { profClear(this); closeTip(); } catch (e) { }
+            return profRemove.apply(this, arguments);
+        };
+        profProto.__nhRingProfile = true;
+    }
+
+    // ═══ balasan server: gagal -> toast ═════════════════════════
+    var dispatch = GameConnection.handleGameCommand;
+    GameConnection.handleGameCommand = function (key, value) {
+        var result = dispatch.apply(this, arguments);
+        try {
+            if (key === 'operResult' && pendingAt && value && Number(value.type) === 0) {
+                var fresh = Date.now() - pendingAt < 6000;
+                pendingAt = 0;
+                if (fresh && Number(value.res) !== 0) toast('Ring action failed (check God Refining Stone / gold / level / ring bag).');
+            }
+        } catch (e) { log('NH_RING_RESULT_FAILED ' + e); }
+        return result;
+    };
+}());
+} catch (eRingGear) { try { console.log('NH_RING_GEAR load error: ' + eRingGear); } catch (eRingLog) { } }
+
+// ── Summon School slot machine: skill SSS (quality 7) / UR (quality 8) ─────────────────────────────
+// Klien memilih pola reel dengan BanditData[6 - quality] (SS = 0 ... D = 5). Quality 7/8 -> indeks -1/-2 = undefined,
+// reel tidak pernah berhenti ("muter terus"). Pola SSS/UR dibuat sama dengan SS: ketiga reel menunjukkan simbol yang sama.
+(function NH_BANDIT_SSS() {
+    function fix() {
+        try {
+            if (typeof BanditData === 'undefined' || !BanditData || !BanditData[0]) return false;
+            if (!BanditData[-1]) BanditData[-1] = BanditData[0].slice();   // quality 7 (SSS)
+            if (!BanditData[-2]) BanditData[-2] = BanditData[0].slice();   // quality 8 (UR / SR)
+            return true;
+        } catch (e) { return false; }
+    }
+    if (fix()) return;
+    var tries = 0;
+    (function again() { if (fix() || ++tries > 40) return; setTimeout(again, 500); }());
+}());
+
+// TRANSFER SKILL SUMMON v13 — dimuat lewat eval supaya error sintaks tidak menjatuhkan seluruh adapter
+try { console.log('NH_SUMMON_TRANSFER wrapper v13'); } catch (eW) { }
+try {
+    eval("// \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\n// TRANSFER SKILL SUMMON (Summon School / TongLingXueYuanScene) \u2014 susunan \"Ritual\", warna Biru Game\n// Tombol \"Transfer\" di layar Summon School -> dialog: ninja FROM (punya skill Summon) | orb skill | ninja TO.\n// \"Choose Ninja\" membuka daftar pilihan. Transfer = skill + bintang pindah ke target (isi lama target ditukar ke sumber).\n// Biaya gold per kualitas skill (default): S 500, SS 1000, SSS 1250, UR 1500 (D 0, C 5, B 10, A 30).\n// Server: command transferSummon {srcId, tarId} (commands/modules/skill.js). Balasan: key nhSummonTransfer.\n// Gambar: image/ibg/nh_st_*.png (14 file). Tanpa gambar -> kotak polos berwarna (tetap berfungsi).\n// Matikan: NH_SUMMON_TRANSFER = false.  ES5 saja; semua dibungkus try/catch supaya Summon School tetap normal.\n// \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\ntry {\n(function installSummonTransfer() {\n    var NH_SUMMON_TRANSFER = true;\n    if (!NH_SUMMON_TRANSFER || typeof GameConnection === 'undefined' || typeof cc === 'undefined' || GameConnection.__nhSummonTransfer) return;\n    var Z_POP = 5200, W = 820, H = 540, PER = 8;\n    var DEFAULT_COST = [0, 5, 10, 30, 500, 1000, 1250, 1500];     // index = kualitas - 1  (D C B A S SS SSS UR)\n    var POP = null, lastSend = 0;\n    var QNAME = ['', 'D', 'C', 'B', 'A', 'S', 'SS', 'SSS', 'UR'];\n    // palet Biru Game\n    var C_TXT = [47, 90, 130], C_DIM = [117, 150, 180], C_HEAD = [47, 124, 184], C_SK = [138, 70, 184], C_WARN = [217, 115, 26], C_SELT = [90, 51, 0], C_SELS = [110, 42, 150];\n\n    function log(m) { try { console.log(m); } catch (e) { } }\n    function toast(m) { try { PromptBox.getInstance().updataTxt(m); } catch (e) { } }\n    function click() { try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) { } }\n    function num(v) { v = Number(v); return isFinite(v) ? v : 0; }\n    function winSize() { return cc.Director.getInstance().getWinSize(); }\n    function box(r, g, b, a, w, h, x, y) { var n = cc.LayerColor.create(cc.c4b(r, g, b, a), w, h); n.setPosition(cc.p(x, y)); return n; }\n    function lbl(text, size, col, x, y, ax, ay) {\n        var l = cc.LabelTTF.create(String(text), 'Helvetica', Math.max(8, Math.round(size)));\n        l.setColor(cc.c3b(col[0], col[1], col[2]));\n        l.setAnchorPoint(cc.p(ax == null ? 0.5 : ax, ay == null ? 0.5 : ay));\n        l.setPosition(cc.p(x, y));\n        return l;\n    }\n    // gambar 9-slice (sudut 1/3) dari image/ibg/<file>; null bila tidak ada\n    var HAVE = {};\n    function hasImg(file) {\n        if (HAVE[file] != null) return HAVE[file];\n        var ok = false;\n        try { var t = cc.Sprite.create('image/ibg/' + file), z = t && t.getContentSize(); ok = !!(z && z.width > 0 && z.height > 0); } catch (e) { ok = false; }\n        HAVE[file] = ok; if (!ok) log('NH_SUMMON_TRANSFER missing image ' + file);\n        return ok;\n    }\n    function img9(file, w, h, x, y) {\n        var n = null;\n        if (!hasImg(file)) return null;\n        try { n = cc.Scale9Sprite.create('image/ibg/' + file); } catch (e) { n = null; }\n        if (!n) { try { var sp = cc.Sprite.create('image/ibg/' + file), sz = sp && sp.getContentSize(); if (sz && sz.width > 0) n = cc.Scale9Sprite.createWithSpriteFrame(cc.SpriteFrame.create('image/ibg/' + file, cc.rect(0, 0, sz.width, sz.height))); } catch (e1) { n = null; } }\n        if (!n) return null;\n        try { n.setContentSize(cc.size(w, h)); n.setAnchorPoint(cc.p(0, 0)); n.setPosition(cc.p(x, y)); } catch (e2) { return null; }\n        return n;\n    }\n    // gambar ukuran asli (orbit, orb, bingkai kepala, tombol tutup)\n    function pic(file, x, y) {\n        try { var s = cc.Sprite.create('image/ibg/' + file), sz = s && s.getContentSize(); if (!s || !sz || sz.width <= 0) return null; s.setAnchorPoint(cc.p(0, 0)); s.setPosition(cc.p(x, y)); return s; } catch (e) { return null; }\n    }\n\n    // \u2500\u2500 data ninja dari klien \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n    function heroInfo(key) {\n        var roles = RoleData.getInstance(), hero = roles.heros && roles.heros[key], def, rid, name, sid = null, sk, star = 0, cfg = Config.getInstance(), head = null, cid, cs;\n        if (!hero) return null;\n        rid = roles.getRoleID(key); def = cfg.roleObject[rid];\n        name = (def && typeof def.alt === 'string' && def.alt) ? def.alt : ('Ninja ' + rid);\n        try { cid = roles.getCostumeID(key); cs = cfg.costmueObject[cid]; if (cs && cs.xmlfile) head = cs.xmlfile; } catch (e) { }\n        if (!head && def && def.xmlfile) head = def.xmlfile;\n        if (hero.skill && hero.skill[1] && hero.skill[1][0]) sid = hero.skill[1][0];\n        sk = sid ? cfg.skillObject[sid] : null;\n        if (hero.sstar) star = num(hero.sstar['1-0']);\n        return { key: String(key), name: name, lv: num(hero.lv) || 1, rq: num(def && def.quality) || 1, head: head,\n                 sid: sid, sname: sk ? (sk.alt || ('Skill ' + sid)) : null, sq: sk ? num(sk.quality) : 0, star: star };\n    }\n    function allHeroes() {\n        var roles = RoleData.getInstance(), list = roles.heroList || [], out = [], i, h;\n        for (i = 0; i < list.length; i++) { h = heroInfo(list[i]); if (h) out.push(h); }\n        out.sort(function (a, b) { return b.lv - a.lv || b.rq - a.rq || Number(a.key) - Number(b.key); });\n        return out;\n    }\n    function costOf(sq) {\n        var t = DEFAULT_COST;\n        try { var lr = GameConnection.__nhLabRules; if (lr && lr.summonTransferGold && lr.summonTransferGold.length) t = lr.summonTransferGold; } catch (e) { }\n        return num(t[Math.min(Math.max(sq, 1), t.length) - 1]);\n    }\n\n    // \u2500\u2500 popup \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n    function closePopup() { if (!POP) return; try { POP.L.removeFromParent(true); } catch (e) { } POP = null; }\n    function openPopup() {\n        closePopup();\n        var run = cc.Director.getInstance().getRunningScene(), ws = winSize();\n        if (!run) return;\n        var L = cc.LayerColor.create(cc.c4b(0, 0, 0, 150), ws.width, ws.height), down = false;\n        POP = { L: L, src: null, tar: null, chooser: null, pg: 0, emptyOnly: false, regions: [], content: null, busy: 0 };\n        try { L.setTouchMode(cc.TOUCH_ONE_BY_ONE); } catch (e) { }\n        try { L.setTouchPriority(-710); } catch (e) { }\n        L.onTouchBegan = function () { down = true; return true; };\n        L.onTouchMoved = function () { };\n        L.onTouchCancelled = function () { down = false; };\n        L.onTouchEnded = function (t) {\n            if (!down || !POP || POP.L !== L) return;\n            down = false;\n            var p = L.convertToNodeSpace(t.getLocation()), i, r, list = POP.regions;\n            for (i = list.length - 1; i >= 0; i--) {\n                r = list[i];\n                if (p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) { try { r.fn(); } catch (e) { log('NH_SUMMON_TRANSFER_ACTION_FAILED ' + e); } return; }\n            }\n        };\n        run.addChild(L, Z_POP);\n        try { L.setTouchEnabled(true); } catch (e) { }\n        render();\n    }\n    var BFALL = { blue: [58, 143, 210], green: [63, 174, 104], grey: [140, 152, 170], gold: [240, 170, 50] };\n    function byKey(list, key) { var i; for (i = 0; i < list.length; i++) if (list[i].key === key) return list[i]; return null; }\n    function render() {\n        if (!POP) return;\n        var ws = winSize(), k = 1, vr = null, i;\n        try { vr = __nhVisibleRect(); k = Math.min(1, (vr.width - 24) / W, (ws.height - 24) / H); } catch (e) { k = Math.min(1, (ws.width - 24) / W, (ws.height - 24) / H); }\n        var node = cc.Node.create(), px = (ws.width - W * k) / 2, py = (ws.height - H * k) / 2;\n        try { if (vr) px = vr.left + (vr.width - W * k) / 2; } catch (e2) { }\n        node.setScale(k); node.setPosition(cc.p(px, py));\n        var regions = [];\n        function region(x, y, w, h, fn) { regions.push({ x: px + x * k, y: py + y * k, w: w * k, h: h * k, fn: fn }); }\n        var ZB = 0;\n        function button(text, x, y, w, h, on, fn, kind, size) {\n            kind = on ? (kind || 'blue') : 'grey';\n            var sk = img9('nh_st_btn_' + kind + '.png', w, h, x, y);\n            if (sk) node.addChild(sk, 4 + ZB);\n            else { var c = BFALL[kind]; node.addChild(box(c[0], c[1], c[2], 255, w, h, x, y), 4 + ZB); node.addChild(box(255, 255, 255, 45, w, h * 0.5, x, y + h * 0.5), 5 + ZB); }\n            node.addChild(lbl(text, size || Math.min(h * 0.48, 18), kind === 'gold' ? [60, 30, 0] : [255, 255, 255], x + w / 2, y + h / 2), 6 + ZB);\n            if (on) region(x, y, w, h, fn);\n        }\n        function card(x, y, w, h, z) { var c = img9('nh_st_col.png', w, h, x, y); if (c) node.addChild(c, z || 2); else { node.addChild(box(180, 210, 235, 255, w + 4, h + 4, x - 2, y - 2), z || 2); node.addChild(box(250, 253, 255, 255, w, h, x, y), z || 2); } }\n\n        // panel + judul + X\n        var panel = img9('nh_st_panel.png', W, H, 0, 0);\n        if (panel) node.addChild(panel, 1); else { node.addChild(box(127, 184, 222, 255, W + 6, H + 6, -3, -3), 1); node.addChild(box(234, 245, 253, 255, W, H, 0, 0), 2); }\n        var ttl = img9('nh_st_title.png', W - 28, 44, 14, H - 54);\n        if (ttl) node.addChild(ttl, 3); else node.addChild(box(63, 152, 214, 255, W - 28, 44, 14, H - 54), 3);\n        node.addChild(lbl('Summon Skill Transfer', 22, [255, 255, 255], W / 2, H - 32), 5);\n        var xb = pic('nh_st_close.png', W - 58, H - 50);\n        if (xb) node.addChild(xb, 5); else button('X', W - 58, H - 50, 36, 36, true, closePopup, 'gold', 16);\n        region(W - 62, H - 54, 44, 44, closePopup);\n\n        var heroes = allHeroes(), a = POP.src ? byKey(heroes, POP.src) : null, b = POP.tar ? byKey(heroes, POP.tar) : null;\n        if (!a) POP.src = null;\n        if (!b || (a && b.key === a.key)) { POP.tar = null; b = null; }\n\n        // lingkaran ritual + orb skill\n        var o1 = pic('nh_st_orbit1.png', 200, H - 196 - 176), o2 = pic('nh_st_orbit2.png', 240, H - 214 - 140);\n        if (o1) node.addChild(o1, 2); if (o2) node.addChild(o2, 2);\n        function slot(cx, h, label) {\n            var cy = H - 170;\n            var fr = pic('nh_st_head.png', cx - 68, cy - 68);\n            if (fr) node.addChild(fr, 3); else node.addChild(box(222, 238, 251, 255, 136, 136, cx - 68, cy - 68), 3);\n            if (h) {\n                var sp = null;\n                try { if (h.head) sp = cc.Sprite.create('image/iroleHead/' + h.head + '_h.png'); } catch (e3) { sp = null; }\n                if (sp) { var sz = sp.getContentSize(); if (sz.width > 0) { sp.setScale(118 / sz.width); sp.setPosition(cc.p(cx, cy)); node.addChild(sp, 4); } }\n                node.addChild(lbl(h.name + '   Lv ' + h.lv, 15, C_TXT, cx, cy - 82), 5);\n            } else node.addChild(lbl(label, 24, C_DIM, cx, cy), 5);\n        }\n        slot(190, a, 'FROM'); slot(630, b, 'TO');\n        var orb = pic('nh_st_orb.png', 362, H - 140 - 96);\n        if (orb) node.addChild(orb, 4); else node.addChild(box(196, 64, 170, 255, 96, 96, 362, H - 236), 4);\n        node.addChild(lbl(a && a.sid ? QNAME[Math.min(8, a.sq)] : '?', 20, [255, 255, 255], 410, H - 188), 6);\n        node.addChild(lbl(a && a.sid ? a.sname + (a.star ? '  +' + a.star : '') : 'Summon skill', 17, C_SK, 410, H - 256), 5);\n        node.addChild(lbl('>>>      >>>', 20, C_HEAD, 410, H - 112), 5);\n        button('Choose Ninja', 100, H - 336, 180, 46, true, function () { POP.chooser = 'src'; POP.pg = 0; render(); }, 'blue', 17);\n        button('Choose Ninja', 540, H - 336, 180, 46, true, function () { POP.chooser = 'tar'; POP.pg = 0; render(); }, 'blue', 17);\n        // biaya + Transfer\n        var cost = a ? costOf(a.sq) : 0, ready = !!(a && a.sid && b && !POP.busy);\n        card(250, H - 412, 320, 48, 2);\n        node.addChild(lbl(a ? 'Cost:  ' + cost + ' gold' : 'Cost:  -', 18, C_HEAD, 410, H - 388), 5);\n        if (a && b && b.sid) node.addChild(lbl(b.sname + ' goes back to ' + a.name, 13, C_WARN, 410, H - 432), 5);\n        else if (!a) node.addChild(lbl('Choose the ninja whose Summon skill you want to move.', 13, C_DIM, 410, H - 432), 5);\n        else if (!b) node.addChild(lbl('Now choose the ninja that receives it.', 13, C_DIM, 410, H - 432), 5);\n        button(POP.busy ? 'Please wait...' : 'Transfer', 300, H - 502, 220, 56, ready, doTransfer, 'green', 22);\n\n        // daftar pilihan ninja (Choose Ninja)\n        if (POP.chooser) {\n            var dim = box(0, 0, 0, 150, W, H, 0, 0); node.addChild(dim, 20);\n            region(0, 0, W, H, function () { POP.chooser = null; render(); });\n            card(90, H - 466, 640, 400, 21);\n            var isSrc = POP.chooser === 'src';\n            node.addChild(lbl(isSrc ? 'Choose the ninja to move the skill FROM' : 'Choose the ninja to receive the skill', 17, C_HEAD, 112, H - 90, 0, 0.5), 23);\n            region(90, H - 466, 640, 400, function () { });\n            var list = [];\n            for (i = 0; i < heroes.length; i++) {\n                if (isSrc ? !heroes[i].sid : (a && heroes[i].key === a.key)) continue;\n                if (!isSrc && POP.emptyOnly && heroes[i].sid) continue;\n                list.push(heroes[i]);\n            }\n            ZB = 18;\n            if (!isSrc) button(POP.emptyOnly ? 'Empty only' : 'Show all', 590, H - 98, 120, 30, true, function () { POP.emptyOnly = !POP.emptyOnly; POP.pg = 0; render(); }, POP.emptyOnly ? 'green' : 'blue', 14);\n            var np = Math.max(1, Math.ceil(list.length / PER)), r, h2, cur = isSrc ? POP.src : POP.tar;\n            if (POP.pg >= np) POP.pg = np - 1; if (POP.pg < 0) POP.pg = 0;\n            for (r = 0; r < PER && POP.pg * PER + r < list.length; r++) {\n                (function (hh, idx) {\n                    var c = idx % 2, row = Math.floor(idx / 2), x = 104 + c * 308, y = H - 112 - row * 58 - 50, on = hh.key === cur, rb, qs;\n                    rb = img9(on ? 'nh_st_row_sel.png' : 'nh_st_row.png', 296, 50, x, y);\n                    if (rb) node.addChild(rb, 22); else node.addChild(box(on ? 245 : 214, on ? 180 : 232, on ? 58 : 246, 255, 296, 50, x, y), 22);\n                    node.addChild(lbl(hh.name, 16, on ? C_SELT : C_TXT, x + 14, y + 33, 0, 0.5), 23);\n                    node.addChild(lbl('Lv ' + hh.lv, 13, on ? [138, 84, 16] : C_DIM, x + 282, y + 33, 1, 0.5), 23);\n                    qs = hh.sid ? (hh.sname + '  [' + QNAME[Math.min(8, hh.sq)] + ']' + (hh.star ? '   +' + hh.star : '')) : 'No Summon skill';\n                    node.addChild(lbl(qs, 12, hh.sid ? (on ? C_SELS : C_SK) : (on ? [140, 110, 60] : C_DIM), x + 14, y + 14, 0, 0.5), 23);\n                    region(x, y, 296, 50, function () { click(); if (isSrc) { POP.src = hh.key; if (POP.tar === hh.key) POP.tar = null; } else POP.tar = hh.key; POP.chooser = null; render(); });\n                })(list[POP.pg * PER + r], r);\n            }\n            if (!list.length) node.addChild(lbl('No ninja available.', 16, C_DIM, 410, H - 260), 23);\n            var pb = H - 464 + 4;\n            button('<<', 104, pb, 46, 32, POP.pg > 0, function () { POP.pg = Math.max(0, POP.pg - 5); render(); }, 'blue', 15);\n            button('<', 156, pb, 46, 32, POP.pg > 0, function () { POP.pg--; render(); }, 'blue', 18);\n            node.addChild(lbl((POP.pg + 1) + ' / ' + np, 16, C_TXT, 410, pb + 16), 23);\n            button('>', 618, pb, 46, 32, POP.pg < np - 1, function () { POP.pg++; render(); }, 'blue', 18);\n            button('>>', 670, pb, 46, 32, POP.pg < np - 1, function () { POP.pg = Math.min(np - 1, POP.pg + 5); render(); }, 'blue', 15);\n            ZB = 0;\n        }\n\n        if (POP.content) { try { POP.content.removeFromParent(true); } catch (e4) { } }\n        POP.content = node; POP.regions = regions;\n        POP.L.addChild(node, 1);\n    }\n    function doTransfer() {\n        if (!POP || !POP.src || !POP.tar || POP.busy) return;\n        var now = Date.now();\n        if (now - lastSend < 400) return;\n        lastSend = now; POP.busy = now;\n        try { GameConnection.send('transferSummon', { srcId: POP.src, tarId: POP.tar }); }\n        catch (e) { POP.busy = 0; log('NH_SUMMON_TRANSFER_SEND_FAILED ' + e); }\n        render();\n        try { setTimeout(function () { if (POP && POP.busy && Date.now() - POP.busy >= 7000) { POP.busy = 0; render(); } }, 7200); } catch (e2) { }\n    }\n\n\n    // \u2500\u2500 efek transfer: orb terbang dari ninja FROM ke ninja TO + ledakan cahaya \u2500\u2500\n    function addFx(parent, file, x, y, col, z) {\n        var s = null;\n        try { s = cc.Sprite.create('image/ibg/' + file); } catch (e) { s = null; }\n        if (!s) return null;\n        try { var sz = s.getContentSize(); if (!sz || sz.width <= 0) return null; } catch (e1) { return null; }\n        s.setPosition(cc.p(x, y)); s.setOpacity(0);\n        if (col) s.setColor(cc.c3b(col[0], col[1], col[2]));\n        try { s.setBlendFunc(gl.SRC_ALPHA, gl.ONE); } catch (e2) { }\n        parent.addChild(s, z || 20);\n        return s;\n    }\n    function playFx(info, done) {\n        var fin = false;\n        function end() { if (fin) return; fin = true; try { done(); } catch (e) { } }\n        try {\n            if (!POP || !POP.content) { end(); return; }\n            var P = POP.content, sx = 190, sy = H - 170, tx = 630, ty = H - 170, ox = 410, oy = H - 188;\n            var PINK = [255, 150, 235], WHITE = [255, 255, 255], BLUE = [140, 205, 255], GOLD = [255, 225, 130];\n            POP.regions = []; POP.fxing = true;\n            var N = 12, STEP = 0.07, T0 = 0.35, i, ok = false;\n            var seq = function () { return cc.Sequence.create.apply(cc.Sequence, arguments); };\n            var show = function (s, sc) { return cc.CallFunc.create(function () { try { s.setOpacity(255); if (sc != null) s.setScale(sc); } catch (e) { } }); };\n            // 1) pengisian di ninja FROM\n            var g0 = addFx(P, 'nh_st_glow.png', sx, sy, BLUE, 21), r0 = addFx(P, 'nh_st_ring.png', sx, sy, BLUE, 21);\n            if (g0) { ok = true; g0.setScale(0.6); g0.runAction(seq(show(g0, 0.6), cc.ScaleTo.create(0.35, 3.6), cc.FadeOut.create(0.12))); }\n            if (r0) { r0.setScale(2.2); r0.runAction(seq(show(r0, 2.2), cc.Spawn.create(cc.ScaleTo.create(0.4, 0.5), cc.FadeOut.create(0.4)))); }\n            // orb tengah berdenyut\n            var gc = addFx(P, 'nh_st_glow.png', ox, oy, PINK, 21);\n            if (gc) gc.runAction(seq(show(gc, 1.2), cc.ScaleTo.create(0.3, 3.2), cc.FadeOut.create(0.15)));\n            // 2) orb terbang melengkung (bezier kuadrat) + jejak\n            var pts = [], t, u, mx = (sx + tx) / 2, my = sy + 120;\n            for (i = 0; i <= N; i++) { t = i / N; u = 1 - t; pts.push({ x: u * u * sx + 2 * u * t * mx + t * t * tx, y: u * u * sy + 2 * u * t * my + t * t * ty }); }\n            var orb = addFx(P, 'nh_st_orb.png', sx, sy, null, 23);\n            if (orb) {\n                try { orb.setBlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); } catch (e3) { }\n                var acts = [cc.DelayTime.create(T0), show(orb, 0.25)];\n                for (i = 1; i <= N; i++) acts.push(cc.MoveTo.create(STEP, cc.p(pts[i].x, pts[i].y)));\n                acts.push(cc.Spawn.create(cc.ScaleTo.create(0.18, 1.7), cc.FadeOut.create(0.18)));\n                orb.setScale(0.25); orb.runAction(seq.apply(null, acts));\n                orb.runAction(cc.ScaleTo.create(T0 + N * STEP, 0.7));\n            }\n            for (i = 0; i < N * 2; i++) {\n                (function (j) {\n                    var tt = j / (N * 2), a = pts[Math.min(N, Math.floor(tt * N))], b = pts[Math.min(N, Math.floor(tt * N) + 1)], f = tt * N - Math.floor(tt * N);\n                    var px = a.x + (b.x - a.x) * f + (Math.random() * 18 - 9), py = a.y + (b.y - a.y) * f + (Math.random() * 18 - 9);\n                    var sp = addFx(P, j % 3 === 0 ? 'nh_st_star.png' : 'nh_st_glow.png', px, py, j % 2 ? PINK : WHITE, 22);\n                    if (sp) sp.runAction(seq(cc.DelayTime.create(T0 + tt * N * STEP), show(sp, j % 3 === 0 ? 0.8 : 0.9), cc.Spawn.create(cc.ScaleTo.create(0.4, 0.05), cc.FadeOut.create(0.4))));\n                })(i);\n            }\n            // 3) ledakan di ninja TO\n            var TB = T0 + N * STEP + 0.05;\n            var g1 = addFx(P, 'nh_st_glow.png', tx, ty, WHITE, 24), g2 = addFx(P, 'nh_st_glow.png', tx, ty, PINK, 24);\n            var r1 = addFx(P, 'nh_st_ring.png', tx, ty, GOLD, 24), r2 = addFx(P, 'nh_st_ring.png', tx, ty, BLUE, 24);\n            if (g1) g1.runAction(seq(cc.DelayTime.create(TB), show(g1, 0.5), cc.ScaleTo.create(0.2, 4.2), cc.FadeOut.create(0.35)));\n            if (g2) g2.runAction(seq(cc.DelayTime.create(TB), show(g2, 0.5), cc.ScaleTo.create(0.45, 5.5), cc.FadeOut.create(0.3)));\n            if (r1) r1.runAction(seq(cc.DelayTime.create(TB), show(r1, 0.3), cc.Spawn.create(cc.ScaleTo.create(0.6, 2.6), cc.FadeOut.create(0.6))));\n            if (r2) r2.runAction(seq(cc.DelayTime.create(TB + 0.15), show(r2, 0.3), cc.Spawn.create(cc.ScaleTo.create(0.6, 3.4), cc.FadeOut.create(0.6))));\n            for (i = 0; i < 16; i++) {\n                (function (j) {\n                    var ang = j / 16 * Math.PI * 2, dist = 90 + (j % 2) * 40;\n                    var st = addFx(P, j % 2 ? 'nh_st_star.png' : 'nh_st_glow.png', tx, ty, j % 3 === 0 ? GOLD : (j % 3 === 1 ? WHITE : PINK), 25);\n                    if (st) st.runAction(seq(cc.DelayTime.create(TB), show(st, j % 2 ? 1.1 : 0.7), cc.Spawn.create(cc.MoveTo.create(0.7, cc.p(tx + Math.cos(ang) * dist, ty + Math.sin(ang) * dist)), cc.ScaleTo.create(0.7, 0.1), cc.FadeOut.create(0.7))));\n                })(i);\n            }\n            // 4) teks skill naik dari ninja TO\n            var tl = lbl(info.text, 24, [255, 240, 150], tx, ty + 50);\n            tl.setOpacity(0); P.addChild(tl, 26);\n            tl.runAction(seq(cc.DelayTime.create(TB + 0.1), show(tl, null), cc.Spawn.create(cc.MoveTo.create(0.9, cc.p(tx, ty + 130)), cc.FadeOut.create(0.9))));\n            if (!ok) { end(); return; }\n            click();\n            P.runAction(seq(cc.DelayTime.create(TB + 1.25), cc.CallFunc.create(end)));\n            try { setTimeout(end, Math.round((TB + 1.6) * 1000)); } catch (e4) { }\n        } catch (eFx) { log('NH_SUMMON_TRANSFER_FX_FAILED ' + eFx); end(); }\n    }\n\n    // \u2500\u2500 balasan server \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n    var dispatch = GameConnection.handleGameCommand;\n    GameConnection.handleGameCommand = function (key, value) {\n        if (key === 'nhSummonTransfer') {\n            try {\n                var v = value || {}, sk;\n                if (POP) POP.busy = 0;\n                if (Number(v.ok) === 1) {\n                    sk = Config.getInstance().skillObject[v.sid];\n                    var nm = sk && sk.alt ? sk.alt : 'Summon skill';\n                    toast('Transferred ' + nm + (v.gold ? '  (-' + v.gold + ' gold)' : ''));\n                    var after = function () { if (POP) { POP.src = null; POP.tar = null; POP.chooser = null; POP.fxing = false; try { render(); } catch (e) { } } };\n                    if (POP && POP.content && !POP.chooser) playFx({ text: nm }, after);\n                    else after();\n                } else {\n                    toast(v.msg || 'Transfer failed');\n                    if (POP) { try { setTimeout(function () { try { render(); } catch (e) { } }, 120); } catch (e1) { render(); } }\n                }\n            } catch (e2) { log('NH_SUMMON_TRANSFER_RESULT_FAILED ' + e2); }\n            return;\n        }\n        return dispatch.apply(this, arguments);\n    };\n\n    // \u2500\u2500 tombol \"Transfer\" di Summon School (di bawah tombol Choose Ninja) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\n    function removeButton(scene) {\n        try { if (scene.__nhSTbtn) scene.__nhSTbtn.removeFromParent(true); } catch (e) { }\n        try { if (scene.__nhSTtouch) scene.__nhSTtouch.removeFromParent(true); } catch (e1) { }\n        scene.__nhSTbtn = null; scene.__nhSTtouch = null;\n    }\n    function addButton(scene) {\n        try {\n            if (!scene) return;\n            var run = cc.Director.getInstance().getRunningScene();\n            if (!run) return;\n            if (scene.__nhSTbtn && scene.__nhSTbtn.getParent() === run) return;\n            removeButton(scene);\n            var ws = winSize(), vr = null, w = 132, h = 44, x, y, n = cc.Node.create(), tl = cc.Layer.create(), down = false, bb;\n            try { vr = __nhVisibleRect(); } catch (e0) { }\n            x = ws.width / 2 - 361 - w / 2;\n            y = ws.height * 0.60 - h / 2;\n            bb = img9('nh_st_btn_blue.png', w, h, x, y);\n            if (bb) n.addChild(bb, 1); else { n.addChild(box(58, 143, 210, 255, w, h, x, y), 1); n.addChild(box(255, 255, 255, 45, w, h * 0.5, x, y + h * 0.5), 2); }\n            n.addChild(lbl('Transfer', 18, [255, 255, 255], x + w / 2, y + h / 2), 3);\n            run.addChild(n, 95);\n            try { tl.setTouchMode(cc.TOUCH_ONE_BY_ONE); } catch (e1) { }\n            try { tl.setTouchPriority(-300); } catch (e2) { }\n            var inside = function (t) { var p = run.convertToNodeSpace(t.getLocation()); return p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h; };\n            tl.onTouchBegan = function (t) { down = !POP && inside(t); return down; };\n            tl.onTouchMoved = function () { };\n            tl.onTouchCancelled = function () { down = false; };\n            tl.onTouchEnded = function (t) { var d = down; down = false; if (d && inside(t)) { click(); openPopup(); } };\n            run.addChild(tl, 96);\n            try { tl.setTouchEnabled(true); } catch (e3) { }\n            scene.__nhSTbtn = n; scene.__nhSTtouch = tl;\n        } catch (e) { log('NH_SUMMON_TRANSFER_BTN_FAILED ' + e); }\n    }\n    if (typeof TongLingXueYuanScene !== 'undefined' && TongLingXueYuanScene.prototype && !TongLingXueYuanScene.prototype.__nhSummonTransfer) {\n        var sp = TongLingXueYuanScene.prototype, cd = sp.cdChange, rm = sp.onRemoveMe, ld = sp.onDidLoadFromCCB;\n        // tombol dipasang saat layar dimuat (cdChange hanya terpanggil saat ada event timer), plus cadangan tunda\n        var later = function (sc) {\n            var ms = [250, 800, 1800], i;\n            for (i = 0; i < ms.length; i++) { try { setTimeout(function () { if (sc && !sc.__nhSTdead) addButton(sc); }, ms[i]); } catch (e) { } }\n        };\n        if (typeof ld === 'function') sp.onDidLoadFromCCB = function () { var r = ld.apply(this, arguments); try { this.__nhSTdead = false; addButton(this); later(this); } catch (e) { } return r; };\n        if (typeof cd === 'function') sp.cdChange = function () { var r = cd.apply(this, arguments); addButton(this); return r; };\n        if (typeof rm === 'function') sp.onRemoveMe = function () { try { this.__nhSTdead = true; closePopup(); removeButton(this); } catch (e) { } return rm.apply(this, arguments); };\n        sp.__nhSummonTransfer = true;\n    }\n    GameConnection.__nhSummonTransfer = true;\n    log('NH_SUMMON_TRANSFER loaded v13');\n}());\n} catch (eSummonTransfer) { try { console.log('NH_SUMMON_TRANSFER load error: ' + eSummonTransfer); } catch (eSTLog) { } }\n");
+} catch (eSTeval) { try { console.log('NH_SUMMON_TRANSFER eval error: ' + eSTeval + ' line=' + eSTeval.lineNumber); } catch (eL) { } }
+
+// ===== Perbaikan layout layar lebar (HP 20:9): tombol Deploy & Combo Skill di layar Team ikut persen lebar layar, padahal
+// panel Actions tetap di tengah. Di sini dua tombol itu dikunci ke panel (offset tetap dari tengah layar). Layar 16:9 tidak berubah.
+var __NH_TEAM_BTN_FIX = function () {
+    try {
+        if (typeof BuZhenScene === 'undefined' || !BuZhenScene.prototype || BuZhenScene.prototype.__nhTeamBtnFix) return;
+        var orig = BuZhenScene.prototype.onDidLoadFromCCB;
+        var apply = function (s) {
+            try {
+                var ws = cc.Director.getInstance().getWinSize(), want = ws.width / 2 + 406, names = ['zhuhejiBtn', 'houyuantuanBtn'];
+                for (var i = 0; i < names.length; i++) {
+                    var nd = s[names[i]];
+                    if (!nd || !nd.getParent) continue;
+                    var par = nd.getParent();
+                    if (!par) continue;
+                    var ap = nd.getAnchorPoint(), cs = nd.getContentSize(), sx = nd.getScaleX();
+                    var w0 = nd.convertToWorldSpace(cc.p(0, 0));
+                    var cur = w0.x + (0.5 - 0) * cs.width * sx;
+                    var d = want - cur;
+                    if (Math.abs(d) > 3) {
+                        var a = par.convertToNodeSpace(cc.p(w0.x, w0.y)), b = par.convertToNodeSpace(cc.p(w0.x + d, w0.y));
+                        nd.setPositionX(nd.getPositionX() + (b.x - a.x));
+                    }
+                }
+            } catch (e1) { try { console.log('NH_TEAM_BTN_FIX ' + e1); } catch (e2) { } }
+        };
+        BuZhenScene.prototype.onDidLoadFromCCB = function () {
+            var r = typeof orig === 'function' ? orig.apply(this, arguments) : undefined;
+            var s = this, t = [30, 300, 900];
+            apply(s);
+            for (var q = 0; q < t.length; q++) { try { setTimeout(function () { apply(s); }, t[q]); } catch (e3) { } }
+            return r;
+        };
+        BuZhenScene.prototype.__nhTeamBtnFix = true;
+    } catch (eT) { try { console.log('NH_TEAM_BTN_FIX install ' + eT); } catch (eT2) { } }
+};
+__NH_TEAM_BTN_FIX();
+
+// ===== Perbaikan layout layar lebar (HP 20:9): panel "Pilih Server" digeser supaya menempel ke tepi kanan layar, seperti di 16:9 =====
+// Panel & isinya dipasang di area desain 16:9 yang dipusatkan, jadi di layar lebih lebar ada celah di kanan. Layar 16:9: tidak berubah.
+var __NH_LOGIN_PANEL_SHIFT = function () {
+    try {
+        if (typeof LoginScene === 'undefined' || !LoginScene.prototype || LoginScene.prototype.__nhPanelShift ||
+            typeof LoginScene.prototype.onDidLoadFromCCB !== 'function') return;
+        var findPanel = function (n, d) {
+            var ks, i, r, sz;
+            if (!n || d > 12) return null;
+            try { sz = n.getContentSize(); if (sz && Math.abs(sz.width - 460) < 2 && Math.abs(sz.height - 760) < 2) return n; } catch (e) { }
+            try { ks = n.getChildren() || []; } catch (e2) { ks = []; }
+            for (i = 0; i < ks.length; i++) { r = findPanel(ks[i], d + 1); if (r) return r; }
+            return null;
+        };
+        var apply = function (sc) {
+            try {
+                var p = findPanel(sc.rootNode || sc, 0);
+                if (!p || !p.getParent()) { sc.__nhLS = 'panel NOT found'; return false; }
+                var par = p.getParent(), ws = cc.Director.getInstance().getWinSize(), cs = p.getContentSize();
+                var left = p.convertToWorldSpace(cc.p(0, 0)).x, right = p.convertToWorldSpace(cc.p(cs.width, 0)).x, dx = ws.width - right;
+                sc.__nhLS = 'panel ' + Math.round(left) + '..' + Math.round(right) + ' ws=' + Math.round(ws.width) + ' dx=' + Math.round(dx);
+                if (!(dx > 2)) return true;
+                var mid = (left + right) / 2, ks = par.getChildren() || [], n = 0, i;
+                for (i = 0; i < ks.length; i++) {
+                    var k = ks[i], c = k.getContentSize();
+                    if (!c || !(c.width > 0) || c.width >= 1100) continue;
+                    var r = k.convertToWorldSpace(cc.p(c.width, 0)).x;
+                    if (r > mid) { k.setPositionX(k.getPositionX() + dx / (par.getScaleX() || 1)); n++; }
+                }
+                sc.__nhLS += ' moved=' + n;
+                console.log('NH_LOGIN_SHIFT dx=' + Math.round(dx) + ' nodes=' + n);
+                return true;
+            } catch (e4) { try { console.log('NH_LOGIN_SHIFT err ' + e4); } catch (e5) { } }
+            return false;
+        };
+        var orig = LoginScene.prototype.onDidLoadFromCCB;
+        LoginScene.prototype.onDidLoadFromCCB = function () {
+            var r = typeof orig === 'function' ? orig.apply(this, arguments) : undefined;
+            var s = this, ticks = 0;
+            var tick = function () {
+                ticks++;
+                apply(s);
+                if (ticks < 60) { try { setTimeout(tick, 500); } catch (e6) { } }
+            };
+            try { setTimeout(tick, 200); } catch (e7) { }
+            return r;
+        };
+        LoginScene.prototype.__nhPanelShift = true;
+    } catch (eL) { try { console.log('NH_LOGIN_SHIFT install ' + eL); } catch (eL2) { } }
+};
+__NH_LOGIN_PANEL_SHIFT();
+
+// ═════════════════════════════════════════════════════════════════
+// NH NINJA SWIPE — area geser ninja (panel Ninja/Costume) dipindah ke sprite ninja
+// Aslinya PageView 200x120 ada di header kiri atas (-138,397) sehingga potret muncul di atas.
+// Sekarang area geser = tepat di atas sprite (RoleStopBox). ES5 saja (SpiderMonkey 22).
+// ═════════════════════════════════════════════════════════════════
+(function installNinjaSwipeArea() {
+    var SW_W = 220, SW_H = 230, FOOT = 8;
+    function fit(scene, boxName) {
+        try {
+            var pv = scene.uiPageViewTest, box = scene[boxName];
+            if (!pv || !box) return;
+            var p = box.getPosition();
+            pv.setPosition(cc.p(p.x - SW_W / 2, p.y - FOOT));
+        } catch (e) { try { cc.log('ninjaSwipe fit ' + e); } catch (_) { } }
+    }
+    if (typeof UIPageViewTest !== 'undefined' && UIPageViewTest.prototype && !UIPageViewTest.prototype.__nhSwipe) {
+        UIPageViewTest.prototype.__nhSwipe = true;
+        var baseBuild = UIPageViewTest.prototype.buildUI;
+        UIPageViewTest.prototype.buildUI = function (target, w, h) {
+            var isRole = (typeof ZhuangBeiScene !== 'undefined' && target instanceof ZhuangBeiScene) ||
+                (typeof CostumeScene !== 'undefined' && target instanceof CostumeScene);
+            if (isRole) { w = SW_W; h = SW_H; }
+            return baseBuild.call(this, target, w, h);
+        };
+    }
+    var defs = [['ZhuangBeiScene', 'roleStopBox'], ['CostumeScene', 'costmueRoleBox']];
+    for (var i = 0; i < defs.length; i++) {
+        (function (cn, bn) {
+            var C = (cn === 'ZhuangBeiScene' && typeof ZhuangBeiScene !== 'undefined') ? ZhuangBeiScene :
+                (cn === 'CostumeScene' && typeof CostumeScene !== 'undefined') ? CostumeScene : null;
+            if (!C || !C.prototype || C.prototype.__nhSwipeFit) return;
+            C.prototype.__nhSwipeFit = true;
+            var base = C.prototype.createUIPageViewTest;
+            if (typeof base !== 'function') return;
+            C.prototype.createUIPageViewTest = function () {
+                var r = base.apply(this, arguments);
+                fit(this, bn);
+                return r;
+            };
+            var up = C.prototype.uiPageRole;
+            if (typeof up === 'function') {
+                C.prototype.uiPageRole = function () {
+                    var r = up.apply(this, arguments);
+                    fit(this, bn);
+                    return r;
+                };
+            }
+        }(defs[i][0], defs[i][1]));
+    }
+}());
+
+// ═════════════════════════════════════════════════════════════════
+// NH CHAPTER 15 — "Invasi Otsutsuki" terbuka (menggantikan kunci "Coming Soon" di peta Adventure)
+//  • Tata letak stage Chapter 15 = salinan Chapter 14 (AdventureMapObject.chapter15)
+//  • Node di peta: terkunci selama Chapter 14 belum tamat (adv/eadv < 15 slot), terbuka sesudahnya -> klik = masuk chapter
+//  • Peta bawaan hanya punya node adven_1..14 (adven_15/16 = tombol Normal/Hard) -> hitungan chapter DIBATASI 14
+//    selama kode peta bawaan berjalan, supaya tombol Normal/Hard tidak ikut kena.
+// Gambar node terbuka: image/hl/map_inflasi_open.png (taruh di folder yang sama dengan map_inflasi.png).
+// ES5 saja (SpiderMonkey 22).
+// ═════════════════════════════════════════════════════════════════
+(function installChapter15() {
+    var CH = 15, MAP_CAP = 14, OPEN_IMG = 'image/hl/map_inflasi_open.png', TAG_OPEN = 7702;
+
+    function ensureLayout() {
+        try {
+            if (typeof AdventureMapObject !== 'undefined' && AdventureMapObject && !AdventureMapObject.chapter15 && AdventureMapObject.chapter14)
+                AdventureMapObject.chapter15 = JSON.parse(JSON.stringify(AdventureMapObject.chapter14));
+        } catch (e) { try { cc.log('ch15 layout ' + e); } catch (_) { } }
+    }
+    ensureLayout();
+
+    function slots(type) {
+        var ad = AdventureData.getInstance();
+        var l = type === 2 ? ad.eadv : ad.adv;
+        return (l && l.length) || 0;
+    }
+    function curType() {
+        try { return Number(AdventureData.getInstance().getCurAdventType()) === 2 ? 2 : 1; } catch (e) { return 1; }
+    }
+    function tableHas15() {
+        try { var c = Config.getInstance(); return !!(c.adventureObject && c.adventureObject[curType()] && c.adventureObject[curType()][CH]); } catch (e) { return false; }
+    }
+    function isOpen() { return tableHas15() && slots(curType()) >= CH; }
+
+    // ── batasi hitungan chapter untuk kode peta bawaan ──
+    function capped(fn) {
+        return function () {
+            var ad = AdventureData.getInstance();
+            var ownC = Object.prototype.hasOwnProperty.call(ad, 'getChapter') ? ad.getChapter : null;
+            var ownE = Object.prototype.hasOwnProperty.call(ad, 'getEliteChapter') ? ad.getEliteChapter : null;
+            var gc = ad.getChapter, ge = ad.getEliteChapter;
+            ad.getChapter = function () { var v = gc.apply(this, arguments); return v > MAP_CAP ? MAP_CAP : v; };
+            ad.getEliteChapter = function () { var v = ge.apply(this, arguments); return v > MAP_CAP ? MAP_CAP : v; };
+            try { return fn.apply(this, arguments); }
+            finally {
+                if (ownC) ad.getChapter = ownC; else delete ad.getChapter;
+                if (ownE) ad.getEliteChapter = ownE; else delete ad.getEliteChapter;
+            }
+        };
+    }
+
+    // ── node peta ──
+    function refresh(scene) {
+        try {
+            if (!scene) return;
+            if (scene.__nhInf && !scene.__nhInfLock) scene.__nhInfLock = scene.__nhInf;
+            var lock = scene.__nhInfLock; if (!lock) return;
+            var par = lock.getParent(); if (!par) return;
+            var open = isOpen();
+            var node = scene.__nhInf15;
+            if (open && !node) {
+                node = cc.Sprite.create(OPEN_IMG);
+                if (!node) { return; }                         // gambar belum dipasang -> tetap tampilan terkunci
+                node.setScale(lock.getScale()); node.setPosition(lock.getPosition()); node.setTag(TAG_OPEN);
+                par.addChild(node, 6);
+                scene.__nhInf15 = node;
+            }
+            if (node) node.setVisible(open);
+            lock.setVisible(false);                            // belum terbuka -> bangunan TIDAK ditampilkan sama sekali
+            scene.__nhInf = null;                              // handler "Coming Soon" lama nonaktif (tidak ada yang bisa diklik)
+        } catch (e) { try { cc.log('ch15 refresh ' + e); } catch (_) { } }
+    }
+    function hit(scene, touches) {
+        try {
+            var n = scene.__nhInf15; if (!n || !n.isVisible() || !touches || !touches[0]) return null;
+            var loc = touches[0].getLocation(), lp = n.convertToNodeSpace(loc), cs = n.getContentSize();
+            if (lp.x >= 0 && lp.y >= 0 && lp.x <= cs.width && lp.y <= cs.height) return loc;
+        } catch (e) { }
+        return null;
+    }
+    function enter(scene) {
+        ensureLayout();
+        try { AudioEngine.getInstance().playerEffectSound('click'); } catch (e) { }
+        AdventureData.getInstance().currentChpater = CH;
+        ContentLayer.setPageView('adventureChapter', CH);
+        try { scene.setEnabledAll(false); } catch (e2) { }
+    }
+
+    if (typeof AdventureScene === 'undefined' || !AdventureScene.prototype || AdventureScene.prototype.__nhCh15) return;
+    var P = AdventureScene.prototype;
+    P.__nhCh15 = true;
+
+    var names = ['onDidLoadFromCCB', 'bindUI', 'setZoom', 'onChange', 'switchEliteAdventure', 'switchCommonAdventure'];
+    var refreshAfter = { bindUI: 1, onChange: 1, switchEliteAdventure: 1, switchCommonAdventure: 1, onDidLoadFromCCB: 1 };
+    for (var i = 0; i < names.length; i++) {
+        (function (nm) {
+            var base = P[nm];
+            if (typeof base !== 'function') return;
+            var wrapped = capped(base);
+            P[nm] = function () {
+                var r;
+                try {
+                    r = wrapped.apply(this, arguments);
+                } catch (eCh15) {
+                    if (nm === 'switchEliteAdventure' || nm === 'switchCommonAdventure') {
+                        try { if (typeof this.onChange === 'function') this.onChange(null); } catch (e1) { }
+                        try { if (typeof this.setEnabledAll === 'function') this.setEnabledAll(this.enableds); } catch (e2) { }
+                        this.lastImgBtn = null;
+                    } else {
+                        throw eCh15;
+                    }
+                }
+                if (refreshAfter[nm]) refresh(this);
+                return r;
+            };
+        }(names[i]));
+    }
+
+    var oTB = P.onTouchesBegan, oTE = P.onTouchesEnded;
+    P.onTouchesBegan = function (touches, ev) {
+        try { this.__nh15Down = hit(this, touches); } catch (e) { }
+        return oTB ? oTB.apply(this, arguments) : undefined;
+    };
+    P.onTouchesEnded = function (touches, ev) {
+        var go = false;
+        try {
+            var d = this.__nh15Down; this.__nh15Down = null;
+            var u = d ? hit(this, touches) : null;
+            go = !!(d && u && Math.abs(u.x - d.x) < 20 && Math.abs(u.y - d.y) < 20);
+        } catch (e) { }
+        var r = oTE ? oTE.apply(this, arguments) : undefined;
+        if (go) { try { enter(this); } catch (e3) { try { cc.log('ch15 enter ' + e3); } catch (_) { } } }
+        return r;
+    };
+}());
+
+// ═════════════════════════════════════════════════════════════════
+// NH STAGE REWARD QTY — jumlah hadiah ("x100") tampil di SEMUA ikon Possible reward
+// Bawaan game: AdventureStage.createItem hanya menampilkan jumlah untuk 2 ikon pertama (exp/silver); ikon item/gold di
+// baris Possible reward tampil tanpa angka. Di sini ikon kelima dst. ikut diberi jumlah bila > 1. ES5 saja.
+// ═════════════════════════════════════════════════════════════════
+(function installStageRewardQty() {
+    if (typeof AdventureStage === 'undefined' || !AdventureStage.prototype || AdventureStage.prototype.__nhRewardQty) return;
+    var base = AdventureStage.prototype.createItem;
+    if (typeof base !== 'function') return;
+    AdventureStage.prototype.__nhRewardQty = true;
+    AdventureStage.prototype.createItem = function (num, id, idx) {
+        var r = base.apply(this, arguments);
+        try {
+            var n = Number(num);
+            if (Number(idx) >= 2 && n > 1 && this.itemList && this.itemList.length) {
+                var box = this.itemList[this.itemList.length - 1];
+                if (box && typeof box.updata === 'function') box.updata({ id: id, s: n });
+            }
+        } catch (e) { try { cc.log('rewardQty ' + e); } catch (_) { } }
+        return r;
+    };
+}());
+
+// ── NH: layar Victory desain A — tampilan ada di ccb/game/WinScene.ccbi & GameOverRole.ccbi; kode ini hanya menata slot ──
+(function installVictorySlots() {
+    if (typeof GameOverScene === 'undefined' || typeof WinScene === 'undefined' ||
+        !GameOverScene.prototype || GameOverScene.prototype.__nhVictorySlots) return;
+    var ROW_X = 576, ROW_Y = [458, 376, 294], ROW_H = 70, HEAD_PX = 48, ITEM_PX = 64, ITEM_X = 621, ITEM_STEP = 80, ITEM_Y = 180;
+    function fit(node, px) {                                  // skala supaya sisi terpanjang = px
+        var s = node.getContentSize ? node.getContentSize() : null, m = s ? Math.max(s.width, s.height) : 0;
+        if (m >= 20) node.setScale(px / m);
+    }
+    var buildUI = GameOverScene.prototype.buildUI;
+    GameOverScene.prototype.buildUI = function () {
+        var result = buildUI.apply(this, arguments);
+        try {
+            var kids = this.getChildren(), heads = this.roleHeadBoxList || [], n = 0, i;
+            for (i = 0; i < kids.length; i++) {
+                if (!kids[i].controller || !kids[i].controller.nameTF || n > 2) continue;
+                kids[i].setPosition(cc.p(ROW_X, ROW_Y[n]));
+                if (heads[n]) { fit(heads[n], HEAD_PX); heads[n].setPosition(cc.p(ROW_X + 50, ROW_Y[n] + ROW_H / 2)); this.reorderChild(heads[n], 10); }
+                n++;
+            }
+        } catch (e) { }
+        return result;
+    };
+    var initUI = WinScene.prototype.initUI;
+    WinScene.prototype.initUI = function () {
+        var result = initUI.apply(this, arguments);
+        try {
+            var list = this.toucheList || [], n = 0, i;
+            for (i = 0; i < list.length; i++) {
+                if (typeof ItemBox === 'undefined' || !(list[i] instanceof ItemBox)) continue;
+                fit(list[i], ITEM_PX);
+                list[i].setPosition(cc.p(ITEM_X + ITEM_STEP * n, ITEM_Y));
+                n++;
+            }
+        } catch (e) { }
+        return result;
+    };
+    GameOverScene.prototype.__nhVictorySlots = true;
+}());
+
+// ── NH: peta stage desain B — node bulat berwarna per status + badge nomor + jalur, popup menempel di kanan ──
+var NH_STAGE_DOCK = false, NH_CS_SCENE = null, NH_STAGE_PAGE = null;
+var NH_CH_NAMES = ['Konoha Village', 'Waves Kingdom', 'Konoha Forest', 'Konoha Windmill', 'Intermediate Ninja Trial', 'Valley of the End', 'Sand Kingdom', 'Hidden Rain Village', 'Five Kages Meeting', 'Turtle Island', 'Great Ninja War', 'World Tree', 'New Konoha', 'God Tree Wasteland', 'Invasi Otsutsuki'];
+function NH_CH_TITLE(n) { return NH_CH_NAMES[n - 1] ? NH_CH_NAMES[n - 1] + ' | ' + n : 'Chapter ' + n; }
+(function installStageMapB() {
+    'use strict';
+    if (typeof AdventureChapter === 'undefined' || !AdventureChapter.prototype || AdventureChapter.prototype.__nhStageMapB) return;
+    var proto = AdventureChapter.prototype, HL = 'image/hl/', PER_PAGE = 16, COLS = 4, DOCK = 0.78;
+    var COL = { done: [111, 224, 106], cur: [255, 178, 74], lock: [107, 108, 168], boss: [255, 106, 106] };
+    function say(m) { try { if (typeof log === 'function') log('NH_STGMAP ' + m); } catch (e) { } }
+    function font() { try { return typeof pFont0 !== 'undefined' ? pFont0 : 'Helvetica'; } catch (e) { return 'Helvetica'; } }
+    function spr(file, x, y, sc, col) {
+        var s = null; try { s = cc.Sprite.create(file.indexOf('/') >= 0 ? file : HL + file); } catch (e) { }
+        if (!s) return null;
+        s.setPosition(cc.p(x, y)); if (sc) s.setScale(sc);
+        if (col) { try { s.setColor(cc.c3b(col[0], col[1], col[2])); } catch (e) { } }
+        return s;
+    }
+    function lab(txt, x, y, fs, col, ax) {
+        var l = cc.LabelTTF.create(txt, font(), fs);
+        l.setColor(cc.c3b(col[0], col[1], col[2])); l.setAnchorPoint(cc.p(ax === undefined ? 0.5 : ax, 0.5)); l.setPosition(cc.p(x, y)); return l;
+    }
+    function bar(x, y, w, h, col) {
+        var b = cc.LayerColor.create(cc.c4b(col[0], col[1], col[2], 255), w, h); b.setPosition(cc.p(x, y)); return b;
+    }
+    function headFile(row) {
+        try {
+            var id = parseInt(String(row.enemy).split(/[^0-9]+/).filter(Boolean).pop(), 10);
+            var ro = Config.getInstance().roleObject, r = ro && (ro[id] || ro[String(id)]);
+            if (r && r.xmlfile) return 'image/iroleHead/' + r.xmlfile + '_h.png';
+        } catch (e) { }
+        return null;
+    }
+    function gather() {
+        var ad = AdventureData.getInstance(), type = ad.getCurAdventType(), ch = parseInt(ad.currentChpater, 10) || 1;
+        var all = (Config.getInstance().adventureObject || {})[type] || {}, rows = [], list = all[ch] || [], i, r;
+        for (i = 0; i < list.length; i++) if (list[i]) rows.push(list[i]);
+        rows.sort(function (a, b) { return parseInt(a.stage, 10) - parseInt(b.stage, 10); });
+        var doneArr = ((type === 1 ? ad.adv : ad.eadv) || [])[ch - 1] || [], doneMap = {};
+        for (i = 0; i < doneArr.length; i++) doneMap[parseInt(doneArr[i], 10)] = 1;
+        var maxMain = 0;
+        for (i = 0; i < rows.length; i++) if (parseInt(rows[i].mainThread, 10) === 1) maxMain = Math.max(maxMain, parseInt(rows[i].stage, 10));
+        var mainDone = true;
+        for (i = 0; i < rows.length; i++) if (parseInt(rows[i].mainThread, 10) === 1 && !doneMap[parseInt(rows[i].stage, 10)]) mainDone = false;
+        var out = [];
+        for (i = 0; i < rows.length; i++) {
+            r = rows[i];
+            var stage = parseInt(r.stage, 10), open = 0;
+            try { open = type === 1 ? ad.judgeOpen(ch, stage) : ad.checkDareEliteStage(ch, stage); } catch (e) { }
+            if (open && parseInt(r.mainThread, 10) !== 1 && !mainDone) open = 0;   // stage cabang (mainThread 2/3) baru terbuka setelah SEMUA stage jalur utama chapter ini lulus
+            var done = !!doneMap[stage], st = !open && !done ? 'lock' : (done ? 'done' : 'cur');
+            out.push({ stage: stage, row: r, open: open, state: st, boss: stage === maxMain, head: headFile(r) });
+        }
+        return { ad: ad, type: type, ch: ch, nodes: out };
+    }
+    function build(page) {
+        try { var scH = NH_CS_SCENE; if (scH && scH.__nhShow) scH.__nhShow(false); } catch (eH) { }   // halaman ini dibuka otomatis (mis. setelah battle): daftar chapter jangan ikut tampil
+        var win = cc.Director.getInstance().getWinSize(), W = win.width, H = win.height, cx = W / 2, px = cx - 560;
+        var kids = []; try { kids = page.getChildren() || []; } catch (e) { }
+        for (var k = 0; k < kids.length; k++) { try { kids[k].setVisible(false); } catch (e) { } }
+        if (page.__nhSM && page.__nhSM.root) { try { page.__nhSM.root.removeFromParent(true); } catch (e) { } }
+        var G = gather(), st = { root: cc.Node.create(), hits: [], page: 0, data: G, active: true };
+        page.addChild(st.root, 999); page.__nhSM = st; NH_STAGE_PAGE = page;
+        try { var sc0 = NH_CS_SCENE; if (sc0) { st.hid = []; [sc0.homeMenu].forEach(function (nd) { if (nd && nd.isVisible && nd.isVisible()) { nd.setVisible(false); st.hid.push(nd); } }); } } catch (e) { }
+        st.root.addChild(cc.LayerColor.create(cc.c4b(8, 7, 26, 40), W, H), 0);
+        var curIdx = 0, i;
+        for (i = 0; i < G.nodes.length; i++) if (G.nodes[i].state === 'cur') { curIdx = i; break; }
+        st.page = Math.floor(curIdx / PER_PAGE);
+        var pages = Math.max(1, Math.ceil(G.nodes.length / PER_PAGE));
+        st.render = function () {
+            if (st.box) { try { st.box.removeFromParent(true); } catch (e) { } }
+            var box = cc.Node.create(); st.root.addChild(box, 1); st.box = box; st.hits = [];
+            var ttl = lab(NH_CH_TITLE(G.ch), cx, H / 2 + 320 - 38, 34, [255, 178, 74]); try { var tw = ttl.getContentSize().width; if (tw > 520) ttl.setScale(520 / tw); } catch (eT) { } box.addChild(ttl, 3);
+            var by = H / 2 + 320 - 44, back = spr('nh_cs_back.png', cx - 568 + 28 + 78, by); if (back) box.addChild(back, 3);
+            st.hits.push({ x: cx - 568 + 28, y: by - 24, w: 156, h: 48, fn: function () { st.back(); } });
+            var start = st.page * PER_PAGE, slice = G.nodes.slice(start, start + PER_PAGE), pts = [], n;
+            for (n = 0; n < slice.length; n++) {
+                var r = Math.floor(n / COLS), c = n % COLS, cc2 = (r % 2 === 0) ? c : (COLS - 1 - c);
+                pts.push({ x: cx - 568 + 112 + cc2 * 122, y: H / 2 + 320 - (190 + r * 118) });
+            }
+            for (n = 0; n < slice.length - 1; n++) {         // jalur
+                var p = pts[n], q = pts[n + 1], on = slice[n].state === 'done', col = on ? [255, 178, 74] : [107, 108, 168];
+                if (p.y === q.y) box.addChild(bar(Math.min(p.x, q.x), p.y - 5, Math.abs(q.x - p.x), 10, col), 1);
+                else box.addChild(bar(p.x - 5, Math.min(p.y, q.y), 10, Math.abs(q.y - p.y), col), 1);
+            }
+            slice.forEach(function (nd, idx) {
+                var p = pts[idx], key = nd.boss && nd.state !== 'lock' ? 'boss' : nd.state, tint = nd.boss && nd.state !== 'lock' ? COL.boss : COL[nd.state];
+                var sc = nd.state === 'cur' ? 0.82 : 0.73;
+                var fill = spr('nh_node_fill_on.png', p.x, p.y, sc); if (fill) box.addChild(fill, 2);
+                if (nd.head) { var hd = spr(nd.head, p.x, p.y, 0); if (hd) { var cs = hd.getContentSize(); hd.setScale(Math.min(56 * sc / 0.73 / Math.max(cs.width, 1), 56 * sc / 0.73 / Math.max(cs.height, 1))); if (nd.state === 'lock') { try { hd.setColor(cc.c3b(90, 90, 100)); } catch (e) { } } box.addChild(hd, 3); } }
+                else { var sc2 = spr('nh_node_guanka_kai.png', p.x, p.y, 0.55); if (sc2) box.addChild(sc2, 3); }
+                var ringFile = nd.state === 'lock' ? (nd.boss ? 'nh_node_boss_lock.png' : 'nh_node_ring_lock.png') : (nd.boss ? 'nh_node_boss.png' : 'nh_node_ring.png');
+                var ring = spr(ringFile, p.x, p.y, sc, tint); if (ring) box.addChild(ring, 4);
+                var bf = spr('nh_node_fill_on.png', p.x - 32, p.y + 30, 0.4); if (bf) box.addChild(bf, 5);
+                var br = spr('nh_node_ring.png', p.x - 32, p.y + 30, 0.3, tint); if (br) box.addChild(br, 6);
+                box.addChild(lab(String(nd.stage), p.x - 32, p.y + 30, 14, [255, 243, 220]), 7);
+                st.hits.push({ x: p.x - 40, y: p.y - 40, w: 80, h: 80, node: true, fn: function () { st.pick(nd); } });
+            });
+            if (pages > 1) {
+                var ux = cx - 568 + 290, pyv = H / 2 + 320 - 608, upS = spr('nh_cs_up.png', ux - 40, pyv), dnS = spr('nh_cs_down.png', ux + 40, pyv);
+                if (upS) { upS.setOpacity(st.page === 0 ? 100 : 255); box.addChild(upS, 4); st.hits.push({ x: ux - 66, y: pyv - 18, w: 52, h: 36, fn: function () { if (st.page > 0) { st.page--; st.render(); } } }); }
+                if (dnS) { dnS.setOpacity(st.page >= pages - 1 ? 100 : 255); box.addChild(dnS, 4); st.hits.push({ x: ux + 14, y: pyv - 18, w: 52, h: 36, fn: function () { if (st.page < pages - 1) { st.page++; st.render(); } } }); }
+                box.addChild(lab((st.page + 1) + ' / ' + pages, ux, pyv, 16, [208, 214, 255]), 4);
+            }
+        };
+        st.pick = function (nd) {
+            try {
+                if (nd.state === 'lock') { try { PromptBox.getInstance().updataTxt('Stage locked'); } catch (e) { } return; }
+                var ad = AdventureData.getInstance(); ad.currentStage = nd.stage;
+                NH_STAGE_DOCK = true;
+                try { ContentView.setPageView(null); } catch (e0) { }          // tutup panel lama dulu (game menolak membuka panel kedua)
+                ContentView.setPageView('adventureStage', nd.open || 1);
+            } catch (e) { say('pick gagal: ' + (e && e.message)); }
+        };
+        st.back = function () {
+            try { ContentView.setPageView(null); } catch (e0) { }
+            try { ContentLayer.setPageView(null); } catch (e) { say('back gagal: ' + (e && e.message)); }
+        };
+        st.hit = function (touches) {
+            try {
+                if (!touches || !touches[0]) return false;
+                var pt = st.root.convertToNodeSpace(touches[0].getLocation()), j, h;
+                for (j = 0; j < st.hits.length; j++) { h = st.hits[j]; if (pt.x >= h.x && pt.x <= h.x + h.w && pt.y >= h.y && pt.y <= h.y + h.h) return h; }
+            } catch (e) { }
+            return false;
+        };
+        st.render();
+        try {
+            var first = null, q; for (q = 0; q < G.nodes.length; q++) if (G.nodes[q].state === 'cur') { first = G.nodes[q]; break; }
+            if (!first) for (q = G.nodes.length - 1; q >= 0; q--) if (G.nodes[q].state === 'done') { first = G.nodes[q]; break; }
+            if (first) page.runAction(cc.Sequence.create(cc.DelayTime.create(0.15), cc.CallFunc.create(function () { try { st.pick(first); } catch (e) { } }, page)));
+        } catch (e) { say('auto gagal: ' + (e && e.message)); }
+    }
+    var oInit = proto.initUI;
+    proto.initUI = function () {
+        var r = oInit.apply(this, arguments);
+        try { build(this); } catch (e) { say('build gagal: ' + (e && e.message)); }
+        return r;
+    };
+    var oTB = proto.onTouchesBegan, oTE = proto.onTouchesEnded, oTM = proto.onTouchesMoved;
+    proto.onTouchesBegan = function (t, ev) { var s = this.__nhSM; if (s && s.active) { s.down = s.hit(t); return; } return oTB ? oTB.apply(this, arguments) : undefined; };
+    proto.onTouchesMoved = function (t, ev) { var s = this.__nhSM; if (s && s.active) return; return oTM ? oTM.apply(this, arguments) : undefined; };
+    proto.onTouchesEnded = function (t, ev) {
+        var s = this.__nhSM;
+        if (s && s.active) { var h = s.hit(t), d = s.down; s.down = null; if (h && h === d) h.fn(); return; }
+        return oTE ? oTE.apply(this, arguments) : undefined;
+    };
+    var oRem = proto.onRemoveMe;
+    proto.onRemoveMe = function () {
+        try { if (this.__nhSM) { this.__nhSM.active = false; (this.__nhSM.hid || []).forEach(function (nd) { try { nd.setVisible(true); } catch (e) { } }); } NH_STAGE_DOCK = false; } catch (e) { }
+        var r = oRem ? oRem.apply(this, arguments) : undefined;
+        try { var sc1 = NH_CS_SCENE; if (sc1 && sc1.__nhShow) sc1.__nhShow(true); } catch (e) { }
+        return r;
+    };
+    proto.__nhStageMapB = true;
+}());
+
+
+// ── NH: layar "Select Chapter" (desain A). Tampilan ada di ccb/scene/AdventureScene.ccbi; kode ini hanya mengisi data + sentuhan. ──
+(function () {
+    'use strict';
+    if (typeof AdventureScene === 'undefined' || AdventureScene.prototype.__nhCS) return;
+    var P = AdventureScene.prototype, R = 8;
+    function fit(l, mw) { try { l.setScale(1); var w = l.getContentSize().width; if (w > mw) l.setScale(mw / w); } catch (e) { } }
+    function sh(n, v) { if (n) n.setVisible(!!v); }
+    function info(t) {
+        var ad = AdventureData.getInstance(), all = (Config.getInstance().adventureObject || {})[t] || {}, n = 0, k;
+        for (k = 1; k <= 60; k++) if (all[k]) n = k;
+        var arr = (t === 1 ? ad.adv : ad.eadv) || [];
+        return { ad: ad, total: n, opened: parseInt(t === 1 ? ad.getChapter() : ad.getEliteChapter(), 10) || 0,
+                 len: function (c) { return (all[c] || []).length; }, cl: function (c) { var e = arr[c - 1]; return e && e.length ? e.length : 0; } };
+    }
+    function bld(c) { return c <= 12 ? c : (c === 13 ? 15 : (c === 14 ? 16 : 0)); }
+    function setB(n, c, box, lk) {
+        if (!n) return; var k = bld(c), f = null;
+        try { f = k ? cc.SpriteFrameCache.getInstance().getSpriteFrame('image/iadventure/adven_' + k + '.png') : null; } catch (e) { }
+        if (!f && c === 15) {
+            try { var sp = cc.Sprite.create('image/hl/map_inflasi_open.png'), zz = sp.getContentSize(); f = cc.SpriteFrame.create('image/hl/map_inflasi_open.png', cc.rect(0, 0, zz.width, zz.height)); } catch (e) { f = null; }
+        }
+        if (!f) { n.setVisible(false); return; }
+        n.setVisible(true); n.setDisplayFrame(f);
+        var z = n.getContentSize(); n.setScale(box / Math.max(z.width, z.height, 1)); n.setColor(lk ? cc.c3b(95, 96, 125) : cc.c3b(255, 255, 255));
+    }
+    function tint(I, c) { return c > I.opened ? cc.c3b(107, 108, 168) : (I.len(c) && I.cl(c) >= I.len(c) ? cc.c3b(111, 224, 106) : cc.c3b(255, 178, 74)); }
+    function paint(s) {
+        var st = s.__nhCS, t = 1, I, i, c, lk;
+        try { t = AdventureData.getInstance().getCurAdventType(); } catch (e) { }
+        I = info(t); var count = Math.max(I.total, I.opened, 1);
+        var fresh = !st.sel || st.sel > count;
+        if (fresh) st.sel = Math.min(Math.max(parseInt(I.ad.currentChpater, 10) || I.opened || 1, 1), count);
+        var maxTop = Math.max(0, count - R);
+        if (fresh) { if (st.sel <= st.top) st.top = st.sel - 1; if (st.sel > st.top + R) st.top = st.sel - R; }
+        st.top = Math.min(Math.max(st.top, 0), maxTop); st.max = maxTop; st.I = I;
+        for (i = 0; i < R; i++) {
+            c = st.top + i + 1; var on = c <= count; lk = c > I.opened;
+            ['rowOff', 'rowOn', 'rowLk', 'rowBld', 'rowName', 'rowProg'].forEach(function (k) { sh(s[k + i], on); });
+            if (!on) continue;
+            sh(s['rowOff' + i], !lk && c !== st.sel); sh(s['rowOn' + i], c === st.sel); sh(s['rowLk' + i], lk && c !== st.sel);
+            setB(s['rowBld' + i], c, 50, lk);
+            s['rowName' + i].setString(NH_CH_TITLE(c)); fit(s['rowName' + i], 290); s['rowName' + i].setColor(lk ? cc.c3b(138, 140, 192) : cc.c3b(255, 243, 220));
+            s['rowProg' + i].setString(lk ? 'Locked' : Math.min(I.cl(c), I.len(c) || 9999) + ' / ' + I.len(c));
+        }
+        try {   // penanda mode: judul + warna latar beda untuk Hard
+            if (s.csTitle) { s.csTitle.setString(t === 2 ? 'Select Chapter  -  HARD' : 'Select Chapter  -  NORMAL'); s.csTitle.setColor(t === 2 ? cc.c3b(255, 96, 84) : cc.c3b(255, 178, 74)); }
+            if (s.csBg) s.csBg.setColor(t === 2 ? cc.c3b(255, 120, 110) : cc.c3b(255, 255, 255));
+        } catch (eM) { }
+        sh(s.adven_15, t === 1); sh(s.adven_15_n, t !== 1); sh(s.adven_16, t === 2); sh(s.adven_16_n, t !== 2);   // tab aktif = emas
+        sh(s.upBtn, maxTop > 0); sh(s.dnBtn, maxTop > 0);
+        if (s.upBtn) s.upBtn.setOpacity(st.top === 0 ? 110 : 255); if (s.dnBtn) s.dnBtn.setOpacity(st.top >= maxTop ? 110 : 255);
+        var sel = st.sel, slk = sel > I.opened, tot = I.len(sel), cl = Math.min(I.cl(sel), tot || 9999);
+        setB(s.bigBld, sel, 190, slk); s.selTitle.setString(NH_CH_TITLE(sel)); fit(s.selTitle, 520);
+        s.barFill.setScaleX(slk || !tot ? 0.0001 : Math.max(0.0001, cl / tot)); s.progTF.setString(slk ? 'Locked' : cl + ' / ' + tot);
+        sh(s.enterOn, !slk); sh(s.enterLk, slk);
+    }
+    function show(s, v) { var st = s.__nhCS; st.on = v; sh(s.csRoot, v); sh(s.csDim, true); if (s.viewNode) sh(s.viewNode, false); if (v) paint(s); }
+    var oBind = P.bindUI;
+    P.bindUI = function () {
+        var r = oBind.apply(this, arguments);
+        try {
+            var W = cc.Director.getInstance().getWinSize().width, dx = W / 2 - 716, self = this;
+            this.__nhCS = { top: 0, sel: 0, on: true }; NH_CS_SCENE = this; this.__nhShow = function (v) { show(this, v); };
+            if (dx) { [this.csRoot, this.csDim, this.csBg].forEach(function (n) { if (n) n.setPositionX(n.getPositionX() + dx); }); }
+            this.__nhCS.dx = dx; show(this, true);
+            try {   // game bisa langsung membuka peta stage (mis. setelah battle): sembunyikan daftar chapter
+                this.runAction(cc.Sequence.create(cc.DelayTime.create(0.1), cc.CallFunc.create(function () {
+                    try { var pg = NH_STAGE_PAGE; if (pg && pg.isRunning() && pg.__nhSM && pg.__nhSM.active) show(self, false); } catch (e) { }
+                }, this)));
+            } catch (eA) { }
+        } catch (e) { }
+        return r;
+    };
+    function hit(s, touches) {          // koordinat ccbi: pusat 568 -> x+148, y dari atas -> 640-y
+        var st = s.__nhCS, p = s.csRoot.convertToNodeSpace(touches[0].getLocation()), x = p.x - 148, y = 640 - p.y, i;
+        if (x > 24 && x < 512 && y > 100 && y < 100 + 58 * R) { i = Math.floor((y - 100) / 58); return { t: 'row', c: st.top + i + 1 }; }
+        if (y > 566 && y < 612 && x > 196 && x < 340) return { t: x < 268 ? 'up' : 'dn' };
+        if (x > 688 && x < 968 && y > 506 && y < 562) return { t: 'enter' };
+        return { t: 'none' };
+    }
+    function tabArea(s, touches) { try { var p = s.csRoot.convertToNodeSpace(touches[0].getLocation()); return 640 - p.y < 100 && p.x - 148 < 260; } catch (e) { return false; } }
+    function tabAt(s, touches) {    // tab Normal/Hard ditangani sendiri (hit-test bawaan game tidak menjangkau tab yang dipindah)
+        try { var p = s.csRoot.convertToNodeSpace(touches[0].getLocation()), x = p.x - 148, y = 640 - p.y; if (y < 80 && x > 10 && x < 250) return x < 132 ? 1 : 2; } catch (e) { }
+        return 0;
+    }
+    var oTB = P.onTouchesBegan, oTE = P.onTouchesEnded;
+    P.onTouchesBegan = function (touches, ev) {
+        var st = this.__nhCS;
+        if (st && st.on) { st.down = hit(this, touches); st.tabDown = tabAt(this, touches); return; }
+        return oTB ? oTB.apply(this, arguments) : undefined;
+    };
+    P.onTouchesEnded = function (touches, ev) {
+        var st = this.__nhCS;
+        if (st && st.on) {
+            var tb = tabAt(this, touches), td = st.tabDown; st.tabDown = 0;
+            if (tb) { if (tb === td) { var cur = 1; try { cur = AdventureData.getInstance().getCurAdventType(); } catch (eC) { } if (cur !== tb) this[tb === 1 ? 'switchCommonAdventure' : 'switchEliteAdventure'](); } return; }
+            var h = hit(this, touches), d = st.down; st.down = null;
+            if (!h || !d || h.t !== d.t || h.c !== d.c) return;
+            if (h.t === 'row') { st.sel = h.c; paint(this); if (st.I && h.c > st.I.opened) { try { PromptBox.getInstance().updataTxt('Chapter ' + h.c + ' masih terkunci! Selesaikan Chapter ' + st.I.opened + ' terlebih dahulu.'); } catch (eL) { } } }
+            else if (h.t === 'up') { st.top = Math.max(0, st.top - 1); paint(this); }
+            else if (h.t === 'dn') { st.top = Math.min(st.max, st.top + 1); paint(this); }
+            else if (h.t === 'enter') {
+                if (st.sel > st.I.opened) { try { PromptBox.getInstance().updataTxt('Chapter ' + st.sel + ' is locked'); } catch (e) { } return; }
+                try { AdventureData.getInstance().currentChpater = st.sel; ContentLayer.setPageView('adventureChapter', st.sel); this.setEnabledAll(false); show(this, false); } catch (e) { }
+            }
+            return;
+        }
+        return oTE ? oTE.apply(this, arguments) : undefined;
+    };
+    ['switchCommonAdventure', 'switchEliteAdventure'].forEach(function (m) {
+        var o = P[m]; if (typeof o !== 'function') return;
+        P[m] = function () { var r; try { r = o.apply(this, arguments); } catch (eS) { } try { this.lastImgBtn = null; var st = this.__nhCS; if (st) { st.sel = 0; st.top = 0; paint(this); } } catch (e) { } return r; };
+    });
+    var oEn = P.setEnabledAll;
+    if (typeof oEn === 'function') P.setEnabledAll = function (v) { var r = oEn.apply(this, arguments); try { if (v && this.__nhCS) show(this, true); } catch (e) { } return r; };
+    P.__nhCS = true;
+}());
+
+// ── NH: popup stage (AdventureStageCCB.ccbi sudah di-restyle) didok di kanan seperti desain A; musuh & hadiah ditata per baris ──
+(function () {
+    'use strict';
+    if (typeof AdventureStage === 'undefined' || !AdventureStage.prototype || AdventureStage.prototype.__nhDock || typeof AdventureStage.prototype.buildUI !== 'function') return;
+    var SP = AdventureStage.prototype;
+    function layout(self) {
+        try {
+            var rl = self.roleHeadBoxList || [], il = self.itemList || [], i, k;
+            for (i = 0; i < rl.length; i++) if (rl[i] && rl[i].setPosition) rl[i].setPosition(cc.p(-24 + 82 * i, 84));
+            for (i = 0; i < il.length; i++) {
+                if (!il[i] || !il[i].setPosition) continue;
+                if (i < 2) il[i].setPosition(cc.p(-24 + 82 * i, -12));
+                else { k = i - 2; il[i].setPosition(cc.p(-24 + 82 * (k % 4), -108 - 82 * Math.floor(k / 4))); }
+            }
+        } catch (e) { }
+    }
+    function sweepLabel(self) {
+        try {
+            var c = self.scene && self.scene.controller; if (!c || !c.sweepNTF || !c.LeftValueTTF) return;
+            var n = parseInt(c.LeftValueTTF.getString(), 10); if (isNaN(n)) return;
+            c.sweepNTF.setString('Sweep x' + Math.max(n, 0));
+            c.sweepNTF.setVisible(!!(c.shaodao10 && c.shaodao10.isVisible()));
+        } catch (e) { }
+    }
+    var oBU = SP.buildUI;
+    SP.buildUI = function () {
+        var r = oBU.apply(this, arguments);
+        try {
+            var ss = GameTools.getInstance().sceneSize, px = ss.width - 36 - 270, py = ss.height / 2 - 30;
+            this.setPosition(cc.p(px, py)); var me = this; try { this.schedule(function () { sweepLabel(me); }, 0.25); } catch (eS) { }
+            var kids = this.getChildren() || [], i;
+            for (i = 0; i < kids.length; i++) if (kids[i] instanceof cc.LayerColor) { kids[i].setPosition(cc.p(-px, -py)); try { kids[i].setOpacity(0); } catch (e) { } break; }
+        } catch (e) { }
+        return r;
+    };
+    ['initUI', 'createRole', 'createItem'].forEach(function (m) {
+        var o = SP[m]; if (typeof o !== 'function') return;
+        SP[m] = function () { var r = o.apply(this, arguments); layout(this); sweepLabel(this); return r; };
+    });
+
+    // klik node saat panel Stage terbuka: teruskan ke peta (di luar area panel) tanpa harus menutup panel
+    function mapHit(touches) {
+        try {
+            var pg = NH_STAGE_PAGE, s = pg && pg.__nhSM; if (!s || !s.active || !touches || !touches[0]) return null;
+            var ss = GameTools.getInstance().sceneSize, loc = touches[0].getLocation();
+            var rootP = s.root.convertToWorldSpace ? s.root.convertToWorldSpace(cc.p(0, 0)) : cc.p(0, 0);
+            if (loc.x > ss.width - 36 - 540 - 6) return null;
+            var h = s.hit(touches); return h || null;
+        } catch (e) { return null; }
+    }
+    ['onTouchesBegan', 'onTouchesEnded'].forEach(function (m) {
+        var o = SP[m]; if (typeof o !== 'function') return;
+        SP[m] = function (touches, ev) {
+            var h = mapHit(touches);
+            if (m === 'onTouchesBegan') { this.__nhMapDown = h; if (h) return; }
+            else { var d = this.__nhMapDown; this.__nhMapDown = null; if (h || d) { if (h && d && h === d) { var fn = h.fn; setTimeout(function () { try { fn(); } catch (e) { } }, 30); } return; } }
+            return o.apply(this, arguments);
+        };
+    });
+    SP.__nhDock = true;
+}());
+
+// ═════════════════════════════════════════════════════════════════
+// NH SELL MASS -- Inventory: tombol "Sell Mass" → ketuk item yang mau dijual (ditandai merah) → "Sell (N)" → konfirmasi
+//   • Server: command baru `sellItems { list:[{c, idx}] }` (backend/commands/modules/equipment.js)
+//   • Item terpasang (c=0) diabaikan; item tanpa harga jual dilewati oleh server.
+//   • Mode ini hanya mencegat ketukan di grid saat aktif; selain itu inventory berperilaku seperti biasa.
+// ═════════════════════════════════════════════════════════════════
+(function () {
+    'use strict';
+    if (typeof cc === 'undefined' || typeof BeiBaoScene === 'undefined' || !BeiBaoScene.prototype ||
+        typeof AccPageView === 'undefined' || typeof ItemBox === 'undefined' || BeiBaoScene.prototype.__nhSellMass) return;
+    function log(m) { try { cc.log('[NH_SELLMASS] ' + m); } catch (e) { } }
+    var BP = BeiBaoScene.prototype, AP = AccPageView.prototype, IP = ItemBox.prototype;
+    var ST = null; // { scene, on, sel:{key:data}, n, layer, btnMode, btnSell, lblMode, lblSell, boxes:[] }
+
+    function keyOf(d) { return d.c + ':' + d.idx; }
+    function sellable(d) { return !!(d && d.c > 0 && d.idx != null && d.s > 0); }
+
+    // -- tanda seleksi di tiap ItemBox ---------------------------------------------------------------
+    function mark(box) {
+        try {
+            var d = box.__nhData, on = !!(ST && ST.on && sellable(d) && ST.sel[keyOf(d)]);
+            if (on && !box.__nhMark) {
+                var cs = box.getContentSize(), w = cs.width || 73, h = cs.height || 73;
+                var m = cc.LayerColor.create ? cc.LayerColor.create(cc.c4b(230, 40, 40, 110), w - 6, h - 6) : new cc.LayerColor(cc.c4b(230, 40, 40, 110), w - 6, h - 6);
+                m.setPosition(cc.p(-(w - 6) / 2, -(h - 6) / 2));
+                box.addChild(m, 50); box.__nhMark = m;
+            } else if (!on && box.__nhMark) { box.removeChild(box.__nhMark, true); box.__nhMark = null; }
+        } catch (e) { }
+    }
+    function markAll() { if (ST && ST.scene && ST.scene.accPageView) { var l = ST.scene.accPageView.boxList || []; for (var i = 0; i < l.length; i++) mark(l[i]); } }
+
+    var upd = IP.updata;
+    IP.updata = function (data) {
+        var r = upd.apply(this, arguments);
+        try { this.__nhData = data; mark(this); } catch (e) { }
+        return r;
+    };
+
+    // -- tombol & label -------------------------------------------------------------------------------
+    function mkLabel(txt, size) {
+        var l = cc.LabelTTF.create ? cc.LabelTTF.create(txt, 'Arial', size) : new cc.LabelTTF(txt, 'Arial', size);
+        l.setColor(cc.c3b(255, 255, 255)); return l;
+    }
+    function mkBtn(parent, txt, x, y, w, h, color) {
+        var bd = cc.LayerColor.create ? cc.LayerColor.create(cc.c4b(214, 176, 82, 255), w + 4, h + 4) : new cc.LayerColor(cc.c4b(214, 176, 82, 255), w + 4, h + 4);
+        bd.setPosition(cc.p(x - 2, y - 2)); parent.addChild(bd, 59);
+        var bg = cc.LayerColor.create ? cc.LayerColor.create(color, w, h) : new cc.LayerColor(color, w, h);
+        bg.setPosition(cc.p(x, y)); parent.addChild(bg, 60);
+        var lb = mkLabel(txt, 18); lb.setPosition(cc.p(x + w / 2, y + h / 2)); parent.addChild(lb, 61);
+        return { bg: bg, bd: bd, lb: lb, r: { x: x, y: y, w: w, h: h }, vis: true };
+    }
+    function setBtn(b, visible, txt) {
+        b.vis = visible; b.bg.setVisible(visible); if (b.bd) b.bd.setVisible(visible); b.lb.setVisible(visible); if (txt) b.lb.setString(txt);
+    }
+    function refreshUI() {
+        if (!ST) return;
+        setBtn(ST.btnMode, true, ST.on ? 'Cancel' : 'Sell Mass');
+        ST.btnMode.bg.setColor(ST.on ? cc.c3b(90, 40, 48) : cc.c3b(24, 44, 92));
+        setBtn(ST.btnSell, !!ST.on, 'Sell (' + ST.n + ')');
+        markAll();
+    }
+    function clearSel() { if (!ST) return; ST.sel = {}; ST.n = 0; }
+    function setMode(on) { if (!ST) return; ST.on = !!on; clearSel(); refreshUI(); }
+
+    function build(scene) {
+        if (ST && ST.scene === scene) return;
+        var cont = scene.bgContainer, apv = scene.accPageView; if (!cont || !apv) return;
+        // kotak grid dalam ruang cont
+        var list = apv.boxList || [], x0 = 1e9, y0 = 1e9, x1 = -1e9, i, b, p, cs;
+        for (i = 0; i < list.length; i++) {
+            b = list[i]; if (!b) continue; p = b.getPosition(); cs = b.getContentSize();
+            x0 = Math.min(x0, p.x - (cs.width || 73) / 2); y0 = Math.min(y0, p.y - (cs.height || 73) / 2); x1 = Math.max(x1, p.x + (cs.width || 73) / 2);
+        }
+        var ap = apv.getPosition(); if (!(x1 > x0)) { x0 = 0; y0 = 0; }
+        var bx = ap.x + x0 + 14, by = ap.y + y0 - 50;
+        ST = { scene: scene, on: false, sel: {}, n: 0, cont: cont };
+        ST.btnMode = mkBtn(cont, 'Sell Mass', bx, by, 110, 34, cc.c4b(24, 44, 92, 255));
+        ST.btnSell = mkBtn(cont, 'Sell (0)', bx + 122, by, 110, 34, cc.c4b(176, 54, 30, 255));
+        refreshUI();
+    }
+
+    function inRect(pt, r) { return pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h; }
+    function toCont(touch) { var loc = touch.getLocation(); return ST.cont.convertToNodeSpace(loc); }
+
+    // -- konfirmasi & kirim ---------------------------------------------------------------------------
+    var dlg = null;
+    function closeDlg() { if (dlg && dlg.getParent()) dlg.getParent().removeChild(dlg, true); dlg = null; }
+    function confirmSell() {
+        if (!ST || !ST.n || dlg) return;
+        var cont = ST.cont, sz = cont.getContentSize(), W = 360, H = 160;
+        var root = cc.Layer.create ? cc.Layer.create() : new cc.Layer();
+        var shade = cc.LayerColor.create ? cc.LayerColor.create(cc.c4b(0, 0, 0, 150), 4000, 4000) : new cc.LayerColor(cc.c4b(0, 0, 0, 150), 4000, 4000);
+        root.addChild(shade, 0);
+        var ws = null; try { ws = (cc.director || cc.Director.getInstance()).getWinSize(); } catch (e) { }
+        if (!ws || !ws.width) ws = { width: sz.width || 960, height: sz.height || 640 };
+        var mid = cont.convertToNodeSpace(cc.p(ws.width / 2, ws.height / 2));
+        var cx = mid.x - W / 2, cy = mid.y - H / 2;
+        shade.setPosition(cc.p(mid.x - 2000, mid.y - 2000));
+        var card = cc.LayerColor.create ? cc.LayerColor.create(cc.c4b(16, 28, 56, 250), W, H) : new cc.LayerColor(cc.c4b(16, 28, 56, 250), W, H);
+        card.setPosition(cc.p(cx, cy)); root.addChild(card, 1);
+        var t = mkLabel('Sell ' + ST.n + ' item(s)?', 24); t.setPosition(cc.p(cx + W / 2, cy + H - 45)); root.addChild(t, 2);
+        var t2 = mkLabel('Item dijual sesuai harga jual masing-masing.', 15); t2.setPosition(cc.p(cx + W / 2, cy + H - 80)); root.addChild(t2, 2);
+        var yes = mkBtn(root, 'Sell', cx + 36, cy + 18, 120, 36, cc.c4b(160, 50, 30, 245));
+        var no = mkBtn(root, 'Cancel', cx + W - 156, cy + 18, 120, 36, cc.c4b(60, 70, 90, 245));
+        root.__yes = yes.r; root.__no = no.r;
+        cont.addChild(root, 200); dlg = root;
+    }
+    function doSell() {
+        var list = [], k;
+        for (k in ST.sel) if (ST.sel.hasOwnProperty(k)) list.push({ c: ST.sel[k].c, idx: ST.sel[k].idx });
+        closeDlg();
+        if (!list.length) return;
+        try { GameConnection.send('sellItems', { list: list }); log('sellItems x' + list.length); } catch (e) { log('send failed ' + e); }
+        setMode(false);
+    }
+
+    // -- cegat sentuhan -------------------------------------------------------------------------------
+    var tb = AP.onTouchesBegan, te = AP.onTouchesEnded;
+    if (typeof tb === 'function') AP.onTouchesBegan = function (touches) {
+        try {
+            if (ST && ST.scene && ST.scene.accPageView === this && (ST.on || dlg)) { this.__nhSwallow = true; return; }
+            this.__nhSwallow = false;
+        } catch (e) { }
+        return tb.apply(this, arguments);
+    };
+    if (typeof te === 'function') AP.onTouchesEnded = function (touches) {
+        try {
+            if (ST && ST.scene && ST.scene.accPageView === this) {
+                var pt = toCont(touches[0]);
+                if (dlg) {
+                    if (inRect(pt, dlg.__yes)) doSell(); else if (inRect(pt, dlg.__no)) closeDlg();
+                    return;
+                }
+                if (inRect(pt, ST.btnMode.r)) { setMode(!ST.on); return; }
+                if (ST.on) {
+                    if (ST.btnSell.vis && inRect(pt, ST.btnSell.r)) { confirmSell(); return; }
+                    var hit = GameTools.getInstance().onTouchesHit(touches[0], this.boxList);
+                    var d = hit && hit.__nhData;
+                    if (sellable(d)) {
+                        var k = keyOf(d);
+                        if (ST.sel[k]) { delete ST.sel[k]; ST.n--; } else { ST.sel[k] = d; ST.n++; }
+                        refreshUI();
+                    }
+                    return;
+                }
+            }
+        } catch (e) { log('touch ' + e); }
+        return te.apply(this, arguments);
+    };
+    // tombol berada di luar area AccPageView? tetap diterima karena scene meneruskan sentuhan ke apv di seluruh layar.
+
+    // -- siklus scene ---------------------------------------------------------------------------------
+    if (typeof PromptView !== 'undefined' && typeof PromptView.setPageView === 'function' && !PromptView.__nhSellMass) {
+        var spv = PromptView.setPageView;
+        PromptView.setPageView = function () {
+            try { if (ST && ST.on) return; } catch (e) { }
+            return spv.apply(this, arguments);
+        };
+        PromptView.__nhSellMass = true;
+    }
+    var ibb = IP.onTouchesBegan;      // ItemBox bawaan membuka tooltip item saat disentuh -> matikan selama mode Sell Mass
+    if (typeof ibb === 'function') IP.onTouchesBegan = function () {
+        try { if (ST && (ST.on || dlg)) return; } catch (e) { }
+        return ibb.apply(this, arguments);
+    };
+    var init = BP.initUI, show = BP.showBtn, chg = BP.onChangeItemListData;
+    BP.initUI = function () {
+        var r = init.apply(this, arguments);
+        try { ST = null; closeDlg(); build(this); } catch (e) { log('build ' + e); }
+        return r;
+    };
+    BP.showBtn = function () {
+        var r = show.apply(this, arguments);
+        try { if (ST && ST.scene === this) setMode(false); } catch (e) { }
+        return r;
+    };
+    if (typeof chg === 'function') BP.onChangeItemListData = function () {
+        var r = chg.apply(this, arguments);
+        try { if (ST && ST.scene === this) { clearSel(); refreshUI(); } } catch (e) { }
+        return r;
+    };
+    var rm = BP.onExit;
+    if (typeof rm === 'function') BP.onExit = function () { try { if (ST && ST.scene === this) { closeDlg(); ST = null; } } catch (e) { } return rm.apply(this, arguments); };
+    BP.__nhSellMass = true;
+}());
+;(function installNhGameplayFixes() {
+    try {
+        if (typeof cc !== 'undefined' && cc.Sprite && typeof cc.Sprite.create === 'function' && !cc.Sprite.__nhEliteBgSafe) {
+            var _spC = cc.Sprite.create;
+            cc.Sprite.create = function (f) {
+                var s = _spC.apply(this, arguments);
+                if (!s && f === 'image/ibg/eliteAdventureBg.png') {
+                    s = _spC.call(this);
+                    if (s && s.setOpacity) { try { s.setOpacity(0); } catch (e0) { } }
+                }
+                return s;
+            };
+            cc.Sprite.__nhEliteBgSafe = true;
+        }
+        if (typeof NinJaCraneScene !== 'undefined' && NinJaCraneScene.prototype && !NinJaCraneScene.prototype.__nhCraneBuildingFix) {
+            var _CP = NinJaCraneScene.prototype, _cInit = _CP.initUI, _cChg = _CP.onChange;
+            if (typeof _cInit === 'function') {
+                _CP.initUI = function () {
+                    this.buildingID = 17;
+                    var r = _cInit.apply(this, arguments);
+                    this.buildingID = 17;
+                    var self = this;
+                    try {
+                        if (this.rootNode && this.rootNode.runAction) {
+                            this.rootNode.runAction(cc.Sequence.create(cc.DelayTime.create(0.35), cc.CallFunc.create(function () {
+                                try {
+                                    if (!self.initBoon) {
+                                        self.buildingID = 17;
+                                        self.onChange(true);
+                                    }
+                                } catch (eC) { }
+                            }, this.rootNode)));
+                        }
+                    } catch (eR) { }
+                    return r;
+                };
+            }
+            if (typeof _cChg === 'function') {
+                _CP.onChange = function () {
+                    this.buildingID = 17;
+                    return _cChg.apply(this, arguments);
+                };
+            }
+            _CP.__nhCraneBuildingFix = true;
+        }
+    } catch (eFix) { }
+}());
 ;(function(){try{if(typeof cc!=="undefined"&&cc.Application&&cc.Application.getInstance){var _a=cc.Application.getInstance();if(_a&&_a.openURL&&!_a.__nhOpenUrlDigislams){_a.__nhOpenUrlDigislams=true;var _o=_a.openURL;_a.openURL=function(u){if(typeof u==="string"){u=u.replace(/https?:\/\/([a-z0-9-]+\.)*(?:heroeslegends\.web\.id|kageherostudio\.com|redgamestudio\.com|ninjaheroesnewera\.com|studioninjafighter\.com)(\/[^\s]*)?/gi,"https://nh.digislams.my.id");}return _o.call(this,u);};}}if(typeof LoginScene!=="undefined"&&LoginScene.prototype&&!LoginScene.prototype.__nhAuthPreserveCase){var _LP=LoginScene.prototype;_LP.__nhAuthPreserveCase=true;_LP.validateMail=function(s){return typeof s==="string"&&s.replace(/^\s+|\s+$/g,"").length>=3;};_LP.checkAccountAndPwd=function(preset){var acc="",pwd="";if(preset&&preset.accId){acc=String(preset.accId);pwd=String(preset.pwd||"");}else{if(this.mailTTF&&this.mailTTF.getText)acc=String(this.mailTTF.getText()||"");if(this.pwdTTF1&&this.pwdTTF1.getText)pwd=String(this.pwdTTF1.getText()||"");else if(this.pwdTTF&&this.pwdTTF.getText)pwd=String(this.pwdTTF.getText()||"");}acc=acc.replace(/^\s+|\s+$/g,"");if(acc.length<3){if(typeof PromptView!=="undefined")PromptView.setPageView("loginTip",{target:this,text:"Masukkan Email atau Username yang valid."});return;}if(!pwd||pwd.length<4){if(typeof PromptView!=="undefined")PromptView.setPageView("loginTip",{target:this,text:"Password minimal 4 karakter."});return;}var ch=(typeof serverUtil!=="undefined"&&serverUtil.getChannel)?serverUtil.getChannel():"108";return {accId:acc,pwd:pwd,channel:ch,lv:1};};}if(typeof GainNinJaScene!=="undefined"&&GainNinJaScene.prototype&&!GainNinJaScene.prototype.__nhSafeRid){var _GNP=GainNinJaScene.prototype;_GNP.__nhSafeRid=true;var _gnInit=_GNP.initUI;if(typeof _gnInit==="function"){_GNP.initUI=function(d){if(d&&Object.prototype.toString.call(d.rid)==="[object Array]")d.rid=Number(d.rid[0])||1;return _gnInit.apply(this,arguments);};}}if(typeof GameConnection!=="undefined"&&GameConnection.onmessage&&!GameConnection.__nhBonusUrHook){GameConnection.__nhBonusUrHook=true;var _nhBonusQ=[];var _origOnM=GameConnection.onmessage;GameConnection.onmessage=function(m){if(m&&m.nhBonusRids&&m.nhBonusRids.length){for(var bi=0;bi<m.nhBonusRids.length;bi++){var br=Number(m.nhBonusRids[bi]);if(br>0)_nhBonusQ.push(br);}var cp={},cn=0;for(var k in m){if(Object.prototype.hasOwnProperty.call(m,k)&&k!=="nhBonusRids"){cp[k]=m[k];cn++;}}if(cn===0)return;m=cp;}return _origOnM.call(this,m);};var _popBonusUr=function(){if(!_nhBonusQ.length||typeof PromptView==="undefined")return;var nr=_nhBonusQ.shift();if(nr>0)PromptView.setPageView("gainNinJa",{rid:nr,heti:true});};if(typeof GainNinJaScene!=="undefined"&&GainNinJaScene.prototype&&typeof GainNinJaScene.prototype.onRemoveMe==="function"&&!GainNinJaScene.prototype.__nhBonusUrQ){GainNinJaScene.prototype.__nhBonusUrQ=true;var _origRm=GainNinJaScene.prototype.onRemoveMe;GainNinJaScene.prototype.onRemoveMe=function(){var rr=_origRm.apply(this,arguments);if(_nhBonusQ.length>0)setTimeout(_popBonusUr,60);return rr;};}}}catch(e){}})();
