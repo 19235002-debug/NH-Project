@@ -29,6 +29,9 @@
             ['route' => 'player.codex', 'pattern' => 'player.codex*', 'label' => 'Codex', 'icon' => 'fa-book-journal-whills'],
             ['route' => 'player.profile', 'pattern' => 'player.profile*', 'label' => 'Profil', 'icon' => 'fa-user-gear'],
             ['route' => 'player.apk', 'pattern' => 'player.apk*', 'label' => 'Unduh APK', 'icon' => 'fa-mobile-screen-button'],
+            ['route' => 'info.news', 'pattern' => 'info.news', 'label' => 'Berita', 'icon' => 'fa-newspaper'],
+            ['route' => 'info.status', 'pattern' => 'info.status', 'label' => 'Status', 'icon' => 'fa-signal'],
+            ['route' => 'info.faq', 'pattern' => 'info.faq', 'label' => 'FAQ', 'icon' => 'fa-circle-question'],
         ];
     @endphp
 

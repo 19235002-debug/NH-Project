@@ -73,6 +73,10 @@ Route::get('/heroes/mobilegame.jpg', function () {
     abort(404);
 });
 
+Route::get('/news', [\App\Http\Controllers\InfoController::class, 'news'])->name('info.news');
+Route::get('/status', [\App\Http\Controllers\InfoController::class, 'status'])->name('info.status');
+Route::get('/faq', [\App\Http\Controllers\InfoController::class, 'faq'])->name('info.faq');
+
 Route::get('/download', [ApkController::class, 'download'])->name('public.download');
 Route::get('/download-apk', [ApkController::class, 'download']);
 Route::get('/download/OkkaNHNE-Private.apk', [ApkController::class, 'download']);

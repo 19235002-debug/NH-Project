@@ -84,7 +84,7 @@
 
             <!-- Download APK Quick Link -->
             <div class="relative z-10 pt-4 border-t border-white/10 flex items-center justify-between gap-3 text-xs">
-                <span class="text-slate-400">Main di Android / LDPlayer?</span>
+                <span class="text-slate-400"><a href="{{ route('info.news') }}" class="hover:text-white">Berita</a> · <a href="{{ route('info.status') }}" class="hover:text-white">Status</a> · <a href="{{ route('info.faq') }}" class="hover:text-white">FAQ</a></span>
                 <a href="{{ route('public.download') }}" class="inline-flex items-center gap-1.5 font-bold text-ninja-cyan hover:text-cyan-300 transition-colors">
                     <i class="fa-solid fa-download"></i> Unduh APK Client
                 </a>
