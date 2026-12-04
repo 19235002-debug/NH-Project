@@ -1191,7 +1191,6 @@ def get_player_full_data(user_identifier):
                     "rings": [],
                     "ringsLeng": 9,
                     "aids": aids,
-                    "currentKey": mars[0] if mars and mars[0] else (hero_list[0] if hero_list else 1),
                     "aidsTiro": len(aids) == 0,
                     "publicStats": {
                         "version": 1,
