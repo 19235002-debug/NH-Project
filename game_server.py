@@ -284,6 +284,158 @@ QUALITY_REF_SPV = {
     9: [8000, 12000, 16000, 20000],
 }
 
+# Authentic Star Point (`points`) & Upgrade Threshold (`upVals`) tables from UI/tables/QualityRef.js
+QUALITY_REF_POINTS = {
+    1: [1, 2, 2, 3, 3],
+    2: [4, 6, 9, 11, 14],
+    3: [16, 25, 35, 44, 54],
+    4: [64, 90, 125, 165, 205],
+    5: [250, 420, 590, 760, 830],
+    6: [1000, 1600, 2200, 2800, 3400],
+    7: [4000, 6000, 8000, 10000, 12000],
+    8: [4000, 6000, 8000, 10000, 12000],
+}
+
+QUALITY_REF_UPVALS = {
+    1: [0, 1, 2, 2, 3],
+    2: [3, 4, 6, 9, 11],
+    3: [14, 16, 25, 35, 44],
+    4: [54, 64, 90, 125, 165],
+    5: [205, 250, 420, 590, 760],
+    6: [830, 1000, 1600, 2200, 2800],
+    7: [3400, 4000, 6000, 8000, 10000],
+    8: [3400, 4000, 6000, 8000, 10000],
+}
+
+# Ninja Merge (`mergeHero`) costs & upgrade chances from UI/tables/QualityRef.js
+QUALITY_MERGE_RULES = {
+    1: {"silver": 100000, "gold": 0, "rate": 30},
+    2: {"silver": 150000, "gold": 0, "rate": 29},
+    3: {"silver": 250000, "gold": 0, "rate": 27},
+    4: {"silver": 350000, "gold": 0, "rate": 25},
+    5: {"silver": 500000, "gold": 0, "rate": 22},
+    6: {"silver": 0, "gold": 150, "rate": 20},
+    7: {"silver": 0, "gold": 200, "rate": 15},
+}
+
+# Soul Fusion caps from Const.js (`MAX_QUALITY_LV = "20|20|20|25|25|30|30|30"`)
+MAX_SOUL_FUSION_BY_QUALITY = {1: 20, 2: 20, 3: 20, 4: 25, 5: 25, 6: 30, 7: 30, 8: 30}
+
+# Laboratory Skill Transfer gold cost by skill quality (Building 8 `funcCost`)
+LAB_SKILL_TRANSFER_GOLD = {1: 0, 2: 5, 3: 10, 4: 30, 5: 100, 6: 200, 7: 500, 8: 1000, 9: 1000}
+
+# Client `laboratoryRules`: D..SS (`quality 1..6`) advance 1 color + 4 stars (`slv` max 9); SSS..UR (`7..8`) max 4 stars (`slv` max 4)
+LABORATORY_RULES = {
+    "gradeCaps": [9, 9, 9, 9, 9, 9, 4, 4],
+    "maximumDonors": 10,
+}
+
+LEVEL_RXP_LIST = []
+def _load_level_table():
+    global LEVEL_RXP_LIST
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        os.path.join(base_dir, "public", "gamedata_emu", "nh-ota", "releases", "1.0.0", "UI", "tables", "Level.js"),
+        os.path.join(base_dir, "gamedata", "files", "UI", "tables", "Level.js"),
+    ]
+    for c_path in candidates:
+        if os.path.isfile(c_path):
+            try:
+                with open(c_path, "r", encoding="utf-8") as f:
+                    raw = f.read()
+                body = raw.split("=", 1)[1].split("//NH_END")[0].strip().rstrip(";")
+                rows = json.loads(body)
+                LEVEL_RXP_LIST = [max(0, int(r.get("rxp") or 0)) for r in rows]
+                break
+            except Exception as eLv:
+                print(f"[!] Note loading Level.js: {eLv}", flush=True)
+    if not LEVEL_RXP_LIST:
+        LEVEL_RXP_LIST = [0] + [max(100, i * 100) for i in range(1, 155)]
+
+_load_level_table()
+
+def get_level_rxp_req(lv):
+    idx = max(0, int(lv or 1))
+    if idx < len(LEVEL_RXP_LIST):
+        return max(100, int(LEVEL_RXP_LIST[idx] or (idx * 100)))
+    return max(100, idx * 1000)
+
+def calc_hero_whole_exp(lv, rxp):
+    """Exact match to `RoleData.prototype.getWholeExp` (`__nh_make_805`)."""
+    h_lv = max(1, int(lv or 1))
+    total = max(0, int(rxp or 0))
+    limit = min(h_lv, len(LEVEL_RXP_LIST))
+    for i in range(limit):
+        total += int(LEVEL_RXP_LIST[i] or 0)
+    return int(total)
+
+def calc_hero_whole_star_point(base_q, slv, qlv):
+    """Exact match to `RoleData.prototype.getWholeStarPoint` (`__nh_make_806`)."""
+    q = max(1, min(8, int(base_q or 1)))
+    s = max(0, int(slv or 0))
+    f = max(0, int(qlv or 0))
+    base_pts = QUALITY_REF_POINTS.get(q, QUALITY_REF_POINTS[1])
+    qlv_pts = f * int(base_pts[0])
+    eff_q = min(8, q + (s // 5))
+    eff_pts = QUALITY_REF_POINTS.get(eff_q, base_pts)
+    return int(eff_pts[s % 5]) + int(qlv_pts)
+
+def get_hero_grade_cap(base_q):
+    q = max(1, min(8, int(base_q or 1)))
+    return 4 if q >= 7 else 9
+
+def get_hero_pt_up_val(base_q, slv):
+    """Exact match to `RoleData.prototype.getPtUpVals` (`__nh_make_816`) + `laboratoryRules`."""
+    q = max(1, min(8, int(base_q or 1)))
+    s = max(0, int(slv or 0))
+    if s >= get_hero_grade_cap(q):
+        return 0
+    next_s = s + 1
+    ref_q = min(7, q + (next_s // 5))
+    up_arr = QUALITY_REF_UPVALS.get(ref_q, QUALITY_REF_UPVALS[1])
+    return int(up_arr[next_s % 5])
+
+def apply_hero_exp_and_star_points(base_q, lv, rxp, slv, pt, add_exp, add_pt, max_lv=150):
+    """Advances hero `lv`/`rxp` and `slv`/`pt` using authentic `Level.js` & `QualityRef.js` thresholds."""
+    cur_lv = max(1, int(lv or 1))
+    cur_rxp = max(0, int(rxp or 0)) + max(0, int(add_exp or 0))
+    cap_lv = max(1, min(150, int(max_lv or 150)))
+
+    while cur_lv < cap_lv:
+        need_rxp = get_level_rxp_req(cur_lv)
+        if cur_rxp >= need_rxp:
+            cur_rxp -= need_rxp
+            cur_lv += 1
+        else:
+            break
+    if cur_lv >= 150:
+        cur_lv = 150
+        cur_rxp = 0
+    elif cur_lv >= cap_lv:
+        need_cap = get_level_rxp_req(cur_lv)
+        if cur_rxp >= need_cap:
+            cur_rxp = max(0, need_cap - 1)
+
+    q = max(1, min(8, int(base_q or 1)))
+    grade_cap = get_hero_grade_cap(q)
+    cur_slv = max(0, int(slv or 0))
+    cur_pt = max(0, int(pt or 0)) + max(0, int(add_pt or 0))
+
+    while cur_slv < grade_cap:
+        need_pt = get_hero_pt_up_val(q, cur_slv)
+        if need_pt <= 0:
+            break
+        if cur_pt >= need_pt:
+            cur_pt -= need_pt
+            cur_slv += 1
+        else:
+            break
+    if cur_slv >= grade_cap:
+        cur_slv = grade_cap
+        cur_pt = 0
+
+    return cur_lv, cur_rxp, cur_slv, cur_pt
+
 def parse_sstar_dict(raw_sstar):
     if not raw_sstar:
         return {}
@@ -711,15 +863,23 @@ def get_player_full_data(user_identifier):
                 extra_skills = summon_arr + biju_arr
 
                 lv = max(1, int(row.get("level", 1) or 1))
+                rxp_val = max(0, int(row.get("exp", 0) or 0))
+                slv_val = max(0, int(row.get("slv", 0) or 0))
+                pt_val = max(0, int(row.get("star_pt", 0) or 0))
+                qlv_val = max(0, int(row.get("qlv", 0) or 0))
+
                 base_hp = int(row.get("base_hp") or 300)
                 base_atk = int(row.get("base_atk") or 60)
                 base_def = int(row.get("base_def") or 60)
                 base_spd = int(row.get("base_speed") or 60)
 
-                hp = base_hp + (lv * 35)
-                att = base_atk + (lv * 18)
-                defe = base_def + (lv * 14)
-                agi = base_spd + (lv * 10)
+                # Authentic `PropertyTools.getRoleTypeNum` scaling: (1 + 0.1 * (lv - 1)) * base * (1 + 0.05 * (qlv + slv))
+                lv_mult = 1.0 + 0.1 * (lv - 1)
+                grade_mult = 1.0 + 0.05 * (qlv_val + slv_val)
+                hp = int(round(lv_mult * base_hp * grade_mult))
+                att = int(round(lv_mult * base_atk * grade_mult))
+                defe = int(round(lv_mult * base_def * grade_mult))
+                agi = int(round(lv_mult * base_spd * grade_mult))
                 sstar_bonus = sum(max(0, int(v)) * 12 for v in sstar_map.values())
                 power = int(att * 2.5 + defe * 2.0 + hp * 0.6 + agi * 1.5) + sstar_bonus
 
@@ -727,24 +887,26 @@ def get_player_full_data(user_identifier):
                 if not active_skill_ids:
                     active_skill_ids = [nin_init] if nin_init > 0 else ([sum_init] if sum_init > 0 else [1149])
                 q_val = max(1, min(8, int(row.get("quality", 1) or 1)))
+                eff_q_val = min(8, q_val + (slv_val // 5))
 
                 hero_obj = {
                     "id": nid,
                     "hid": hid,
                     "name": row.get("name") or row.get("ninja_name") or "Ninja",
                     "lv": lv,
-                    "exp": int(row.get("exp", 0) or 0),
-                    "rxp": max(100, lv * 100),
-                    "quality": q_val,
+                    "exp": rxp_val,
+                    "rxp": rxp_val,
+                    "quality": eff_q_val,
                     "chakra": [int(row.get("chakra_type") or 1)],
                     "skill": [s_slots, summon_arr, [], biju_arr],
                     "sstar": sstar_map,
                     "skills": active_skill_ids,
                     "eskill": active_skill_ids,
-                    "star": 1,
+                    "star": slv_val % 5,
                     "costume": 0,
-                    "qlv": 0,
-                    "slv": 1,
+                    "qlv": qlv_val,
+                    "slv": slv_val,
+                    "pt": pt_val,
                     "hp": hp,
                     "att": att,
                     "def": defe,
@@ -1085,6 +1247,7 @@ def get_player_full_data(user_identifier):
                 "skillLesson": {
                     "pending": None
                 },
+                "laboratoryRules": LABORATORY_RULES,
                 "activities": {
                     "list": [{"id": 60, "types": "33", "values": "190"}]
                 },
@@ -2658,9 +2821,14 @@ async def handler(websocket):
                                     old_hlv = max(1, int(tr.get("level") or 1))
                                     h_exp = int(tr.get("exp") or 0) + rxp_gain
                                     new_hlv = old_hlv
-                                    while new_hlv < cur_level and h_exp >= max(100, new_hlv * 100):
-                                        h_exp -= max(100, new_hlv * 100)
+                                    u_lv_cap = min(150, cur_level)
+                                    while new_hlv < u_lv_cap and h_exp >= get_level_rxp_req(new_hlv):
+                                        h_exp -= get_level_rxp_req(new_hlv)
                                         new_hlv += 1
+                                    if new_hlv >= 150:
+                                        h_exp = 0
+                                    elif new_hlv >= u_lv_cap:
+                                        h_exp = min(h_exp, max(0, get_level_rxp_req(new_hlv) - 1))
                                     if is_tutorial_pass and ch == 1 and new_hlv < st:
                                         new_hlv = st
                                     hero_lvup_map[str(thid)] = (new_hlv > old_hlv)
@@ -2978,6 +3146,7 @@ async def handler(websocket):
                         "buildings": up_data["buildings"],
                         "player": up_data["player"],
                         "energyRegen": up_data["energyRegen"],
+                        "laboratoryRules": up_data["laboratoryRules"],
                         "activities": up_data["activities"],
                         "activityRules": up_data["activityRules"]
                     }
@@ -3250,11 +3419,13 @@ async def handler(websocket):
                                             u_lv_cap = min(150, max(1, int(u_hs.get("level") or 1)))
                                             new_hlv = max(1, int(pn_hs.get("level") or 1))
                                             h_exp = int(pn_hs.get("exp") or 0) + granted_exp
-                                            while new_hlv < u_lv_cap and h_exp >= max(100, new_hlv * 100):
-                                                h_exp -= max(100, new_hlv * 100)
+                                            while new_hlv < u_lv_cap and h_exp >= get_level_rxp_req(new_hlv):
+                                                h_exp -= get_level_rxp_req(new_hlv)
                                                 new_hlv += 1
-                                            if new_hlv >= u_lv_cap:
-                                                h_exp = min(h_exp, max(100, new_hlv * 100) - 1)
+                                            if new_hlv >= 150:
+                                                h_exp = 0
+                                            elif new_hlv >= u_lv_cap:
+                                                h_exp = min(h_exp, max(0, get_level_rxp_req(new_hlv) - 1))
                                             c_hs.execute("UPDATE player_ninjas SET level = %s, exp = %s WHERE id = %s", (new_hlv, h_exp, hid))
                                     c_hs.execute("DELETE FROM player_hot_springs WHERE user_id = %s", (cur_uid,))
                                     conn_hs.commit()
@@ -3561,9 +3732,14 @@ async def handler(websocket):
                                         old_hlv = max(1, int(pn_lead.get("level") or 1))
                                         h_exp = int(pn_lead.get("exp") or 0) + rxp_gain
                                         new_hlv = old_hlv
-                                        while new_hlv < min(150, cur_ulv) and h_exp >= max(100, new_hlv * 100):
-                                            h_exp -= max(100, new_hlv * 100)
+                                        u_lv_cap = min(150, cur_ulv)
+                                        while new_hlv < u_lv_cap and h_exp >= get_level_rxp_req(new_hlv):
+                                            h_exp -= get_level_rxp_req(new_hlv)
                                             new_hlv += 1
+                                        if new_hlv >= 150:
+                                            h_exp = 0
+                                        elif new_hlv >= u_lv_cap:
+                                            h_exp = min(h_exp, max(0, get_level_rxp_req(new_hlv) - 1))
                                         lead_lvup = (new_hlv > old_hlv)
                                         c_rh.execute("UPDATE player_ninjas SET level = %s, exp = %s WHERE id = %s", (new_hlv, h_exp, lead_hid))
 
@@ -3703,6 +3879,406 @@ async def handler(websocket):
                                         reply_src["operResult"] = {"type": 1, "res": 0, "success": True}
                     finally:
                         conn_rh.close()
+
+                    await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
+                    await websocket.send(json.dumps({
+                        "type": 29,
+                        "source": reply_src,
+                        "timeStamp": now_ms()
+                    }))
+
+                elif isinstance(source, dict) and "exchange" in source:
+                    # Laboratory (`ShiYanShiScene`, Building 8):
+                    # - type 0: Combine (absorb up to 10 reserve ninjas -> grant EXP & Star Points `pt`, advance `slv` 0->1->2->3->4 stars & color)
+                    # - type 1: Soul Fusion (absorb up to 10 identical ninjas -> advance `qlv` +1..+30)
+                    # - type 2: Skill Transfer (move Ninjutsu slot `srcIdx` from `srcId` to `tarId` slot `tarIdx`)
+                    ex_payload = source.get("exchange") or {}
+                    ex_type = int(ex_payload.get("type") if ex_payload.get("type") is not None else 0)
+                    tar_hid = int(ex_payload.get("tarId") or 0)
+                    src_hid = int(ex_payload.get("srcId") or 0)
+                    raw_src_list = ex_payload.get("srcList")
+                    print(f"[*] Received exchange (type={ex_type}, tarId={tar_hid}, srcId={src_hid}, srcList={raw_src_list}) from {current_user}", flush=True)
+
+                    reply_src = {}
+                    conn_ex = get_db()
+                    try:
+                        with conn_ex.cursor() as c_ex:
+                            cur_uid = 1
+                            if str(current_user).isdigit():
+                                c_ex.execute("SELECT * FROM users WHERE id = %s", (int(current_user),))
+                            else:
+                                c_ex.execute("SELECT * FROM users WHERE username = %s OR email = %s", (str(current_user), str(current_user)))
+                            u_ex = c_ex.fetchone() or {}
+                            if u_ex:
+                                cur_uid = int(u_ex["id"])
+                            u_lv = max(1, int(u_ex.get("level") or 1))
+                            u_gold = int(u_ex.get("gold") or 0)
+
+                            # Check active Hot Spring ninja so bathing ninja cannot be accidentally consumed
+                            c_ex.execute("SELECT hid FROM player_hot_springs WHERE user_id = %s LIMIT 1", (cur_uid,))
+                            hs_row = c_ex.fetchone()
+                            bath_hid = int(hs_row["hid"]) if hs_row and hs_row.get("hid") else 0
+
+                            c_ex.execute("""
+                                SELECT pn.*, mn.quality AS base_quality, mn.name AS ninja_name
+                                FROM player_ninjas pn
+                                LEFT JOIN master_ninjas mn ON mn.id = pn.ninja_id
+                                WHERE pn.id = %s AND pn.user_id = %s
+                                LIMIT 1
+                            """, (tar_hid, cur_uid))
+                            tar_row = c_ex.fetchone()
+
+                            if not tar_row:
+                                up_data = get_player_full_data(cur_uid)
+                                reply_src = {
+                                    "player": up_data["player"],
+                                    "heros": up_data["heros"],
+                                    "laboratoryRules": LABORATORY_RULES,
+                                    "recoveryError": {"code": "TARGET_NOT_FOUND", "message": "Target ninja tidak ditemukan."},
+                                    "operResult": {"type": 6, "res": 6029, "success": False}
+                                }
+                            elif ex_type in (0, 1):
+                                donor_ids = []
+                                if isinstance(raw_src_list, list):
+                                    for x in raw_src_list:
+                                        try:
+                                            xi = int(x)
+                                            if xi > 0 and xi != tar_hid and xi not in donor_ids:
+                                                donor_ids.append(xi)
+                                        except Exception:
+                                            pass
+                                if not donor_ids and src_hid > 0 and src_hid != tar_hid:
+                                    donor_ids.append(src_hid)
+                                donor_ids = donor_ids[:10]
+
+                                donor_rows = []
+                                if donor_ids:
+                                    placeholders = ",".join(["%s"] * len(donor_ids))
+                                    c_ex.execute(f"""
+                                        SELECT pn.*, mn.quality AS base_quality
+                                        FROM player_ninjas pn
+                                        LEFT JOIN master_ninjas mn ON mn.id = pn.ninja_id
+                                        WHERE pn.user_id = %s AND pn.id IN ({placeholders})
+                                    """, tuple([cur_uid] + donor_ids))
+                                    fetched_map = {int(r["id"]): r for r in c_ex.fetchall()}
+                                    for d_id in donor_ids:
+                                        dr = fetched_map.get(d_id)
+                                        if not dr:
+                                            continue
+                                        if int(dr.get("is_main") or 0) > 0 or int(dr.get("deploy_slot") or 0) > 0:
+                                            continue
+                                        if bath_hid > 0 and d_id == bath_hid:
+                                            continue
+                                        donor_rows.append(dr)
+
+                                tar_base_q = max(1, min(8, int(tar_row.get("base_quality") or (ROLE_BY_ID.get(int(tar_row["ninja_id"])) or {}).get("quality") or 1)))
+                                tar_nid = int(tar_row["ninja_id"])
+
+                                if ex_type == 0:
+                                    # Combine: exclude identical ninja_id (identical role belongs to Soul Fusion)
+                                    valid_donors = [dr for dr in donor_rows if int(dr["ninja_id"]) != tar_nid]
+                                    if not valid_donors:
+                                        up_data = get_player_full_data(cur_uid)
+                                        reply_src = {
+                                            "player": up_data["player"],
+                                            "heros": up_data["heros"],
+                                            "laboratoryRules": LABORATORY_RULES,
+                                            "recoveryError": {"code": "NO_VALID_DONOR", "message": "Pilih ninja bahan cadangan terlebih dahulu."},
+                                            "operResult": {"type": 6, "res": 3009, "success": False}
+                                        }
+                                    else:
+                                        gained_exp = 0
+                                        gained_pt = 0
+                                        deleted_hids = []
+                                        for dr in valid_donors:
+                                            d_hid = int(dr["id"])
+                                            d_lv = max(1, int(dr.get("level") or 1))
+                                            d_rxp = max(0, int(dr.get("exp") or 0))
+                                            d_slv = max(0, int(dr.get("slv") or 0))
+                                            d_qlv = max(0, int(dr.get("qlv") or 0))
+                                            d_base_q = max(1, min(8, int(dr.get("base_quality") or (ROLE_BY_ID.get(int(dr["ninja_id"])) or {}).get("quality") or 1)))
+                                            gained_exp += calc_hero_whole_exp(d_lv, d_rxp)
+                                            gained_pt += calc_hero_whole_star_point(d_base_q, d_slv, d_qlv)
+                                            deleted_hids.append(d_hid)
+
+                                        tar_lv = max(1, int(tar_row.get("level") or 1))
+                                        tar_rxp = max(0, int(tar_row.get("exp") or 0))
+                                        tar_slv = max(0, int(tar_row.get("slv") or 0))
+                                        tar_pt = max(0, int(tar_row.get("star_pt") or 0))
+                                        was_max_grade = (tar_slv >= get_hero_grade_cap(tar_base_q))
+                                        if was_max_grade:
+                                            gained_pt = 0
+
+                                        new_lv, new_rxp, new_slv, new_pt = apply_hero_exp_and_star_points(
+                                            tar_base_q, tar_lv, tar_rxp, tar_slv, tar_pt, gained_exp, gained_pt, max_lv=min(150, u_lv)
+                                        )
+
+                                        del_placeholders = ",".join(["%s"] * len(deleted_hids))
+                                        c_ex.execute(f"DELETE FROM player_ninjas WHERE user_id = %s AND id IN ({del_placeholders})", tuple([cur_uid] + deleted_hids))
+                                        c_ex.execute("""
+                                            UPDATE player_ninjas
+                                            SET level = %s, exp = %s, slv = %s, star_pt = %s
+                                            WHERE id = %s AND user_id = %s
+                                        """, (new_lv, new_rxp, new_slv, new_pt, tar_hid, cur_uid))
+                                        conn_ex.commit()
+                                        print(f"[+] Combine uid={cur_uid} tar={tar_hid}: -{len(deleted_hids)} donors, +{gained_exp} EXP, +{gained_pt} StarPt | slv {tar_slv}->{new_slv}, pt {tar_pt}->{new_pt}, lv {tar_lv}->{new_lv}", flush=True)
+
+                                        up_data = get_player_full_data(cur_uid)
+                                        for d_hid in deleted_hids:
+                                            up_data["heros"]["heros"][str(d_hid)] = None
+                                        reply_src = {
+                                            "player": up_data["player"],
+                                            "heros": up_data["heros"],
+                                            "laboratoryRules": LABORATORY_RULES,
+                                            "operResult": {
+                                                "type": 6,
+                                                "res": 0,
+                                                "success": True,
+                                                "param": [gained_exp, gained_pt]
+                                            }
+                                        }
+                                else:
+                                    # Soul Fusion (`ex_type == 1`): identical `ninja_id` donors -> increment `qlv`
+                                    cur_qlv = max(0, int(tar_row.get("qlv") or 0))
+                                    max_qlv = MAX_SOUL_FUSION_BY_QUALITY.get(tar_base_q, 30)
+                                    room = max(0, max_qlv - cur_qlv)
+                                    valid_donors = [dr for dr in donor_rows if int(dr["ninja_id"]) == tar_nid][:room]
+                                    if not valid_donors:
+                                        up_data = get_player_full_data(cur_uid)
+                                        reply_src = {
+                                            "player": up_data["player"],
+                                            "heros": up_data["heros"],
+                                            "laboratoryRules": LABORATORY_RULES,
+                                            "recoveryError": {"code": "NO_FUSION_DONOR", "message": "Pilih ninja identik atau batas Soul Fusion sudah maksimal."},
+                                            "operResult": {"type": 6, "res": 3009, "success": False}
+                                        }
+                                    else:
+                                        deleted_hids = [int(dr["id"]) for dr in valid_donors]
+                                        new_qlv = min(max_qlv, cur_qlv + len(deleted_hids))
+                                        del_placeholders = ",".join(["%s"] * len(deleted_hids))
+                                        c_ex.execute(f"DELETE FROM player_ninjas WHERE user_id = %s AND id IN ({del_placeholders})", tuple([cur_uid] + deleted_hids))
+                                        c_ex.execute("UPDATE player_ninjas SET qlv = %s WHERE id = %s AND user_id = %s", (new_qlv, tar_hid, cur_uid))
+                                        conn_ex.commit()
+                                        print(f"[+] Soul Fusion uid={cur_uid} tar={tar_hid}: qlv {cur_qlv}->{new_qlv} (-{len(deleted_hids)} copies)", flush=True)
+
+                                        up_data = get_player_full_data(cur_uid)
+                                        for d_hid in deleted_hids:
+                                            up_data["heros"]["heros"][str(d_hid)] = None
+                                        reply_src = {
+                                            "player": up_data["player"],
+                                            "heros": up_data["heros"],
+                                            "laboratoryRules": LABORATORY_RULES,
+                                            "operResult": {
+                                                "type": 6,
+                                                "res": 0,
+                                                "success": True,
+                                                "param": [0, 0]
+                                            }
+                                        }
+                            else:
+                                # Skill Transfer (`ex_type == 2`)
+                                src_idx = max(0, min(4, int(ex_payload.get("srcIdx") if ex_payload.get("srcIdx") is not None else 0)))
+                                tar_idx = max(0, min(4, int(ex_payload.get("tarIdx") if ex_payload.get("tarIdx") is not None else 0)))
+                                c_ex.execute("SELECT * FROM player_ninjas WHERE id = %s AND user_id = %s LIMIT 1", (src_hid, cur_uid))
+                                src_row = c_ex.fetchone()
+                                if not src_row or src_hid == tar_hid:
+                                    up_data = get_player_full_data(cur_uid)
+                                    reply_src = {
+                                        "player": up_data["player"],
+                                        "heros": up_data["heros"],
+                                        "laboratoryRules": LABORATORY_RULES,
+                                        "recoveryError": {"code": "INVALID_SKILL_SRC", "message": "Ninja sumber skill tidak valid."},
+                                        "operResult": {"type": 6, "res": 3009, "success": False}
+                                    }
+                                else:
+                                    src_col = f"jutsu_slot_{src_idx + 1}"
+                                    moved_sid = int(src_row.get(src_col) or 0)
+                                    sk_meta = SKILL_BY_ID.get(moved_sid) or {}
+                                    sk_q = max(1, min(9, int(sk_meta.get("quality") or 2)))
+                                    gold_cost = LAB_SKILL_TRANSFER_GOLD.get(sk_q, 10)
+                                    if moved_sid <= 0:
+                                        up_data = get_player_full_data(cur_uid)
+                                        reply_src = {
+                                            "player": up_data["player"],
+                                            "heros": up_data["heros"],
+                                            "laboratoryRules": LABORATORY_RULES,
+                                            "recoveryError": {"code": "EMPTY_SKILL_SLOT", "message": "Pilih skill yang ingin dipindahkan."},
+                                            "operResult": {"type": 6, "res": 3009, "success": False}
+                                        }
+                                    elif u_gold < gold_cost:
+                                        up_data = get_player_full_data(cur_uid)
+                                        reply_src = {
+                                            "player": up_data["player"],
+                                            "heros": up_data["heros"],
+                                            "laboratoryRules": LABORATORY_RULES,
+                                            "recoveryError": {"code": "INSUFFICIENT_GOLD", "message": "Gold tidak mencukupi untuk transfer skill."},
+                                            "operResult": {"type": 6, "res": 1007, "success": False}
+                                        }
+                                    else:
+                                        # Choose target slot (prefer requested tar_idx if empty or valid, otherwise first empty slot)
+                                        tar_slots = [int(tar_row.get(f"jutsu_slot_{i}") or 0) for i in range(1, 6)]
+                                        if tar_slots[tar_idx] == 0:
+                                            dest_idx = tar_idx
+                                        else:
+                                            empty_indices = [idx_s for idx_s, sv in enumerate(tar_slots) if sv == 0]
+                                            dest_idx = empty_indices[0] if empty_indices else tar_idx
+                                        tar_col = f"jutsu_slot_{dest_idx + 1}"
+
+                                        src_sstar = parse_sstar_dict(src_row.get("jutsu_sstar"))
+                                        tar_sstar = parse_sstar_dict(tar_row.get("jutsu_sstar"))
+                                        moved_star = int(src_sstar.pop(f"0-{src_idx}", 0) or 0)
+                                        if moved_star > 0:
+                                            tar_sstar[f"0-{dest_idx}"] = moved_star
+                                        else:
+                                            tar_sstar.pop(f"0-{dest_idx}", None)
+
+                                        if gold_cost > 0:
+                                            c_ex.execute("UPDATE users SET gold = gold - %s WHERE id = %s", (gold_cost, cur_uid))
+                                        c_ex.execute(f"UPDATE player_ninjas SET {src_col} = 0, jutsu_sstar = %s WHERE id = %s AND user_id = %s", (json.dumps(src_sstar), src_hid, cur_uid))
+                                        c_ex.execute(f"UPDATE player_ninjas SET {tar_col} = %s, jutsu_sstar = %s WHERE id = %s AND user_id = %s", (moved_sid, json.dumps(tar_sstar), tar_hid, cur_uid))
+                                        conn_ex.commit()
+                                        print(f"[+] Skill Transfer uid={cur_uid}: skill {moved_sid} from hid={src_hid}[{src_idx}] -> hid={tar_hid}[{dest_idx}] (-{gold_cost} gold)", flush=True)
+
+                                        up_data = get_player_full_data(cur_uid)
+                                        reply_src = {
+                                            "player": up_data["player"],
+                                            "heros": up_data["heros"],
+                                            "laboratoryRules": LABORATORY_RULES,
+                                            "operResult": {
+                                                "type": 6,
+                                                "res": 0,
+                                                "success": True,
+                                                "param": moved_sid
+                                            }
+                                        }
+                    except Exception as eEx:
+                        print(f"[!] exchange error: {eEx}", flush=True)
+                        reply_src = {
+                            "recoveryError": {"code": "LAB_ERROR", "message": str(eEx)},
+                            "operResult": {"type": 6, "res": 1104, "success": False}
+                        }
+                    finally:
+                        conn_ex.close()
+
+                    await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
+                    await websocket.send(json.dumps({
+                        "type": 29,
+                        "source": reply_src,
+                        "timeStamp": now_ms()
+                    }))
+
+                elif isinstance(source, dict) and "mergeHero" in source:
+                    # Ninja Bag -> Merge tab (`ZhuangBeiScene.prototype.mergeHero`): sacrifice 3 ninjas of same quality -> 1 ninja (chance to upgrade +1 quality)
+                    mh_payload = source.get("mergeHero") or {}
+                    raw_hids = mh_payload.get("hids") or []
+                    print(f"[*] Received mergeHero (hids={raw_hids}) from {current_user}", flush=True)
+
+                    reply_src = {}
+                    conn_mh = get_db()
+                    try:
+                        with conn_mh.cursor() as c_mh:
+                            cur_uid = 1
+                            if str(current_user).isdigit():
+                                c_mh.execute("SELECT * FROM users WHERE id = %s", (int(current_user),))
+                            else:
+                                c_mh.execute("SELECT * FROM users WHERE username = %s OR email = %s", (str(current_user), str(current_user)))
+                            u_mh = c_mh.fetchone() or {}
+                            if u_mh:
+                                cur_uid = int(u_mh["id"])
+
+                            m_hids = []
+                            for x in raw_hids:
+                                try:
+                                    xi = int(x)
+                                    if xi > 0 and xi not in m_hids:
+                                        m_hids.append(xi)
+                                except Exception:
+                                    pass
+
+                            if len(m_hids) != 3:
+                                up_data = get_player_full_data(cur_uid)
+                                reply_src = {
+                                    "player": up_data["player"],
+                                    "heros": up_data["heros"],
+                                    "operResult": {"type": 39, "res": 1104, "success": False}
+                                }
+                            else:
+                                c_mh.execute("""
+                                    SELECT pn.*, mn.quality AS base_quality
+                                    FROM player_ninjas pn
+                                    LEFT JOIN master_ninjas mn ON mn.id = pn.ninja_id
+                                    WHERE pn.user_id = %s AND pn.id IN (%s, %s, %s)
+                                """, (cur_uid, m_hids[0], m_hids[1], m_hids[2]))
+                                m_rows = c_mh.fetchall()
+                                if len(m_rows) != 3 or any(int(r.get("is_main") or 0) > 0 or int(r.get("deploy_slot") or 0) > 0 for r in m_rows):
+                                    up_data = get_player_full_data(cur_uid)
+                                    reply_src = {
+                                        "player": up_data["player"],
+                                        "heros": up_data["heros"],
+                                        "operResult": {"type": 39, "res": 1104, "success": False}
+                                    }
+                                else:
+                                    eff_qs = [
+                                        min(8, max(1, int(r.get("base_quality") or 1)) + (max(0, int(r.get("slv") or 0)) // 5))
+                                        for r in m_rows
+                                    ]
+                                    src_q = eff_qs[0]
+                                    m_rule = QUALITY_MERGE_RULES.get(src_q)
+                                    u_silv = int(u_mh.get("silver") or 0)
+                                    u_gold = int(u_mh.get("gold") or 0)
+                                    if len(set(eff_qs)) != 1 or not m_rule:
+                                        up_data = get_player_full_data(cur_uid)
+                                        reply_src = {
+                                            "player": up_data["player"],
+                                            "heros": up_data["heros"],
+                                            "operResult": {"type": 39, "res": 1104, "success": False}
+                                        }
+                                    elif u_silv < m_rule["silver"] or u_gold < m_rule["gold"]:
+                                        up_data = get_player_full_data(cur_uid)
+                                        reply_src = {
+                                            "player": up_data["player"],
+                                            "heros": up_data["heros"],
+                                            "operResult": {"type": 39, "res": 1007 if u_gold < m_rule["gold"] else 1006, "success": False}
+                                        }
+                                    else:
+                                        upgraded = (random.randint(1, 100) <= m_rule["rate"])
+                                        out_q = min(8, src_q + 1) if upgraded else src_q
+                                        c_mh.execute("SELECT * FROM master_ninjas WHERE quality = %s AND gacha_available = 1 ORDER BY RAND() LIMIT 1", (out_q,))
+                                        out_master = c_mh.fetchone()
+                                        if not out_master:
+                                            c_mh.execute("SELECT * FROM master_ninjas WHERE quality = %s ORDER BY RAND() LIMIT 1", (out_q,))
+                                            out_master = c_mh.fetchone()
+                                        new_rid = int((out_master or {}).get("id") or 17)
+                                        nin_s, sum_s, bij_s = get_role_starter_skills(new_rid, int((out_master or {}).get("special_jutsu_id") or 0))
+
+                                        c_mh.execute("UPDATE users SET silver = silver - %s, gold = gold - %s WHERE id = %s", (m_rule["silver"], m_rule["gold"], cur_uid))
+                                        c_mh.execute("DELETE FROM player_ninjas WHERE user_id = %s AND id IN (%s, %s, %s)", (cur_uid, m_hids[0], m_hids[1], m_hids[2]))
+                                        c_mh.execute("""
+                                            INSERT INTO player_ninjas (user_id, ninja_id, level, exp, is_main, deploy_slot, jutsu_slot_1, summon_jutsu_id, biju_jutsu_id, slv, star_pt, qlv)
+                                            VALUES (%s, %s, 1, 0, 0, 0, %s, %s, %s, 0, 0, 0)
+                                        """, (cur_uid, new_rid, nin_s, sum_s, bij_s))
+                                        new_hid = int(c_mh.lastrowid)
+                                        conn_mh.commit()
+                                        print(f"[+] mergeHero uid={cur_uid}: {m_hids} (q={src_q}) -> rid={new_rid} (q={out_q}, hid={new_hid})", flush=True)
+
+                                        up_data = get_player_full_data(cur_uid)
+                                        for d_hid in m_hids:
+                                            up_data["heros"]["heros"][str(d_hid)] = None
+                                        reply_src = {
+                                            "player": up_data["player"],
+                                            "heros": up_data["heros"],
+                                            "operResult": {
+                                                "type": 39,
+                                                "res": 0,
+                                                "success": True,
+                                                "param": {"rid": new_rid, "idx": str(new_hid)}
+                                            }
+                                        }
+                    except Exception as eMh:
+                        print(f"[!] mergeHero error: {eMh}", flush=True)
+                        reply_src = {"operResult": {"type": 39, "res": 1104, "success": False}}
+                    finally:
+                        conn_mh.close()
 
                     await websocket.send(json.dumps({"type": 11, "source": 0, "timeStamp": now_ms()}))
                     await websocket.send(json.dumps({
@@ -3851,17 +4427,18 @@ async def main():
                 print(f"[i] Note on player_buildings column check: {ePb}", flush=True)
 
             try:
-                cur.execute("SHOW COLUMNS FROM player_ninjas LIKE 'pending_jutsu_id'")
-                if not cur.fetchone():
-                    cur.execute("ALTER TABLE player_ninjas ADD COLUMN pending_jutsu_id INT DEFAULT 0")
-                    conn.commit()
-                    print("[+] Added pending_jutsu_id column to player_ninjas table.", flush=True)
-
-                cur.execute("SHOW COLUMNS FROM player_ninjas LIKE 'jutsu_sstar'")
-                if not cur.fetchone():
-                    cur.execute("ALTER TABLE player_ninjas ADD COLUMN jutsu_sstar TEXT NULL")
-                    conn.commit()
-                    print("[+] Added jutsu_sstar column to player_ninjas table.", flush=True)
+                for pn_col, pn_ddl in [
+                    ("pending_jutsu_id", "INT DEFAULT 0"),
+                    ("jutsu_sstar", "TEXT NULL"),
+                    ("slv", "INT NOT NULL DEFAULT 0"),
+                    ("star_pt", "INT NOT NULL DEFAULT 0"),
+                    ("qlv", "INT NOT NULL DEFAULT 0"),
+                ]:
+                    cur.execute(f"SHOW COLUMNS FROM player_ninjas LIKE '{pn_col}'")
+                    if not cur.fetchone():
+                        cur.execute(f"ALTER TABLE player_ninjas ADD COLUMN {pn_col} {pn_ddl}")
+                        conn.commit()
+                        print(f"[+] Added {pn_col} column to player_ninjas table.", flush=True)
             except Exception as ePn:
                 print(f"[i] Note on player_ninjas column check: {ePn}", flush=True)
 

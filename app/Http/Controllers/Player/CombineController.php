@@ -8,11 +8,27 @@ use App\Models\MasterNinja;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class CombineController extends Controller
 {
+    private function ensureColumns(): void
+    {
+        try {
+            if (Schema::hasTable('player_ninjas')) {
+                foreach (['slv', 'star_pt', 'qlv'] as $col) {
+                    if (!Schema::hasColumn('player_ninjas', $col)) {
+                        DB::statement("ALTER TABLE `player_ninjas` ADD COLUMN `{$col}` INT NOT NULL DEFAULT 0");
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+        }
+    }
+
     public function index()
     {
+        $this->ensureColumns();
         $user = Auth::user();
         $candidates = PlayerNinja::with('master')
             ->where('user_id', $user->id)
@@ -25,6 +41,7 @@ class CombineController extends Controller
 
     public function execute(Request $request)
     {
+        $this->ensureColumns();
         $request->validate([
             'ninja_ids' => 'required|array|min:3|max:5',
             'ninja_ids.*' => 'integer'

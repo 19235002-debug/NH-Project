@@ -40,6 +40,7 @@ class PlayerNinja extends Model
 
     protected $fillable = [
         'user_id', 'ninja_id', 'level', 'exp', 'is_main', 'deploy_slot',
+        'slv', 'star_pt', 'qlv',
         'jutsu_slot_1', 'jutsu_slot_2', 'jutsu_slot_3', 'jutsu_slot_4', 'jutsu_slot_5',
         'summon_jutsu_id', 'biju_jutsu_id',
         'hp_growth', 'atk_growth', 'def_growth', 'speed_growth'
@@ -90,29 +91,42 @@ class PlayerNinja extends Model
         return $this->belongsTo(MasterJutsu::class, 'biju_jutsu_id');
     }
 
-    // Calculated dynamic combat stats based on level
+    public function getStarsAttribute(): int
+    {
+        return max(0, (int) ($this->slv ?? 0)) % 5;
+    }
+
+    private function calcScaledStat(int $base): int
+    {
+        $lv = max(1, (int) ($this->level ?? 1));
+        $slv = max(0, (int) ($this->slv ?? 0));
+        $qlv = max(0, (int) ($this->qlv ?? 0));
+        return (int) round((1.0 + 0.1 * ($lv - 1)) * $base * (1.0 + 0.05 * ($qlv + $slv)));
+    }
+
+    // Calculated dynamic combat stats based on level, star/color (`slv`), and Soul Fusion (`qlv`)
     public function getAtkAttribute(): int
     {
         $base = $this->master ? (int)$this->master->base_atk : 100;
-        return $base + (($this->level - 1) * 15);
+        return $this->calcScaledStat($base);
     }
 
     public function getDefAttribute(): int
     {
         $base = $this->master ? (int)$this->master->base_def : 80;
-        return $base + (($this->level - 1) * 12);
+        return $this->calcScaledStat($base);
     }
 
     public function getHpAttribute(): int
     {
         $base = $this->master ? (int)$this->master->base_hp : 500;
-        return $base + (($this->level - 1) * 45);
+        return $this->calcScaledStat($base);
     }
 
     public function getSpeedAttribute(): int
     {
         $base = $this->master ? (int)$this->master->base_speed : 90;
-        return $base + (($this->level - 1) * 8);
+        return $this->calcScaledStat($base);
     }
 
     public function getCombatPowerAttribute(): int
