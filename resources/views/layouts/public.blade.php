@@ -26,7 +26,7 @@
                 <span class="w-9 h-9 rounded-xl bg-gradient-to-tr from-ninja-orange to-amber-400 flex items-center justify-center text-slate-950"><i class="fa-solid fa-fire-flame-curved"></i></span>
                 NINJA HEROES
             </a>
-            <nav class="flex items-center gap-1.5 overflow-x-auto">
+            <nav class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                 @foreach($pub as $item)
                     <a href="{{ route($item['route']) }}" class="nav-pill {{ request()->routeIs($item['route']) ? 'nav-pill-active' : '' }}">
                         <i class="fa-solid {{ $item['icon'] }}"></i><span>{{ $item['label'] }}</span>
@@ -48,3 +48,4 @@
     <footer class="text-center text-[11px] text-slate-500 py-6 relative z-10">Ninja Heroes New Era Private Server</footer>
 </body>
 </html>
+

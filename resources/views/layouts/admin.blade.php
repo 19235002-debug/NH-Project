@@ -74,7 +74,7 @@
 
         <!-- GM Navigation Tabs -->
         <nav class="bg-slate-950/60 border-t border-white/[0.06]" aria-label="Menu Game Master">
-            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center gap-1.5 py-2 overflow-x-auto">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center gap-1.5 py-2 overflow-x-auto no-scrollbar">
                 @foreach($gmNav as $item)
                     @php $isActive = request()->routeIs($item['pattern']); @endphp
                     <a href="{{ route($item['route']) }}"
