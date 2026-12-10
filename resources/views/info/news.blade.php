@@ -24,3 +24,4 @@
     <div>{{ $notices->links() }}</div>
 </div>
 @endsection
+

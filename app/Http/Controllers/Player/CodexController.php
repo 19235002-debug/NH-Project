@@ -32,7 +32,7 @@ class CodexController extends Controller
                       ->orWhere('description', 'like', "%{$search}%");
                 });
             }
-            $ninjas = $query->orderBy('quality', 'desc')->orderBy('name', 'asc')->paginate(24)->withQueryString();
+            $ninjas = $query->orderBy('quality', 'desc')->orderBy('name', 'asc')->paginate(24)->appends($request->query());
         } elseif ($category === 'jutsus') {
             $query = MasterJutsu::query();
             if ($selectedGrade) {
@@ -44,7 +44,7 @@ class CodexController extends Controller
                       ->orWhere('description', 'like', "%{$search}%");
                 });
             }
-            $jutsus = $query->orderBy('quality', 'desc')->orderBy('name', 'asc')->paginate(24)->withQueryString();
+            $jutsus = $query->orderBy('quality', 'desc')->orderBy('name', 'asc')->paginate(24)->appends($request->query());
         }
 
         $stats = [

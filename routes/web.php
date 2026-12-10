@@ -9,8 +9,10 @@ use App\Http\Controllers\Player\GachaController;
 use App\Http\Controllers\Player\TeamController;
 use App\Http\Controllers\Player\CombineController;
 use App\Http\Controllers\Player\ArenaController;
+use App\Http\Controllers\Player\PvpController;
 use App\Http\Controllers\Player\CodexController;
 use App\Http\Controllers\Player\ApkController;
+use App\Http\Controllers\Player\ShopController;
 use App\Http\Controllers\Admin\AdminDashboardController;
 use App\Http\Controllers\Admin\PlayerManagementController;
 use App\Http\Controllers\Admin\NoticeManagementController;
@@ -18,6 +20,8 @@ use App\Http\Controllers\Admin\PacketInspectorController;
 use App\Http\Controllers\Admin\ServerManagementController;
 use App\Http\Controllers\Admin\GachaRateController;
 use App\Http\Controllers\Admin\RedeemCodeController;
+use App\Http\Controllers\Admin\EndpointManagementController;
+use App\Http\Controllers\Admin\DatabaseBackupController;
 use App\Http\Controllers\Game\GameClientAdapterController;
 
 /*
@@ -123,12 +127,19 @@ Route::get('/', function () {
 */
 Route::middleware(['auth'])->prefix('player')->name('player.')->group(function () {
     Route::get('/dashboard', [PlayerDashboardController::class, 'index'])->name('dashboard');
+    Route::post('/checkin', [PlayerDashboardController::class, 'dailyCheckin'])->name('checkin');
     Route::post('/ramen', [PlayerDashboardController::class, 'claimRamen'])->name('ramen');
     Route::post('/redeem', [PlayerDashboardController::class, 'redeemCode'])->name('redeem');
     Route::post('/notice/{id}/claim', [PlayerDashboardController::class, 'claimNoticeGold'])->name('notice.claim');
     Route::get('/leaderboard', [PlayerDashboardController::class, 'leaderboard'])->name('leaderboard');
     Route::get('/profile', [PlayerDashboardController::class, 'profile'])->name('profile');
     Route::post('/profile/password', [PlayerDashboardController::class, 'updatePassword'])->name('profile.password');
+
+    // Web Shop
+    Route::get('/shop', [ShopController::class, 'index'])->name('shop');
+    Route::post('/shop/pack/{packKey}', [ShopController::class, 'buyPack'])->name('shop.pack');
+    Route::post('/shop/ninja/{ninjaId}', [ShopController::class, 'buyNinja'])->name('shop.ninja');
+    Route::post('/shop/jutsu/{jutsuId}', [ShopController::class, 'buyJutsu'])->name('shop.jutsu');
 
     // Gacha
     Route::get('/gacha', [GachaController::class, 'index'])->name('gacha');
@@ -138,6 +149,7 @@ Route::middleware(['auth'])->prefix('player')->name('player.')->group(function (
 
     // Shinobi Team
     Route::get('/team', [TeamController::class, 'index'])->name('team');
+    Route::post('/team/auto-best', [TeamController::class, 'autoLineup'])->name('team.auto-best');
     Route::post('/team/{id}/assign/{slot}', [TeamController::class, 'assignSlot'])->name('team.assign-slot');
     Route::post('/team/{id}/remove', [TeamController::class, 'removeSlot'])->name('team.remove-slot');
     Route::post('/team/{id}/deploy/{slot}', [TeamController::class, 'assignDeploy'])->name('team.assign-deploy');
@@ -155,6 +167,10 @@ Route::middleware(['auth'])->prefix('player')->name('player.')->group(function (
     Route::get('/arena', [ArenaController::class, 'index'])->name('arena');
     Route::post('/arena/challenge/{floor}', [ArenaController::class, 'challenge'])->name('arena.challenge');
 
+    // PvP Arena
+    Route::get('/pvp', [PvpController::class, 'index'])->name('pvp');
+    Route::post('/pvp/challenge/{opponentId}', [PvpController::class, 'challenge'])->name('pvp.challenge');
+
     // Codex
     Route::get('/codex', [CodexController::class, 'index'])->name('codex');
 
@@ -170,14 +186,28 @@ Route::middleware(['auth'])->prefix('player')->name('player.')->group(function (
 */
 Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(function () {
     Route::get('/dashboard', [AdminDashboardController::class, 'index'])->name('dashboard');
+    Route::post('/game-server/control', [AdminDashboardController::class, 'controlGameServer'])->name('game-server.control');
+    Route::post('/maintenance/toggle', [AdminDashboardController::class, 'toggleMaintenance'])->name('maintenance.toggle');
 
     // Player Management
     Route::get('/players', [PlayerManagementController::class, 'index'])->name('players');
+    Route::post('/players/create', [PlayerManagementController::class, 'store'])->name('players.store');
+    Route::get('/players/{id}/inventory', [PlayerManagementController::class, 'inventory'])->name('players.inventory');
     Route::post('/players/{id}/update', [PlayerManagementController::class, 'update'])->name('players.update');
+    Route::post('/players/{id}/reset-password', [PlayerManagementController::class, 'resetPassword'])->name('players.reset-password');
     Route::post('/players/{id}/toggle-ban', [PlayerManagementController::class, 'toggleBan'])->name('players.toggle-ban');
     Route::post('/players/{id}/add-ninja', [PlayerManagementController::class, 'addNinja'])->name('players.add-ninja');
     Route::post('/players/{id}/add-jutsu', [PlayerManagementController::class, 'addJutsu'])->name('players.add-jutsu');
     Route::post('/players/ninja/{ninjaId}/level', [PlayerManagementController::class, 'updateNinjaLevel'])->name('players.ninja-level');
+    Route::delete('/players/ninja/{ninjaId}', [PlayerManagementController::class, 'destroyNinja'])->name('players.ninja-destroy');
+    Route::delete('/players/jutsu/{playerJutsuId}', [PlayerManagementController::class, 'destroyJutsu'])->name('players.jutsu-destroy');
+
+    // Database Backup & Restore
+    Route::get('/backup', [DatabaseBackupController::class, 'index'])->name('backup');
+    Route::post('/backup/create', [DatabaseBackupController::class, 'create'])->name('backup.create');
+    Route::get('/backup/download/{filename}', [DatabaseBackupController::class, 'download'])->name('backup.download');
+    Route::post('/backup/restore', [DatabaseBackupController::class, 'restore'])->name('backup.restore');
+    Route::delete('/backup/{filename}', [DatabaseBackupController::class, 'destroy'])->name('backup.destroy');
 
     // Server Notices
     Route::get('/notices', [NoticeManagementController::class, 'index'])->name('notices');
@@ -188,6 +218,8 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
 
     // Packet Inspector
     Route::get('/inspector', [PacketInspectorController::class, 'index'])->name('inspector');
+    Route::post('/inspector/retention', [PacketInspectorController::class, 'updateRetention'])->name('inspector.retention');
+    Route::post('/inspector/prune', [PacketInspectorController::class, 'pruneNow'])->name('inspector.prune');
     Route::post('/inspector/clear', [PacketInspectorController::class, 'clear'])->name('inspector.clear');
 
     // Server Management
@@ -195,6 +227,10 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::post('/servers', [ServerManagementController::class, 'store'])->name('servers.store');
     Route::post('/servers/{id}/toggle', [ServerManagementController::class, 'toggle'])->name('servers.toggle');
     Route::delete('/servers/{id}', [ServerManagementController::class, 'destroy'])->name('servers.destroy');
+
+    // Dynamic Endpoint & Hosting Manager
+    Route::get('/endpoints', [EndpointManagementController::class, 'index'])->name('endpoints');
+    Route::post('/endpoints/apply', [EndpointManagementController::class, 'apply'])->name('endpoints.apply');
 
     // Gacha Drop Rate Settings
     Route::get('/gacha-rates', [GachaRateController::class, 'index'])->name('gacha-rates');

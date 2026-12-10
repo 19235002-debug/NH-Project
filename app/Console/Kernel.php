@@ -13,7 +13,7 @@ class Kernel extends ConsoleKernel
     protected function schedule(Schedule $schedule): void
     {
         $schedule->call(function () {
-            \App\Models\ApkIncomingLog::where('created_at', '<', now()->subDays(7))->delete();
+            \App\Services\PacketLogService::pruneOldLogs();
         })->daily();
     }
 

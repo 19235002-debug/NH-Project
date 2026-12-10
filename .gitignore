@@ -24,3 +24,12 @@ storage/logs/*.log
 *.zip
 *.idsig
 debug.keystore
+.last_synced_ip
+storage/app/apk_build_cache/
+storage/app/endpoint_config.json
+storage/app/backups/
+storage/app/maintenance.json
+storage/app/log_retention.json
+.last_login
+storage/last_login.json
+game_server_err.log

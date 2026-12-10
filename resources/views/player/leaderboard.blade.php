@@ -1,101 +1,41 @@
 @extends('layouts.player')
 
-@section('title', 'Peringkat Shinobi - Ninja Heroes')
+@section('title', 'Peringkat Pemain - Ninja Heroes')
 
 @section('content')
-<div class="space-y-6 animate-fade-in">
+<div class="space-y-5 animate-fade-in">
 
     <div>
-        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-[11px] font-bold text-amber-300 mb-2">
-            <i class="fa-solid fa-trophy"></i> Hall of Fame Desa Konoha
-        </div>
-        <h1 class="font-title font-bold text-2xl sm:text-3xl text-white tracking-tight">
-            Peringkat Shinobi Terbaik
-        </h1>
-        <p class="text-xs sm:text-sm text-slate-400 mt-1">
-            Daftar 20 Shinobi teratas berdasarkan Level Desa, Lantai Menara Ujian, dan Koleksi Ninja.
-        </p>
+        <h1 class="font-title font-bold text-xl sm:text-2xl text-white">Peringkat Top 20 Pemain</h1>
+        <p class="text-xs text-slate-400">Pemain terbaik berdasarkan Level, Menara Ujian, dan Koleksi Ninja.</p>
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-
-        <!-- 1. Top Level Desa -->
-        <section class="glass-panel p-5 space-y-4">
-            <div class="flex items-center justify-between pb-3 border-b border-white/[0.08]">
-                <h2 class="font-title font-bold text-base text-white flex items-center gap-2">
-                    <i class="fa-solid fa-ranking-star text-ninja-orange"></i> Top Level Desa
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        @foreach([
+            ['title' => 'Top Level', 'icon' => 'fa-ranking-star text-ninja-orange', 'rows' => $topLevels, 'fmt' => fn($r) => 'Lv.' . $r->level, 'valCls' => 'text-amber-300'],
+            ['title' => 'Top Menara Ujian', 'icon' => 'fa-khanda text-cyan-300', 'rows' => $topExams, 'fmt' => fn($r) => 'Lt.' . $r->exam_floor, 'valCls' => 'text-cyan-300'],
+            ['title' => 'Top Kolektor Ninja', 'icon' => 'fa-users text-pink-400', 'rows' => $topCollectors, 'fmt' => fn($r) => number_format($r->player_ninjas_count) . ' Ninja', 'valCls' => 'text-pink-300'],
+        ] as $board)
+            <section class="glass-panel p-4 sm:p-5 space-y-3">
+                <h2 class="font-title font-bold text-base text-white flex items-center gap-2 pb-2.5 border-b border-white/[0.08]">
+                    <i class="fa-solid {{ $board['icon'] }}"></i> {{ $board['title'] }}
                 </h2>
-            </div>
-            <div class="space-y-2">
-                @foreach($topLevels as $idx => $row)
-                    <div class="p-3 rounded-xl bg-slate-950/60 border {{ $row->id === Auth::id() ? 'border-ninja-orange/60' : 'border-white/[0.06]' }} flex items-center justify-between text-xs">
-                        <div class="flex items-center gap-2.5 min-w-0">
-                            <span class="w-6 h-6 rounded-lg flex items-center justify-center font-mono font-bold text-[11px] {{ $idx === 0 ? 'bg-amber-400 text-slate-950' : ($idx === 1 ? 'bg-slate-300 text-slate-950' : ($idx === 2 ? 'bg-orange-500 text-white' : 'bg-white/5 text-slate-400')) }}">
-                                {{ $idx + 1 }}
-                            </span>
-                            <div class="min-w-0">
-                                <div class="font-bold text-white truncate">{{ $row->username }}</div>
-                                <div class="text-[10px] text-slate-400 font-mono">VIP {{ $row->vip_level }}</div>
+                <div class="space-y-1.5">
+                    @foreach($board['rows'] as $idx => $row)
+                        <div class="p-2.5 rounded-xl bg-slate-950/60 border {{ $row->id === Auth::id() ? 'border-amber-400/60 bg-amber-500/10' : 'border-white/[0.05]' }} flex items-center justify-between text-xs">
+                            <div class="flex items-center gap-2.5 min-w-0">
+                                <span class="w-6 h-6 rounded-lg flex items-center justify-center font-mono font-bold text-[11px] {{ $idx === 0 ? 'bg-amber-400 text-slate-950' : ($idx === 1 ? 'bg-slate-300 text-slate-950' : ($idx === 2 ? 'bg-orange-500 text-white' : 'bg-white/5 text-slate-400')) }}">
+                                    {{ $idx + 1 }}
+                                </span>
+                                <span class="font-bold text-white truncate">{{ $row->username }}</span>
                             </div>
+                            <span class="font-mono font-bold {{ $board['valCls'] }}">{{ $board['fmt']($row) }}</span>
                         </div>
-                        <span class="font-mono font-bold text-amber-300">Lv. {{ $row->level }}</span>
-                    </div>
-                @endforeach
-            </div>
-        </section>
-
-        <!-- 2. Top Menara Ujian -->
-        <section class="glass-panel p-5 space-y-4">
-            <div class="flex items-center justify-between pb-3 border-b border-white/[0.08]">
-                <h2 class="font-title font-bold text-base text-white flex items-center gap-2">
-                    <i class="fa-solid fa-dungeon text-ninja-cyan"></i> Top Menara Ujian
-                </h2>
-            </div>
-            <div class="space-y-2">
-                @foreach($topExams as $idx => $row)
-                    <div class="p-3 rounded-xl bg-slate-950/60 border {{ $row->id === Auth::id() ? 'border-ninja-cyan/60' : 'border-white/[0.06]' }} flex items-center justify-between text-xs">
-                        <div class="flex items-center gap-2.5 min-w-0">
-                            <span class="w-6 h-6 rounded-lg flex items-center justify-center font-mono font-bold text-[11px] {{ $idx === 0 ? 'bg-amber-400 text-slate-950' : ($idx === 1 ? 'bg-slate-300 text-slate-950' : ($idx === 2 ? 'bg-orange-500 text-white' : 'bg-white/5 text-slate-400')) }}">
-                                {{ $idx + 1 }}
-                            </span>
-                            <div class="min-w-0">
-                                <div class="font-bold text-white truncate">{{ $row->username }}</div>
-                                <div class="text-[10px] text-slate-400 font-mono">Lv. {{ $row->level }}</div>
-                            </div>
-                        </div>
-                        <span class="font-mono font-bold text-cyan-300">Floor {{ $row->exam_floor }}</span>
-                    </div>
-                @endforeach
-            </div>
-        </section>
-
-        <!-- 3. Top Kolektor Shinobi -->
-        <section class="glass-panel p-5 space-y-4">
-            <div class="flex items-center justify-between pb-3 border-b border-white/[0.08]">
-                <h2 class="font-title font-bold text-base text-white flex items-center gap-2">
-                    <i class="fa-solid fa-users text-pink-400"></i> Top Koleksi Ninja
-                </h2>
-            </div>
-            <div class="space-y-2">
-                @foreach($topCollectors as $idx => $row)
-                    <div class="p-3 rounded-xl bg-slate-950/60 border {{ $row->id === Auth::id() ? 'border-pink-500/60' : 'border-white/[0.06]' }} flex items-center justify-between text-xs">
-                        <div class="flex items-center gap-2.5 min-w-0">
-                            <span class="w-6 h-6 rounded-lg flex items-center justify-center font-mono font-bold text-[11px] {{ $idx === 0 ? 'bg-amber-400 text-slate-950' : ($idx === 1 ? 'bg-slate-300 text-slate-950' : ($idx === 2 ? 'bg-orange-500 text-white' : 'bg-white/5 text-slate-400')) }}">
-                                {{ $idx + 1 }}
-                            </span>
-                            <div class="min-w-0">
-                                <div class="font-bold text-white truncate">{{ $row->username }}</div>
-                                <div class="text-[10px] text-slate-400 font-mono">Lv. {{ $row->level }}</div>
-                            </div>
-                        </div>
-                        <span class="font-mono font-bold text-pink-300">{{ number_format($row->player_ninjas_count) }} Unit</span>
-                    </div>
-                @endforeach
-            </div>
-        </section>
-
+                    @endforeach
+                </div>
+            </section>
+        @endforeach
     </div>
 
 </div>
 @endsection
-

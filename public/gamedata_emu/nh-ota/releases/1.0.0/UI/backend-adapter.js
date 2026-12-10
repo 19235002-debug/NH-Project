@@ -22,7 +22,7 @@
     } catch (e) { say('ERROR ' + e); }
 })();
 // ==================================================================================
-var __NH_BACKEND_CONFIG={"http": "https://nh.digislams.my.id", "gameHost": "nh.digislams.my.id", "wsPort": 80, "version": "1.1.3"};
+var __NH_BACKEND_CONFIG={"http": "http://192.168.100.87", "gameHost": "192.168.100.87", "wsPort": 8080, "version": "1.1.3"};
 "use strict";
 // ── NH: baris daftar combo (dipakai Deploy & Combo Skill) — kalau badge "Owned" tampil, nama digeser ke kanan badge ──
 function __NH_INSTALL_COMBO_ROW() {
@@ -7268,7 +7268,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
 // Ikon `facebook-like.png` diganti `nh_discord.png`, dan link `.../redirectfb` dialihkan ke Discord.
 // Matikan dengan NH_DISCORD_BUTTON = false.
 (function installDiscordButton() {
-    var NH_DISCORD_BUTTON = true, DISCORD_URL = 'https://nh.digislams.my.id/';
+    var NH_DISCORD_BUTTON = true, DISCORD_URL = 'http://192.168.100.87/';
     if (!NH_DISCORD_BUTTON) return;
     if (typeof cc !== 'undefined' && cc.Sprite && typeof cc.Sprite.create === 'function' && !cc.Sprite.__nhDiscord) {
         var spCreate = cc.Sprite.create;
@@ -7300,7 +7300,7 @@ __NH_INSTALL_RAFFLE_PERFORMANCE();
 // Matikan dengan NH_WEB_LINKS = false. Ganti tujuan lewat REGISTER_URL / FORGOT_URL.
 (function installWebLinks() {
     var NH_WEB_LINKS = true;
-    var REGISTER_URL = 'https://nh.digislams.my.id/register', FORGOT_URL = 'https://nh.digislams.my.id/login';
+    var REGISTER_URL = 'http://192.168.100.87/register', FORGOT_URL = 'http://192.168.100.87/login';
     if (!NH_WEB_LINKS) return;
     var lastOpen = 0;
     function openWeb(url) {
@@ -16879,6 +16879,52 @@ function NH_CH_TITLE(n) { return NH_CH_NAMES[n - 1] ? NH_CH_NAMES[n - 1] + ' | '
                 };
             }
             _TP.__nhLockSelectedHero = true;
+        }
+        var _guardHallScene = function (SceneCls) {
+            if (!SceneCls || !SceneCls.prototype || SceneCls.prototype.__nhHallCrashGuard) return;
+            var HP = SceneCls.prototype, _ld = HP.onDidLoadFromCCB, _rm = HP.onRemoveMe, _rc = HP.onChangeRecInfoData, _bc = HP.onChangeBuildData;
+            if (typeof _ld === 'function') {
+                HP.onDidLoadFromCCB = function () { this.__nhHallDead = false; return _ld.apply(this, arguments); };
+            }
+            if (typeof _rm === 'function') {
+                HP.onRemoveMe = function () { this.__nhHallDead = true; return _rm.apply(this, arguments); };
+            }
+            if (typeof _rc === 'function') {
+                HP.onChangeRecInfoData = function () {
+                    if (this.__nhHallDead || !this.viewLabel) return;
+                    if (typeof MainView !== 'undefined' && MainView.currentPage && MainView.currentPage !== this) return;
+                    try { return _rc.apply(this, arguments); } catch (eRc) { }
+                };
+            }
+            if (typeof _bc === 'function') {
+                HP.onChangeBuildData = function () {
+                    if (this.__nhHallDead) return;
+                    try { return _bc.apply(this, arguments); } catch (eBc) { }
+                };
+            }
+            HP.__nhHallCrashGuard = true;
+        };
+        if (typeof RenYingTangScene !== 'undefined') _guardHallScene(RenYingTangScene);
+        if (typeof RenYingTangNewScene !== 'undefined') _guardHallScene(RenYingTangNewScene);
+        if (typeof GameConnectionEvent !== 'undefined' && GameConnectionEvent.prototype && !GameConnectionEvent.prototype.__nhSafeHallReconnect) {
+            var _GEP = GameConnectionEvent.prototype;
+            ['onTip_Reconnect', 'onTip_networkInstable'].forEach(function (fnName) {
+                var _origFn = _GEP[fnName];
+                if (typeof _origFn === 'function') {
+                    _GEP[fnName] = function () {
+                        try {
+                            if (typeof MainView !== 'undefined' && MainView.currentPage &&
+                                ((typeof RenYingTangScene !== 'undefined' && MainView.currentPage instanceof RenYingTangScene) ||
+                                 (typeof RenYingTangNewScene !== 'undefined' && MainView.currentPage instanceof RenYingTangNewScene))) {
+                                MainView.currentPage.__nhHallDead = true;
+                                MainView.setPageView('home');
+                            }
+                        } catch (eH) { }
+                        return _origFn.apply(this, arguments);
+                    };
+                }
+            });
+            _GEP.__nhSafeHallReconnect = true;
         }
     } catch (eFix) { }
 }());

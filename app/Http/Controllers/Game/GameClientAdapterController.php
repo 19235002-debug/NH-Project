@@ -35,6 +35,10 @@ class GameClientAdapterController extends Controller
                 $data['body'] = $rawBody;
             }
             ApkIncomingLog::create($data);
+            // Auto-prune old packet logs periodically (1 in 25 requests) based on GM retention setting
+            if (mt_rand(1, 25) === 1) {
+                \App\Services\PacketLogService::pruneOldLogs();
+            }
         } catch (\Exception $e) {
             // Non-blocking log failure
         }
@@ -59,10 +63,21 @@ class GameClientAdapterController extends Controller
     {
         $this->logPacket($request);
 
-        $hostIp = env('GAME_HOST');
-        if (empty($hostIp)) {
-            $host = $request->header('Host');
-            $hostIp = $host ? explode(':', $host)[0] : '';
+        $epCfg = [];
+        $epPath = storage_path('app/endpoint_config.json');
+        if (is_file($epPath)) {
+            $epCfg = json_decode(@file_get_contents($epPath), true) ?: [];
+        }
+
+        $reqHost = $request->header('Host') ? explode(':', $request->header('Host'))[0] : '';
+        $mode = $epCfg['mode'] ?? 'local';
+        $useWsProxy = !empty($epCfg['use_ws_proxy']);
+
+        // In local mode, if client accesses via a real LAN IP (e.g. 192.168.x.x / 10.x.x.x), prefer that reachable IP
+        if ($mode === 'local' && !empty($reqHost) && !in_array($reqHost, ['localhost', '127.0.0.1']) && filter_var($reqHost, FILTER_VALIDATE_IP)) {
+            $hostIp = $reqHost;
+        } else {
+            $hostIp = $epCfg['ws_host'] ?? $epCfg['domain'] ?? env('GAME_HOST') ?? $reqHost;
         }
 
         if (empty($hostIp) || in_array($hostIp, ['localhost', '127.0.0.1'])) {
@@ -71,21 +86,28 @@ class GameClientAdapterController extends Controller
                 $hostIp = trim(file_get_contents($lastSynced));
             }
             if (empty($hostIp)) {
-                $hostIp = 'nh.digislams.my.id';
+                $hostIp = $reqHost ?: '127.0.0.1';
             }
         }
 
-        $wsPort = ($hostIp === 'nh.digislams.my.id' || str_contains($hostIp, 'digislams.my.id'))
-            ? (int) env('GAME_PUBLIC_WS_PORT', 80)
-            : (int) env('GAME_WS_PORT', 8080);
+        if (!empty($epCfg['ws_port'])) {
+            $wsPort = (int) $epCfg['ws_port'];
+        } else {
+            $wsPort = $useWsProxy
+                ? (int) env('GAME_PUBLIC_WS_PORT', 80)
+                : (int) env('GAME_WS_PORT', 8080);
+        }
 
+        $isMaintenance = \App\Services\MaintenanceService::isEnabled();
         $serverList = [];
         try {
             $dbServers = DB::table('game_servers')->orderBy('id', 'asc')->get();
             foreach ($dbServers as $srv) {
-                $srvHost = $srv->host ?: $hostIp;
+                $srvHost = ($mode === 'local' && filter_var($hostIp, FILTER_VALIDATE_IP))
+                    ? $hostIp
+                    : ($srv->host ?: $hostIp);
                 $srvPort = (int) ($srv->port ?: $wsPort);
-                if (($srvHost === 'nh.digislams.my.id' || str_contains($srvHost, 'digislams.my.id')) && $srvPort === 8080) {
+                if ($useWsProxy && $srvPort === 8080) {
                     $srvPort = 80;
                 }
                 $serverList[] = [
@@ -93,10 +115,10 @@ class GameClientAdapterController extends Controller
                     $srv->name,
                     $srvHost,
                     $srvPort,
-                    (int) $srv->status,
+                    $isMaintenance ? 0 : (int) $srv->status,
                     (int) $srv->is_new,
                     (int) $srv->is_recommend,
-                    $srv->state_tag ?: 'smooth',
+                    $isMaintenance ? 'maintenance' : ($srv->state_tag ?: 'smooth'),
                 ];
             }
         } catch (\Exception $eSrv) {
@@ -110,10 +132,10 @@ class GameClientAdapterController extends Controller
                     'S1 - Konoha Village',
                     $hostIp,
                     $wsPort,
+                    $isMaintenance ? 0 : 1,
                     1,
                     1,
-                    1,
-                    'smooth',
+                    $isMaintenance ? 'maintenance' : 'smooth',
                 ]
             ];
         }
@@ -141,6 +163,11 @@ class GameClientAdapterController extends Controller
 
         if ($rewardGold > 0) {
             $content = "[🎁 REWARD: +" . number_format($rewardGold) . " GOLD]\n" . $content . "\n(Klaim hadiah Gold di Web Portal Shinobi)";
+        }
+
+        if (\App\Services\MaintenanceService::isEnabled()) {
+            $title = '[MAINTENANCE] ' . $title;
+            $content = "[MODE MAINTENANCE AKTIF]\n" . \App\Services\MaintenanceService::getMessage() . "\n\n---\n" . $content;
         }
 
         return response()->json([
@@ -380,6 +407,13 @@ class GameClientAdapterController extends Controller
             return response()->json([
                 'code' => -2,
                 'msg' => "Akun Anda di-banned: {$reason}",
+            ]);
+        }
+
+        if (\App\Services\MaintenanceService::isEnabled() && !$user->isAdmin()) {
+            return response()->json([
+                'code' => -3,
+                'msg' => '[MAINTENANCE] ' . \App\Services\MaintenanceService::getMessage(),
             ]);
         }
 

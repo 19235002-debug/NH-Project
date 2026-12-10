@@ -3468,6 +3468,7 @@ async def handler(websocket):
                     print(f"[*] Received {cmd_key} (Hall type={h_type}) from {current_user}", flush=True)
 
                     today_str = today_wib_str()
+                    reply_src = {}
                     conn_rh = get_db()
                     try:
                         with conn_rh.cursor() as c_rh:
@@ -3827,14 +3828,15 @@ async def handler(websocket):
                                         if not mn_row:
                                             q_val = max(1, min(8, int(r_tbl.get("quality") or 5)))
                                             grade_map = {1: "D", 2: "C", 3: "B", 4: "A", 5: "S", 6: "SS", 7: "SSS", 8: "UR"}
+                                            xml_val = str(r_tbl.get("xmlfile") or "")
                                             c_rh.execute("""
-                                                INSERT IGNORE INTO master_ninjas (id, name, grade, quality, chakra_type, base_hp, base_atk, base_def, base_speed, special_jutsu_id)
-                                                VALUES (%s, %s, %s, %s, 1, 550, 130, 100, 110, %s)
-                                            """, (rew_id, n_name, grade_map.get(q_val, "S"), q_val, nin_s1))
+                                                INSERT IGNORE INTO master_ninjas (id, name, xmlfile, grade, quality, chakra_type, base_hp, base_atk, base_def, base_speed, special_jutsu_id)
+                                                VALUES (%s, %s, %s, %s, %s, 1, 550, 130, 100, 110, %s)
+                                            """, (rew_id, n_name, xml_val, grade_map.get(q_val, "S"), q_val, nin_s1))
                                         c_rh.execute("""
-                                            INSERT INTO player_ninjas (user_id, ninja_id, name, level, exp, is_main, deploy_slot, jutsu_slot_1, summon_jutsu_id, biju_jutsu_id)
-                                            VALUES (%s, %s, %s, 1, 0, 0, 0, %s, %s, %s)
-                                        """, (cur_uid, rew_id, n_name, nin_s1, sum_s1, biju_s1))
+                                            INSERT INTO player_ninjas (user_id, ninja_id, level, exp, is_main, deploy_slot, jutsu_slot_1, summon_jutsu_id, biju_jutsu_id, slv, star_pt, qlv)
+                                            VALUES (%s, %s, 1, 0, 0, 0, %s, %s, %s, 0, 0, 0)
+                                        """, (cur_uid, rew_id, nin_s1, sum_s1, biju_s1))
                                         claimed_hero_rid = int(rew_id)
                                     else:
                                         # Grant fragment / material item into `player_items` (category 3 = Materials/Scrolls)
@@ -3876,6 +3878,17 @@ async def handler(websocket):
                                     else:
                                         # Clear loading spinner on RenYingTangNewScene when claiming whole hero via newRecInfo.rid
                                         reply_src["operResult"] = {"type": 1, "res": 0, "success": True}
+                                else:
+                                    if oper_res != 0:
+                                        reply_src["operResult"] = {"type": 1, "res": oper_res, "success": False}
+                                    else:
+                                        reply_src["operResult"] = {"type": 1, "res": 0, "success": True}
+                    except Exception as eRh:
+                        print(f"[!] Hall {cmd_key} error: {eRh}", flush=True)
+                        reply_src = {
+                            "recoveryError": {"code": "HALL_ERROR", "message": str(eRh)},
+                            "operResult": {"type": 36 if is_new_hall else 1, "res": 1, "success": False}
+                        }
                     finally:
                         conn_rh.close()
 
@@ -4448,6 +4461,7 @@ async def main():
                     ("crane_pity", "INT DEFAULT 0"),
                     ("adv_progress", "TEXT NULL"),
                     ("ramen_claim_slot", "VARCHAR(32) NULL"),
+                    ("arena_points", "INT DEFAULT 0"),
                 ]:
                     cur.execute(f"SHOW COLUMNS FROM users LIKE '{u_col}'")
                     if not cur.fetchone():

@@ -7,8 +7,10 @@ use App\Models\User;
 use App\Models\PlayerNinja;
 use App\Models\ApkIncomingLog;
 use App\Models\ServerNotice;
+use App\Services\GameServerControlService;
+use App\Services\MaintenanceService;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 
 class AdminDashboardController extends Controller
 {
@@ -29,13 +31,9 @@ class AdminDashboardController extends Controller
         $recentPackets = ApkIncomingLog::latest('id')->take(10)->get();
         $notices = ServerNotice::latest('id')->take(5)->get();
 
-        // Check if game_server.py websocket is running on port 1763 or 1764
-        $socketRunning = false;
-        $connection = @fsockopen('127.0.0.1', 1763, $errno, $errstr, 0.3);
-        if (is_resource($connection)) {
-            $socketRunning = true;
-            fclose($connection);
-        }
+        $wsPort = GameServerControlService::getWsPort();
+        $socketRunning = GameServerControlService::isRunning($wsPort);
+        $maintenance = MaintenanceService::getState();
 
         $serverLogLines = [];
         $logPath = base_path('game_server.log');
@@ -46,6 +44,59 @@ class AdminDashboardController extends Controller
             }
         }
 
-        return view('admin.dashboard', compact('admin', 'stats', 'recentUsers', 'recentPackets', 'notices', 'socketRunning', 'serverLogLines'));
+        return view('admin.dashboard', compact(
+            'admin',
+            'stats',
+            'recentUsers',
+            'recentPackets',
+            'notices',
+            'socketRunning',
+            'wsPort',
+            'maintenance',
+            'serverLogLines'
+        ));
+    }
+
+    public function toggleMaintenance(Request $request)
+    {
+        $request->validate([
+            'enabled' => 'required|boolean',
+            'message' => 'nullable|string|max:500',
+        ]);
+
+        $enabled = $request->boolean('enabled');
+        $state = MaintenanceService::setState(
+            $enabled,
+            $request->input('message'),
+            Auth::user()?->username
+        );
+
+        return back()->with(
+            'success',
+            $state['enabled']
+                ? 'Mode Maintenance AKTIF! Web Pemain & Login APK sekarang menampilkan pesan maintenance.'
+                : 'Mode Maintenance DIMATIKAN! Server & Web kembali normal untuk semua pemain.'
+        );
+    }
+
+    public function controlGameServer(Request $request)
+    {
+        $action = $request->input('action', 'restart');
+
+        if ($action === 'stop') {
+            $stopped = GameServerControlService::stop();
+            return back()->with(
+                $stopped ? 'success' : 'error',
+                $stopped ? 'Server Game WebSocket berhasil dimatikan.' : 'Gagal mematikan Server Game (mungkin sudah mati).'
+            );
+        }
+
+        if ($action === 'start') {
+            $res = GameServerControlService::start();
+            return back()->with($res['ok'] ? 'success' : 'error', $res['message']);
+        }
+
+        $res = GameServerControlService::restart();
+        return back()->with($res['ok'] ? 'success' : 'error', $res['message']);
     }
 }

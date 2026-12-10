@@ -14,8 +14,59 @@ use Illuminate\Support\Facades\Schema;
 
 class PlayerDashboardController extends Controller
 {
+    public const CHECKIN_REWARDS = [
+        1 => ['label' => '50K Silver', 'gold' => 0, 'silver' => 50000, 'stamina' => 0, 'icon' => 'fa-coins text-slate-300'],
+        2 => ['label' => '+50 Stamina', 'gold' => 0, 'silver' => 0, 'stamina' => 50, 'icon' => 'fa-bolt text-amber-400'],
+        3 => ['label' => '100 Gold', 'gold' => 100, 'silver' => 0, 'stamina' => 0, 'icon' => 'fa-gem text-amber-300'],
+        4 => ['label' => '150K Silver', 'gold' => 0, 'silver' => 150000, 'stamina' => 0, 'icon' => 'fa-sack-dollar text-slate-200'],
+        5 => ['label' => '200 Gold', 'gold' => 200, 'silver' => 0, 'stamina' => 0, 'icon' => 'fa-gem text-amber-300'],
+        6 => ['label' => '+100 Stamina', 'gold' => 0, 'silver' => 100000, 'stamina' => 100, 'icon' => 'fa-bowl-food text-orange-300'],
+        7 => ['label' => '500 Gold!', 'gold' => 500, 'silver' => 300000, 'stamina' => 0, 'icon' => 'fa-crown text-pink-400'],
+    ];
+
+    private function ensureCheckinColumns(): void
+    {
+        try {
+            if (!Schema::hasColumn('users', 'checkin_streak')) {
+                DB::statement('ALTER TABLE users ADD COLUMN checkin_streak INT DEFAULT 0');
+            }
+            if (!Schema::hasColumn('users', 'last_checkin_date')) {
+                DB::statement('ALTER TABLE users ADD COLUMN last_checkin_date VARCHAR(16) NULL');
+            }
+        } catch (\Throwable $e) {
+        }
+    }
+
+    private function getCheckinState(User $user): array
+    {
+        $this->ensureCheckinColumns();
+        $row = DB::table('users')->where('id', $user->id)->first(['checkin_streak', 'last_checkin_date']);
+        $streak = (int) ($row->checkin_streak ?? 0);
+        $lastDate = (string) ($row->last_checkin_date ?? '');
+
+        $today = now()->timezone('Asia/Jakarta')->format('Y-m-d');
+        $yesterday = now()->timezone('Asia/Jakarta')->subDay()->format('Y-m-d');
+
+        $claimedToday = ($lastDate === $today);
+        if ($claimedToday) {
+            $activeDay = $streak >= 1 && $streak <= 7 ? $streak : 1;
+        } elseif ($lastDate === $yesterday && $streak >= 1 && $streak < 7) {
+            $activeDay = $streak + 1;
+        } else {
+            $activeDay = 1;
+        }
+
+        return [
+            'claimed_today' => $claimedToday,
+            'active_day' => $activeDay,
+            'completed_up_to' => $claimedToday ? $activeDay : ($activeDay - 1),
+            'rewards' => self::CHECKIN_REWARDS,
+        ];
+    }
+
     public function index()
     {
+        /** @var User $user */
         $user = Auth::user();
         $user->load(['mainNinja.master', 'mainNinja.jutsu1', 'playerNinjas.master']);
 
@@ -34,15 +85,51 @@ class PlayerDashboardController extends Controller
             ->first();
 
         $deployedNinjas = $user->deployedNinjas()->with(['master.specialJutsu', 'jutsu1'])->get();
+        $checkin = $this->getCheckinState($user);
 
         return view('player.dashboard', compact(
-            'user', 
-            'notice', 
-            'hasClaimedNotice', 
-            'totalNinjas', 
+            'user',
+            'notice',
+            'hasClaimedNotice',
+            'totalNinjas',
             'highestGradeNinja',
-            'deployedNinjas'
+            'deployedNinjas',
+            'checkin'
         ));
+    }
+
+    public function dailyCheckin()
+    {
+        /** @var User $user */
+        $user = Auth::user();
+        $state = $this->getCheckinState($user);
+
+        if ($state['claimed_today']) {
+            return back()->with('info', 'Kamu sudah klaim hadiah Absen Harian hari ini. Kembali lagi besok!');
+        }
+
+        $day = (int) $state['active_day'];
+        $reward = self::CHECKIN_REWARDS[$day] ?? self::CHECKIN_REWARDS[1];
+        $today = now()->timezone('Asia/Jakarta')->format('Y-m-d');
+
+        DB::transaction(function () use ($user, $day, $reward, $today) {
+            $user->gold += (int) $reward['gold'];
+            $user->silver += (int) $reward['silver'];
+            $user->stamina += (int) $reward['stamina'];
+            $user->save();
+
+            DB::table('users')->where('id', $user->id)->update([
+                'checkin_streak' => $day,
+                'last_checkin_date' => $today,
+            ]);
+        });
+
+        $parts = [];
+        if ($reward['gold'] > 0) $parts[] = '+' . number_format($reward['gold']) . ' Gold';
+        if ($reward['silver'] > 0) $parts[] = '+' . number_format($reward['silver']) . ' Silver';
+        if ($reward['stamina'] > 0) $parts[] = '+' . number_format($reward['stamina']) . ' Stamina';
+
+        return back()->with('success', "Absen Hari ke-{$day} berhasil! Kamu mendapat " . implode(', ', $parts) . "!");
     }
 
     public function claimNoticeGold(Request $request, int $id)
@@ -72,25 +159,25 @@ class PlayerDashboardController extends Controller
             ]);
         });
 
-        return back()->with('success', "🎁 Selamat! Anda berhasil mengklaim +" . number_format($notice->reward_gold) . " Gold dari pengumuman server!");
+        return back()->with('success', "Selamat! Anda berhasil mengklaim +" . number_format($notice->reward_gold) . " Gold dari pengumuman server!");
     }
 
     public function claimRamen()
     {
         $user = Auth::user();
         $now = time();
-        $cooldown = 4 * 3600; // 4 hours
+        $cooldown = 4 * 3600;
 
-        if (($now - $user->last_ramen_claim) < $cooldown) {
-            $remainingMins = ceil(($cooldown - ($now - $user->last_ramen_claim)) / 60);
-            return back()->with('error', "Ramen Ichiraku sedang disiapkan koki Teuchi! Tunggu {$remainingMins} menit lagi.");
+        if (($now - (int) $user->last_ramen_claim) < $cooldown) {
+            $remainingMins = ceil(($cooldown - ($now - (int) $user->last_ramen_claim)) / 60);
+            return back()->with('error', "Ramen Ichiraku sedang disiapkan! Tunggu {$remainingMins} menit lagi.");
         }
 
-        $user->stamina = min(150, $user->stamina + 50);
+        $user->stamina = min(200, $user->stamina + 50);
         $user->last_ramen_claim = $now;
         $user->save();
 
-        return back()->with('success', '🍜 Enak sekali! Anda menyantap semangkuk Ramen Ichiraku Spesial (+50 Stamina)!');
+        return back()->with('success', 'Enak sekali! Kamu mendapat +50 Stamina dari Ramen Ichiraku!');
     }
 
     public function redeemCode(Request $request)
@@ -175,16 +262,27 @@ class PlayerDashboardController extends Controller
             'password' => 'required|string|min:4|confirmed',
         ]);
 
-        /** @var \App\Models\User $user */
+        /** @var User $user */
         $user = Auth::user();
 
         if (!Hash::check($request->current_password, $user->password_hash) && $request->current_password !== $user->password_hash) {
             return back()->withErrors(['current_password' => 'Password saat ini tidak sesuai.']);
         }
 
-        $user->password_hash = Hash::make($request->password);
+        $plain = (string) $request->password;
+        $user->password_hash = Hash::make($plain);
         $user->save();
 
-        return back()->with('success', 'Password akun berhasil diperbarui! Gunakan password baru saat login di Web & APK.');
+        try {
+            if (Schema::hasColumn('users', 'password_md5')) {
+                DB::table('users')->where('id', $user->id)->update([
+                    'password_md5' => md5($plain),
+                    'password_lower_md5' => md5(strtolower($plain)),
+                ]);
+            }
+        } catch (\Throwable $e) {
+        }
+
+        return back()->with('success', 'Password akun berhasil diperbarui! Berlaku langsung untuk Web & APK.');
     }
 }

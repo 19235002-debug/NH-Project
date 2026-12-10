@@ -371,25 +371,143 @@ class TeamController extends Controller
 
     public function upgrade(Request $request, int $id)
     {
+        /** @var \App\Models\User $user */
         $user = Auth::user();
-        $ninja = PlayerNinja::where('user_id', $user->id)->where('id', $id)->firstOrFail();
+        $ninja = PlayerNinja::with('master')->where('user_id', $user->id)->where('id', $id)->firstOrFail();
 
-        // Max Hero Level in authentic APK = 150
         if ($ninja->level >= 150) {
             return back()->with('info', "Shinobi ini telah mencapai level maksimal (Lv 150).");
         }
 
-        $cost = $ninja->level * 1000;
-        if ($user->silver < $cost) {
-            return back()->with('error', "Silver tidak cukup. Diperlukan " . number_format($cost) . " Silver untuk naik ke Level " . ($ninja->level + 1));
+        $mode = (string) $request->input('mode', '1');
+        $targetSteps = $mode === 'max' ? 150 : ($mode === '10' ? 10 : 1);
+
+        $firstCost = $ninja->level * 1000;
+        if ($user->silver < $firstCost) {
+            return back()->with('error', "Silver tidak cukup. Butuh " . number_format($firstCost) . " Silver untuk naik ke Level " . ($ninja->level + 1) . ".");
         }
 
-        $user->silver -= $cost;
-        $user->save();
+        $totalSpent = 0;
+        $gained = 0;
+        while ($gained < $targetSteps && $ninja->level < 150) {
+            $stepCost = $ninja->level * 1000;
+            if ($user->silver < ($totalSpent + $stepCost)) {
+                break;
+            }
+            $totalSpent += $stepCost;
+            $ninja->level += 1;
+            $gained += 1;
+        }
 
-        $ninja->level += 1;
+        $user->silver -= $totalSpent;
+        $user->save();
         $ninja->save();
 
-        return back()->with('success', "Level {$ninja->master->name} berhasil dinaikkan ke Level {$ninja->level} / 150!");
+        return back()->with('success', "Level {$ninja->master->name} naik +{$gained} menjadi Lv.{$ninja->level} (-" . number_format($totalSpent) . " Silver)!");
+    }
+
+    public function autoLineup()
+    {
+        /** @var \App\Models\User $user */
+        $user = Auth::user();
+        $all = PlayerNinja::with('master')->where('user_id', $user->id)->get();
+
+        if ($all->isEmpty()) {
+            return back()->with('error', 'Kamu belum memiliki ninja untuk dipasang.');
+        }
+
+        // Sort strongest first by CP, preferring unique ninja_ids for distinct combo coverage
+        $sorted = $all->sortByDesc(fn(PlayerNinja $n) => $n->combat_power * 10 + ($n->master->quality ?? 0))->values();
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($user, $sorted) {
+            PlayerNinja::where('user_id', $user->id)->update(['is_main' => 0, 'deploy_slot' => 0]);
+
+            $usedRowIds = [];
+            $usedMasterIds = [];
+
+            // 1. Pick Top 3 Combat Lineup (distinct master IDs first, fallback to duplicates if <3 unique)
+            $combatList = [];
+            foreach ($sorted as $cand) {
+                if (count($combatList) >= 3) break;
+                if (!in_array($cand->ninja_id, $usedMasterIds, true)) {
+                    $combatList[] = $cand;
+                    $usedRowIds[] = $cand->id;
+                    $usedMasterIds[] = $cand->ninja_id;
+                }
+            }
+            foreach ($sorted as $cand) {
+                if (count($combatList) >= 3) break;
+                if (!in_array($cand->id, $usedRowIds, true)) {
+                    $combatList[] = $cand;
+                    $usedRowIds[] = $cand->id;
+                }
+            }
+
+            foreach ($combatList as $idx => $cn) {
+                $slotNum = $idx + 1;
+                $cn->is_main = $slotNum;
+                $cn->deploy_slot = 0;
+                $cn->save();
+                if ($slotNum === 1) {
+                    $user->avatar_ninja_id = $cn->ninja_id;
+                    $user->save();
+                }
+            }
+
+            // 2. Smart Deploy Board D1..D12: prioritize reserves that unlock MasterRoleGroup combos!
+            $ownedUniqueMap = [];
+            foreach ($sorted as $cand) {
+                if (!in_array($cand->id, $usedRowIds, true) && !isset($ownedUniqueMap[$cand->ninja_id])) {
+                    $ownedUniqueMap[$cand->ninja_id] = $cand;
+                }
+            }
+
+            $deployList = [];
+            $combos = MasterRoleGroup::all();
+            foreach ($combos as $combo) {
+                if (count($deployList) >= 12) break;
+                $roles = $combo->role_ids;
+                if (empty($roles)) continue;
+
+                // Can we complete this combo using active Master IDs + owned reserves?
+                $needed = array_diff($roles, $usedMasterIds);
+                if (empty($needed)) continue;
+                if (count($deployList) + count($needed) > 12) continue;
+
+                $allAvailable = true;
+                foreach ($needed as $reqMid) {
+                    if (!isset($ownedUniqueMap[$reqMid])) {
+                        $allAvailable = false;
+                        break;
+                    }
+                }
+                if ($allAvailable) {
+                    foreach ($needed as $reqMid) {
+                        $pick = $ownedUniqueMap[$reqMid];
+                        $deployList[] = $pick;
+                        $usedRowIds[] = $pick->id;
+                        $usedMasterIds[] = $reqMid;
+                        unset($ownedUniqueMap[$reqMid]);
+                    }
+                }
+            }
+
+            // Fill remaining deploy slots up to 12 with strongest remaining reserves
+            foreach ($sorted as $cand) {
+                if (count($deployList) >= 12) break;
+                if (!in_array($cand->id, $usedRowIds, true)) {
+                    $deployList[] = $cand;
+                    $usedRowIds[] = $cand->id;
+                }
+            }
+
+            foreach ($deployList as $dIdx => $dn) {
+                $dn->is_main = 0;
+                $dn->deploy_slot = $dIdx + 1;
+                $dn->save();
+            }
+        });
+
+        return back()->with('success', 'Formasi Tim Utama (3 Slot) & Papan Deploy (12 Slot) otomatis diatur ke kekuatan & sinergi Combo tertinggi!');
     }
 }
